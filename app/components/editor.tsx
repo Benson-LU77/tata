@@ -325,6 +325,21 @@ function tagClick(getOpen: () => ((tag: string) => void) | undefined) {
   });
 }
 
+/** Where a menu may open: what the keyboard and the status bar leave free.
+    Measured against the whole page, it would open underneath the keys. */
+function visibleSpace() {
+  const root = document.documentElement;
+  const vv = window.visualViewport;
+  const top = vv?.offsetTop ?? 0;
+  const inset = parseFloat(getComputedStyle(root).getPropertyValue("--safe-top")) || 0;
+  return {
+    top: top + inset,
+    left: 0,
+    bottom: vv ? top + vv.height : root.clientHeight,
+    right: root.clientWidth,
+  };
+}
+
 /* ---------- slash commands ---------- */
 
 /** command metadata: bilingual name + what it actually inserts */
@@ -637,7 +652,7 @@ export function MarkdownEditor({
           // notebook is inside a translated container, and absolute
           // coordinates measured against the viewport land thousands of
           // pixels away once an ancestor transform is in play.
-          tooltips({ parent: document.body, position: "fixed" }),
+          tooltips({ parent: document.body, position: "fixed", tooltipSpace: visibleSpace }),
           autocompletion({
             override: [
               slashSource(
@@ -692,7 +707,24 @@ export function MarkdownEditor({
       },
     });
 
+    // the keyboard has just taken half the page: once the book has fitted
+    // itself to the rest, bring the line being written back into view
+    const vv = window.visualViewport;
+    let frame = 0;
+    const keepCaret = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        if (!view.hasFocus) return;
+        view.dispatch({
+          effects: EditorView.scrollIntoView(view.state.selection.main.head, { yMargin: 28 }),
+        });
+      });
+    };
+    vv?.addEventListener("resize", keepCaret);
+
     return () => {
+      vv?.removeEventListener("resize", keepCaret);
+      window.cancelAnimationFrame(frame);
       view.destroy();
       viewRef.current = null;
     };

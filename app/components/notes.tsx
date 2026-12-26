@@ -237,13 +237,26 @@ export function NotesPanel({
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
-    const apply = () =>
-      document.documentElement.style.setProperty("--vvh", `${Math.round(vv.height)}px`);
+    const root = document.documentElement;
+    /* iOS never resizes the page for its keyboard; it lays the keys over
+       the page and scrolls. The part still in view is published here, so
+       the open book can sit inside it (see .kb-open). */
+    const apply = () => {
+      root.style.setProperty("--vvh", `${Math.round(vv.height)}px`);
+      root.style.setProperty("--vvt", `${Math.round(vv.pageTop)}px`);
+      root.classList.toggle("kb-open", root.clientHeight - vv.height > 120);
+    };
     apply();
     vv.addEventListener("resize", apply);
+    vv.addEventListener("scroll", apply);
+    window.addEventListener("scroll", apply);
     return () => {
       vv.removeEventListener("resize", apply);
-      document.documentElement.style.removeProperty("--vvh");
+      vv.removeEventListener("scroll", apply);
+      window.removeEventListener("scroll", apply);
+      root.style.removeProperty("--vvh");
+      root.style.removeProperty("--vvt");
+      root.classList.remove("kb-open");
     };
   }, []);
 
