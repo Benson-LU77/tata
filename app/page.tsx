@@ -131,6 +131,12 @@ export default function Home() {
   const [depotPick, setDepotPick] = useState<string | null>(null);
   /* feedback: written here, carried by the visitor's own mail */
   const [fbOpen, setFbOpen] = useState(false);
+  /* what a tap just opened may have opened below the fold — bring it up.
+     The callback is stable, so it runs when the element arrives, not on
+     every render; captions are keyed so each new pick is a new arrival. */
+  const revealRef = useCallback((el: HTMLElement | null) => {
+    el?.scrollIntoView({ block: "nearest" });
+  }, []);
   const [fbText, setFbText] = useState("");
   const [fbNote, setFbNote] = useState<string | null>(null);
   // boot from the synchronous cache: the async load still runs and
@@ -2060,7 +2066,7 @@ export default function Home() {
     writeOpen ? "writing" : "",
     bubble ? "talking" : "",
     compassOpen ? "compass-open" : "",
-    uiVisible || writeOpen || settingsOpen ? "ui-visible" : "ui-hidden",
+    uiVisible || writeOpen || settingsOpen || searchOpen ? "ui-visible" : "ui-hidden",
     introDone ? "intro-done" : "intro-running",
     zen ? "zen" : "",
   ]
@@ -2682,7 +2688,9 @@ export default function Home() {
           />
         </div>
       )}
-      {isDemoCity && demoExitVisible && !DEMO_EXIT_HIDDEN && (
+      {/* one thing at a time in that spot: search, the year rings and a move
+          all stand where this bar does */}
+      {isDemoCity && demoExitVisible && !DEMO_EXIT_HIDDEN && !searchOpen && !replayOn && !moveMode && (
         <button
           type="button"
           className="demo-exit immersion-ui"
@@ -2759,6 +2767,7 @@ export default function Home() {
             ×
           </button>
         </div>
+        <div className="panel-scroll">
         <div className="dex-actions">
           <button
             type="button"
@@ -2800,7 +2809,7 @@ export default function Home() {
             const d = dex.find((x) => x.id === dexPick);
             if (!d) return null;
             return (
-              <p className="dex-caption">
+              <p key={d.id} className="dex-caption" ref={revealRef}>
                 <strong>{d.n > 0 ? d.name : t("registry.unknown")}</strong>
                 {d.n > 0 ? ` — ${d.line} · ${t("registry.standing")}${d.n}` : ` — ${t("registry.notbuilt")}`}
               </p>
@@ -2841,7 +2850,7 @@ export default function Home() {
                   ? ` ${"Ⅱ Ⅲ Ⅳ Ⅴ".split(" ")[Math.min(3, knownResidents.filter((o, j) => o.name === r.name && j < i).length - 1)] ?? "Ⅴ"}`
                   : "";
                 return (
-                  <p className="dex-caption">
+                  <p key={r.key} className="dex-caption" ref={revealRef}>
                     <strong>{r.name}{numeral}</strong>
                     {r.prof ? ` · ${t("prof." + r.prof)}` : ""} — {"\u25a0".repeat(r.tier)}
                     {"\u25a1".repeat(4 - r.tier)} {tierName(r.tier, lang)}
@@ -2889,6 +2898,7 @@ export default function Home() {
             </div>
           </>
         )}
+        </div>
       </aside>
 
       <MirrorPanel
@@ -3231,6 +3241,7 @@ export default function Home() {
             ×
           </button>
         </div>
+        <div className="panel-scroll">
         <DebugPanel />
         <div className="panel-toggles">
           {/* three shelves: the room, your words, the small print */}
@@ -3327,7 +3338,7 @@ export default function Home() {
             {t("settings.feedback")}
           </button>
           {fbOpen && (
-            <div className="feedback-box">
+            <div className="feedback-box" ref={revealRef}>
               <textarea
                 value={fbText}
                 onChange={(e) => setFbText(e.target.value)}
@@ -3390,6 +3401,7 @@ export default function Home() {
           <span><b>M</b> {t("shortcuts.mirror")}</span>
           <span><b>Z</b> {t("shortcuts.zen")}</span>
           <span><b>Esc</b> {t("shortcuts.close")}</span>
+        </div>
         </div>
       </aside>
     </main>

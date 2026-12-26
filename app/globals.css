@@ -8,11 +8,17 @@
 @import "@fontsource/manrope/600.css";
 @import "@fontsource/ibm-plex-mono/400.css";
 @import "@fontsource/ibm-plex-mono/500.css";
-@import "@fontsource/silkscreen/400.css";
 
 @font-face {
   font-family: "Cubic 11";
   src: url("/fonts/Cubic_11.woff2") format("woff2");
+  font-display: swap;
+}
+/* served from public/ like Cubic 11: the packaged build could not follow
+   the npm import to its file, so the app shipped without this face */
+@font-face {
+  font-family: "Silkscreen";
+  src: url("/fonts/Silkscreen.woff2") format("woff2");
   font-display: swap;
 }
 
@@ -363,7 +369,7 @@ html, body {
   padding: 11px 16px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: rgba(13, 15, 19, .9);
+  background: var(--v1);
   color: var(--v6);
   font: 400 12px/1.25 var(--mono);
   letter-spacing: 0;
@@ -491,9 +497,26 @@ html, body {
   backdrop-filter: blur(24px);
   transform: translateX(103%);
   transition: transform .55s var(--ease);
-  overflow-y: auto;
+  /* the heading keeps its post, and the way out with it: .panel-scroll
+     does the scrolling (the depot has its own, .depot-scroll) */
+  overflow: hidden;
 }
 .settings-panel[aria-hidden="false"] { transform: translateX(0); }
+.panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  --panel-gap: clamp(18px, 2.6vh, 26px);
+  gap: var(--panel-gap);
+  /* bleed to the heading's rule, the panel's edges and the floor: words
+     slide under the line, and focus rings are not shaved off */
+  margin: calc(-1 * var(--panel-gap)) calc(-1 * var(--panel-pad-x)) calc(-1 * var(--panel-pad-b));
+  padding: var(--panel-gap) var(--panel-pad-x) var(--panel-pad-b);
+}
+/* a child of a scrolling column keeps its height; it is the column that scrolls */
+.panel-scroll > * { flex: none; }
 
 .panel-heading {
   display: flex;
@@ -778,7 +801,7 @@ a.panel-export { display: block; text-align: center; text-decoration: none; }
 }
 
 /* feedback: a small desk that unfolds under its row */
-.feedback-box { display: grid; gap: 8px; }
+.feedback-box { display: grid; gap: 8px; scroll-margin: 16px; }
 .feedback-box textarea {
   min-width: 0;
   resize: vertical;
@@ -1510,7 +1533,6 @@ label.panel-export {
 /* the depot splits into three posts: heading on top, shelves scrolling
    in the middle, counter holding the floor. No sticky involved — iOS
    rubber-banding kept leaving the sticky counter mid-air. */
-.shop-panel { overflow: hidden; }
 .depot-scroll {
   flex: 1;
   min-height: 0;
@@ -2010,8 +2032,6 @@ label.panel-export {
 @media (pointer: coarse) {
   .notes-editor.size-s .cm-scroller,
   .notes-editor.size-m .cm-scroller { font-size: 16px; }
-  .search-veil input,
-  .notes-setup input { font-size: 16px; }
   .month-nav button,
   .topbar button,
   .notes-gear { min-width: 44px; min-height: 44px; }
@@ -2147,8 +2167,8 @@ label.panel-export {
 .search-box { display: flex; gap: 8px; align-items: center; }
 .search-box button {
   border: 1px solid var(--line);
-  background: transparent;
-  color: var(--v5);
+  background: var(--v1);
+  color: var(--v6);
   font: 400 12px/1 var(--mono);
   min-width: 36px;
   min-height: 36px;
@@ -2167,7 +2187,7 @@ label.panel-export {
   gap: 12px;
   padding: 9px 12px;
   border: 1px solid var(--line);
-  background: rgba(13, 15, 19, .8);
+  background: var(--v1);
   font: 400 12px/1.25 var(--mono);
   color: var(--v6);
   cursor: pointer;
@@ -2177,6 +2197,8 @@ label.panel-export {
 .search-results em { color: var(--dim); font-style: normal; white-space: nowrap; }
 .search-empty {
   margin-top: 10px;
+  padding: 9px 12px;
+  background: var(--v1);
   font: 400 12px/1.75 var(--mono);
   color: var(--dim);
   letter-spacing: 1px;
@@ -2537,6 +2559,7 @@ label.panel-export {
   color: var(--v5);
   letter-spacing: 0;
   padding: 2px 2px 0;
+  scroll-margin: 16px;
 }
 .dex-caption strong { color: var(--v6); font-weight: 400; }
 
@@ -3546,9 +3569,7 @@ label.panel-export {
   .signal i { margin-top: 3px; }
 
   /* 9 — mobile overrides live BELOW their base rules (lesson, 4th time):
-     iOS zooms into sub-16px inputs and strands the page zoomed */
-  .feedback-box textarea { font-size: 16px; }
-  /* the demo-exit bar ducks below the corner block instead of covering it —
+     the demo-exit bar ducks below the corner block instead of covering it —
      and the year-rings banner stands in the same spot */
   .demo-exit { top: calc(96px + env(safe-area-inset-top, 0px)); max-width: 92vw; width: max-content; }
   .move-banner { top: calc(96px + env(safe-area-inset-top, 0px)); max-width: 92vw; }
@@ -3664,6 +3685,42 @@ label.panel-export {
 @keyframes sheet-rise {
   from { transform: translateY(103%); }
   to { transform: translateY(0); }
+}
+
+/* the corner chrome hangs over whatever the city happens to build there,
+   lit towers included. The buttons stand on their own plate; the words
+   wear a one-pixel outline, the way game HUDs have always done it. */
+.topbar-actions button,
+.topbar-actions button.active {
+  color: var(--v6);
+  border-color: var(--line);
+  background: rgba(13, 15, 19, .88);
+}
+.topbar-actions button.active { color: var(--v7); border-color: var(--v5); }
+.brand-col > * {
+  text-shadow:
+    1px 0 var(--v0), -1px 0 var(--v0), 0 1px var(--v0), 0 -1px var(--v0),
+    1px 1px var(--v0), -1px 1px var(--v0), 1px -1px var(--v0), -1px -1px var(--v0);
+}
+.brand-eyebrow, .brand-ledger, .signal { color: var(--v6); }
+/* these are doors, not scenery: when the rest of the chrome sinks into the
+   night they only dim. Zen still puts them away. */
+.ui-hidden:not(.zen) .topbar,
+.ui-hidden:not(.zen) .demo-exit { opacity: .9; }
+
+/* iOS zooms the whole page into any field set below 16px and strands it
+   there. Every field a finger can reach is listed here, below the base
+   rules, so none of them can win it back. */
+@media (pointer: coarse) {
+  .mirror-name input,
+  .feedback-box textarea,
+  .search-veil input,
+  .notes-setup input { font-size: 16px; }
+}
+
+/* a picked tower's label stands above the open compass, not on it */
+@media (max-width: 900px) {
+  .compass-open .pick-chip { bottom: calc(184px + env(safe-area-inset-bottom, 0px)); }
 }
 
 /* the phone's star is centre-stage; the desktop base above puts it in

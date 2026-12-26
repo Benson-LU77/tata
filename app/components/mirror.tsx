@@ -124,6 +124,7 @@ export function MirrorPanel({
           ×
         </button>
       </div>
+      <div className="panel-scroll">
       <label className="mirror-name">
         <span>{t("mirror.name")}</span>
         <input
@@ -213,6 +214,7 @@ export function MirrorPanel({
             );
           })()}
         </div>
+      </div>
       </div>
     </aside>
   );
