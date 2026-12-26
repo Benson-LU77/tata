@@ -2716,7 +2716,7 @@ export default function Home() {
         </div>
       )}
 
-      <Clock />
+      <Clock lang={lang} />
 
 
 
@@ -3396,7 +3396,7 @@ export default function Home() {
   );
 }
 
-function Clock() {
+function Clock({ lang }: { lang: Lang }) {
   const [time, setTime] = useState("");
   const [date, setDate] = useState("");
 
@@ -3405,13 +3405,15 @@ function Clock() {
       const now = new Date();
       setTime(now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }));
       setDate(
-        now.toLocaleDateString("en-GB", { weekday: "long", month: "short", day: "numeric" }),
+        lang === "zh"
+          ? `${now.getMonth() + 1} 月 ${now.getDate()} 日 ${now.toLocaleDateString("zh-TW", { weekday: "long" })}`
+          : now.toLocaleDateString("en-GB", { weekday: "long", month: "short", day: "numeric" }),
       );
     };
     tick();
     const id = window.setInterval(tick, 20000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [lang]);
 
   return (
     <div className="night-clock immersion-ui" aria-hidden="true">

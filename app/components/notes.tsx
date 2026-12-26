@@ -68,15 +68,27 @@ const FOLDER_PICKING_SHIPPED = false;
 const noSubscription = () => () => {};
 const readNotebookFlag = () => !new URLSearchParams(window.location.search).has("oldnotes");
 
-/** flag label: just the day — the flag is small, the title says the rest */
+/** flag label: just the day — the flag is small, the title says the rest.
+ *  An undated page shows how its name begins: three letters, or the two
+ *  full-width characters that take the same room */
 function shortLabel(file: string) {
-  const m = file.match(/^\d{4}-\d{2}-(\d{2})/);
+  const name = file.replace(/^.*\//, "").replace(/\.md$/, "");
+  const m = name.match(/^\d{4}-\d{2}-(\d{2})/);
   if (m) return String(Number(m[1]));
-  return file.replace(/\.md$/, "").slice(-3);
+  const head = Array.from(name);
+  return head.slice(0, head.slice(0, 3).some((c) => c > "\u2e7f") ? 2 : 3).join("");
 }
 
-function prettyName(file: string) {
+function prettyName(file: string, lang?: "en" | "zh") {
   const daily = file.match(/^(\d{4})-(\d{2})-(\d{2}) (Today|Tonight)\.md$/);
+  if (lang === "zh") {
+    const d = daily ?? file.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2})\.(\d{2})\.md$/);
+    if (!d) return file.replace(/\.md$/, "");
+    const day = `${Number(d[2])} 月 ${Number(d[3])} 日`;
+    if (!daily) return `${day} · ${d[4]}:${d[5]}`;
+    // a daily page keeps "Today" in its file name forever; only today's is
+    return file.startsWith(todayStamp()) ? `${day} · 今天` : day;
+  }
   if (daily) return `${MONTHS[Number(daily[2]) - 1]} ${Number(daily[3])} · Today`;
   const m = file.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2})\.(\d{2})\.md$/);
   if (!m) return file.replace(/\.md$/, "");
@@ -871,7 +883,7 @@ export function NotesPanel({
                           void openNote(f);
                         }}
                       >
-                        {prettyName(f)}
+                        {prettyName(f, lang)}
                       </button>
                     ))}
                 </div>
@@ -916,9 +928,9 @@ export function NotesPanel({
                   type="button"
                   className={f === activeFile ? "current" : ""}
                   onClick={() => void openNote(f)}
-                  title={prettyName(f)}
+                  title={prettyName(f, lang)}
                 >
-                  {notebookSkin ? shortLabel(f) : prettyName(f)}
+                  {notebookSkin ? shortLabel(f) : prettyName(f, lang)}
                 </button>
               ))}
             </div>
@@ -958,7 +970,7 @@ export function NotesPanel({
                               void openNote(f);
                             }}
                           >
-                            {prettyName(f)}
+                            {prettyName(f, lang)}
                           </button>
                         ))}
                     </div>
@@ -973,7 +985,7 @@ export function NotesPanel({
           <div className="book">
           <div className="book-page-left">
           <div className="notes-editor-bar">
-            <strong>{activeFile ? prettyName(activeFile) : t("notes.today")}</strong>
+            <strong>{activeFile ? prettyName(activeFile, lang) : t("notes.today")}</strong>
             <span className="bar-side">
               <em>
                 {(() => {
