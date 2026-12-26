@@ -78,6 +78,15 @@ async function fromDrafts(): Promise<NoteMetric[]> {
     }));
 }
 
+/* The sample city's files are numbered, and must stay so: a tower's shape is
+   hashed from its file name. What people read is a date, like any page. */
+const demoNames = new Map<string, string>();
+
+/** the name a page goes by on screen; only sample pages differ from their file */
+export function displayFile(file: string): string {
+  return demoNames.get(file) ?? file;
+}
+
 /** Deterministic synthetic city for density review (?demo=N). Dev aid only. */
 export function demoMetrics(count: number, now: number): NoteMetric[] {
   void count; // the showcase always spans a full year — twelve islands
@@ -123,6 +132,10 @@ export function demoMetrics(count: number, now: number): NoteMetric[] {
   const chapel = new Date(now - 5 * DAY);
   chapel.setHours(3, 15, 0, 0);
   out.push({ file: "demo/chapel.md", date: dstr(5), words: 333, mtime: chapel.getTime() });
+  for (const mm of out) {
+    const d = new Date(mm.mtime);
+    demoNames.set(mm.file, `${mm.date} ${pad(d.getHours())}.${pad(d.getMinutes())}.md`);
+  }
   return out;
 }
 

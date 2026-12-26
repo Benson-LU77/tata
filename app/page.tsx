@@ -7,7 +7,7 @@ import { Hum } from "./lib/hum";
 import { planCity } from "./lib/city/plan";
 import { CityMinimap } from "./components/city-minimap";
 import { DebugPanel } from "./components/debug-panel";
-import { demoMetrics, loadCityMetrics, dateOf } from "./lib/city/metrics";
+import { demoMetrics, displayFile, loadCityMetrics, dateOf } from "./lib/city/metrics";
 import type { NoteMetric } from "./lib/city/metrics";
 import { loadConfig } from "./lib/obsidian";
 import { resolveBridge } from "./lib/bridge";
@@ -1452,7 +1452,7 @@ export default function Home() {
       );
     }
     const byName = new Set(
-      metrics.filter((m) => m.file.toLowerCase().includes(q)).map((m) => m.file),
+      metrics.filter((m) => displayFile(m.file).toLowerCase().includes(q)).map((m) => m.file),
     );
     if (!searchHits) return byName;
     return new Set([...byName, ...searchHits]);
@@ -2193,7 +2193,7 @@ export default function Home() {
         )}
         {touchPick && !writeOpen && (
           <div className="pick-chip" role="dialog">
-            <strong>{touchPick.replace(/\.md$/, "")}</strong>
+            <strong>{displayFile(touchPick).replace(/\.md$/, "")}</strong>
             <em>
               {metrics.find((m) => m.file === touchPick)?.words ?? 0}
               {t("notes.wordunit")}
@@ -2262,7 +2262,7 @@ export default function Home() {
             style={{ left: hover.x, top: hover.y - 34 }}
             aria-hidden="true"
           >
-            {hover.file === "__billboard__" ? t("board.name") : hover.file.replace(/\.md$/, "")}
+            {hover.file === "__billboard__" ? t("board.name") : displayFile(hover.file).replace(/\.md$/, "")}
           </div>
         )}
         {empty && introDone && !welcomeOpen && (
@@ -2437,7 +2437,7 @@ export default function Home() {
                       setQuery("");
                     }}
                   >
-                    <strong>{m.file.replace(/\.md$/, "")}</strong>
+                    <strong>{displayFile(m.file).replace(/\.md$/, "")}</strong>
                     <em>
                       {m.words}
                       {t("notes.wordunit")}
@@ -2665,7 +2665,7 @@ export default function Home() {
                 }}
               >
                 <span>{m.date.slice(8)}</span>
-                <strong>{m.file.replace(/\.md$/, "")}</strong>
+                <strong>{displayFile(m.file).replace(/\.md$/, "")}</strong>
                 <em>{m.words}{t("notes.wordunit")}</em>
               </button>
             ))}
@@ -2827,7 +2827,7 @@ export default function Home() {
                   <button
                     key={r.key}
                     type="button"
-                    className={"dex-tile found" + (neighbourPick === r.key ? " picked" : "")}
+                    className={"dex-tile found lit" + (neighbourPick === r.key ? " picked" : "")}
                     onClick={() => setNeighbourPick((v) => (v === r.key ? null : r.key))}
                     aria-label={r.name}
                   >

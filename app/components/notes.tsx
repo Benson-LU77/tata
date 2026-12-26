@@ -18,7 +18,7 @@ import { nativeAvailable, pickVaultFolder, forgetVaultFolder } from "../lib/brid
 import { logDebug } from "../lib/debuglog";
 import { loadConfig } from "../lib/obsidian";
 import { migrateLegacyDraft } from "../lib/drafts";
-import { countWords } from "../lib/city/metrics";
+import { countWords, displayFile } from "../lib/city/metrics";
 import { CABINET_ICON } from "../lib/game/icons";
 import { PixelIcon } from "./pixel-icon";
 import { floorsOf } from "../lib/city/plan";
@@ -72,14 +72,15 @@ const readNotebookFlag = () => !new URLSearchParams(window.location.search).has(
  *  An undated page shows how its name begins: three letters, or the two
  *  full-width characters that take the same room */
 function shortLabel(file: string) {
-  const name = file.replace(/^.*\//, "").replace(/\.md$/, "");
+  const name = displayFile(file).replace(/^.*\//, "").replace(/\.md$/, "");
   const m = name.match(/^\d{4}-\d{2}-(\d{2})/);
   if (m) return String(Number(m[1]));
   const head = Array.from(name);
   return head.slice(0, head.slice(0, 3).some((c) => c > "\u2e7f") ? 2 : 3).join("");
 }
 
-function prettyName(file: string, lang?: "en" | "zh") {
+function prettyName(raw: string, lang?: "en" | "zh") {
+  const file = displayFile(raw);
   const daily = file.match(/^(\d{4})-(\d{2})-(\d{2}) (Today|Tonight)\.md$/);
   if (lang === "zh") {
     const d = daily ?? file.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2})\.(\d{2})\.md$/);
@@ -860,7 +861,7 @@ export function NotesPanel({
             // their name gather on the loose-pages shelf at the bottom
             const groups = new Map<string, string[]>();
             for (const f of pages ?? []) {
-              const m2 = f.match(/^(\d{4}-\d{2})/);
+              const m2 = displayFile(f).match(/^(\d{4}-\d{2})/);
               const key2 = m2 ? m2[1] : "";
               groups.set(key2, [...(groups.get(key2) ?? []), f]);
             }
@@ -872,7 +873,7 @@ export function NotesPanel({
                 <div key={month || "loose"} className="archive-month">
                   <em>{month || t("notes.archive.loose")}</em>
                   {files
-                    .sort((a, b) => (a < b ? 1 : -1))
+                    .sort((a, b) => (displayFile(a) < displayFile(b) ? 1 : -1))
                     .map((f) => (
                       <button
                         key={f}
@@ -950,7 +951,7 @@ export function NotesPanel({
               {(() => {
                 const groups = new Map<string, string[]>();
                 for (const f of pages ?? []) {
-                  const m = f.match(/^(\d{4}-\d{2})/);
+                  const m = displayFile(f).match(/^(\d{4}-\d{2})/);
                   const key2 = m ? m[1] : "…";
                   groups.set(key2, [...(groups.get(key2) ?? []), f]);
                 }
@@ -960,7 +961,7 @@ export function NotesPanel({
                     <div key={month} className="archive-month">
                       <em>{month}</em>
                       {files
-                        .sort((a, b) => (a < b ? 1 : -1))
+                        .sort((a, b) => (displayFile(a) < displayFile(b) ? 1 : -1))
                         .map((f) => (
                           <button
                             key={f}
@@ -990,7 +991,7 @@ export function NotesPanel({
               <em>
                 {(() => {
                   const w = countWords(content);
-                  if (w <= 0) return "";
+                  if (w <= 0) return statusLabel;
                   // the exact price of the next floor, spelled out
                   const f = floorsOf(w);
                   let need = 0;
@@ -1001,13 +1002,15 @@ export function NotesPanel({
                     }
                   }
                   const tonight = Math.floor(Math.min(105, wordWatts(w)) + 28);
-                  return (
-                    `${w}${t("notes.wordunit")} · ` +
-                    (need > 0 ? `${t("notes.floor.pre")}${need}${t("notes.floor.post")} · ` : "") +
-                    `${t("notes.tonight")}${tonight}W · `
-                  );
+                  return [
+                    `${w}${t("notes.wordunit")}`,
+                    need > 0 ? `${t("notes.floor.pre")}${need}${t("notes.floor.post")}` : "",
+                    `${t("notes.tonight")}${tonight}W`,
+                    statusLabel,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
                 })()}
-                {statusLabel}
               </em>
               {connected && activeFile && canObsidian && (
                 <button
