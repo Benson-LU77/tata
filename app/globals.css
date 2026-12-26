@@ -40,14 +40,22 @@
   --display: "Cubic 11", "Silkscreen", Georgia, serif;
   --ui: "Cubic 11", "Silkscreen", ui-sans-serif, sans-serif;
   --mono: "Cubic 11", "Silkscreen", ui-monospace, monospace;
-  --pixel: "Silkscreen", "IBM Plex Mono", ui-monospace, monospace;
+  /* Two bitmap faces, two grids. Cubic 11 draws on a 12px cell, so it is
+     only ever set at 12 / 24 / 36 / 48. Silkscreen draws on an 8px cell:
+     8 / 16 / 24. Neither has a bold or an italic — never ask for one, the
+     browser will smear a fake. --pixel is anything that may carry Chinese;
+     --hud is numerals and Latin labels only. */
+  --pixel: "Cubic 11", "Silkscreen", ui-monospace, monospace;
+  --hud: "Silkscreen", "Cubic 11", ui-monospace, monospace;
   --amber: #e8b464;
   --ease: cubic-bezier(.22, 1, .36, 1);
 }
 
 * { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: var(--v0); color: var(--ink); }
-body { font-family: var(--ui); font-weight: 300; }
+body { font-family: var(--ui); font-weight: 400; font-synthesis: none; }
+/* <b> and <strong> arrive bold from the browser; these faces only have one weight */
+b, strong { font-weight: 400; }
 button, input { font: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
 button:focus-visible, input:focus-visible {
@@ -109,8 +117,8 @@ html, body {
   border: 1px solid var(--line);
   border-radius: 6px;
   background: rgba(13, 15, 19, .92);
-  font: 400 10.5px/1 var(--mono);
-  letter-spacing: .04em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 0;
   color: var(--v6);
   pointer-events: none;
   white-space: nowrap;
@@ -129,7 +137,7 @@ html, body {
   background: transparent;
   color: var(--v5);
   font: 400 12px/1 var(--mono);
-  letter-spacing: .14em;
+  letter-spacing: 2px;
   cursor: pointer;
   transition: color .3s ease;
 }
@@ -185,15 +193,15 @@ html, body {
 }
 .intro-brand {
   margin: 0;
-  font: 500 clamp(40px, 7vw, 64px)/1.05 var(--display);
-  letter-spacing: .01em;
+  font: 400 48px/1 var(--display);
+  letter-spacing: 0;
   color: var(--v7);
   animation: introRise 1.1s var(--ease) both;
 }
 .intro-line {
   margin: 0;
-  font: 400 11px/1 var(--mono);
-  letter-spacing: .22em;
+  font: 400 8px/1 var(--hud);
+  letter-spacing: 2px;
   color: var(--v5);
   animation: introRise 1.1s .18s var(--ease) both;
 }
@@ -235,29 +243,29 @@ html, body {
 .brand-you .depot-thumb { position: static; transform: none; }
 .brand-col { display: grid; gap: 8px; padding-top: 2px; }
 .brand-eyebrow {
-  font: 500 8.5px/1 var(--mono);
-  letter-spacing: .34em;
+  font: 400 8px/1 var(--hud);
+  letter-spacing: 3px;
   color: var(--v4);
   text-transform: uppercase;
   margin-bottom: 1px;
 }
 .brand-ledger {
-  font: 400 9.5px/1.4 var(--mono);
-  letter-spacing: .12em;
+  font: 400 12px/1.5 var(--mono);
+  letter-spacing: 1px;
   color: var(--v4);
 }
 .brand-ledger { text-transform: uppercase; }
 .brand-word {
-  font: 500 17px/1 var(--display);
-  letter-spacing: .02em;
+  font: 400 24px/1 var(--display);
+  letter-spacing: 0;
   color: var(--v7);
 }
 .signal {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font: 400 9.5px/1 var(--mono);
-  letter-spacing: .18em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 2px;
   color: var(--v5);
 }
 .signal i {
@@ -354,8 +362,8 @@ html, body {
   border-radius: 10px;
   background: rgba(13, 15, 19, .9);
   color: var(--v6);
-  font: 400 12.5px/1.2 var(--mono);
-  letter-spacing: .04em;
+  font: 400 12px/1.25 var(--mono);
+  letter-spacing: 0;
 }
 .search-veil input::placeholder { color: var(--v4); }
 .search-veil input:focus { outline: none; border-color: var(--v4); }
@@ -373,8 +381,8 @@ html, body {
   gap: 12px;
 }
 .time-date {
-  font: 400 10px/1 var(--mono);
-  letter-spacing: .22em;
+  font: 400 8px/1 var(--hud);
+  letter-spacing: 1px;
   color: var(--v5);
 }
 .time-ruler {
@@ -423,9 +431,9 @@ html, body {
   border-radius: 999px;
   background: rgba(13, 15, 19, .72);
   color: var(--v6);
-  font: 500 15px/1 var(--display);
-  font-style: italic;
-  letter-spacing: .03em;
+  font: 400 12px/1 var(--display);
+  font-style: normal;
+  letter-spacing: 0;
   cursor: pointer;
   transition: color .3s ease, border-color .3s ease, background .3s ease;
 }
@@ -447,14 +455,14 @@ html, body {
   gap: 6px;
 }
 .night-clock b {
-  font: 400 20px/1 var(--mono);
-  letter-spacing: .1em;
+  font: 400 16px/1 var(--hud);
+  letter-spacing: 1px;
   color: var(--v6);
   font-variant-numeric: tabular-nums;
 }
 .night-clock span {
-  font: 400 9px/1 var(--mono);
-  letter-spacing: .2em;
+  font: 400 8px/1 var(--hud);
+  letter-spacing: 1px;
   color: var(--v4);
 }
 
@@ -492,8 +500,8 @@ html, body {
   border-bottom: 1px solid var(--line);
 }
 .panel-heading span {
-  font: 500 11px/1 var(--mono);
-  letter-spacing: .18em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 2px;
   color: var(--v5);
 }
 .panel-heading button {
@@ -504,7 +512,7 @@ html, body {
   border: 1px solid var(--line);
   border-radius: 50%;
   background: transparent;
-  font-size: 18px;
+  font-size: 24px;
   cursor: pointer;
 }
 
@@ -515,8 +523,8 @@ html, body {
   justify-content: space-between;
 }
 .panel-toggles label > span {
-  font: 400 12.5px/1 var(--ui);
-  letter-spacing: .05em;
+  font: 400 12px/1 var(--ui);
+  letter-spacing: 1px;
   color: var(--v6);
 }
 .toggle {
@@ -551,11 +559,11 @@ html, body {
   border-top: 1px solid var(--line);
 }
 .panel-shortcuts span {
-  font: 400 10.5px/1.5 var(--mono);
-  letter-spacing: .06em;
+  font: 400 12px/1.5 var(--mono);
+  letter-spacing: 1px;
   color: var(--v4);
 }
-.panel-shortcuts b { color: var(--v5); font-weight: 500; }
+.panel-shortcuts b { color: var(--v5); font-weight: 400; }
 
 /* ============================================================
    筆記面板（Obsidian）
@@ -609,7 +617,7 @@ html, body {
   border: 1px solid var(--line);
   border-radius: 50%;
   background: transparent;
-  font-size: 13px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -743,7 +751,7 @@ a.panel-export { display: block; text-align: center; text-decoration: none; }
 /* where the words live — a fact, spoken quietly */
 .settings-where {
   margin: 0;
-  font: 400 11px/1.6 var(--ui);
+  font: 400 12px/1.75 var(--ui);
   color: var(--v5);
 }
 
@@ -752,8 +760,8 @@ a.panel-export { display: block; text-align: center; text-decoration: none; }
   margin: 10px 0 0;
   padding-top: 12px;
   border-top: 1px solid var(--line);
-  font: 400 8.5px/1 var(--pixel);
-  letter-spacing: .22em;
+  font: 400 12px/1 var(--pixel);
+  letter-spacing: 3px;
   color: var(--v4);
   text-transform: uppercase;
 }
@@ -761,7 +769,7 @@ a.panel-export { display: block; text-align: center; text-decoration: none; }
 
 /* the desk answers back after Send */
 .feedback-note {
-  font: 400 10.5px/1.5 var(--mono);
+  font: 400 12px/1.5 var(--mono);
   font-style: normal;
   color: var(--amber);
 }
@@ -775,7 +783,7 @@ a.panel-export { display: block; text-align: center; text-decoration: none; }
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, .02);
   color: var(--v6);
-  font: 400 12.5px/1.6 var(--ui);
+  font: 400 12px/1.75 var(--ui);
 }
 .feedback-box textarea:focus { outline: none; border-color: var(--v4); }
 .feedback-send:disabled { opacity: .45; cursor: default; }
@@ -795,13 +803,13 @@ label.panel-export {
   border-radius: 0;
   cursor: pointer;
   font: inherit;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .setup-card:hover,
 .setup-card:focus-visible { color: var(--p3); outline: none; }
-.setup-card strong { font-size: 14px; letter-spacing: 0.04em; }
-.setup-card span { font-size: 11px; opacity: 0.75; line-height: 1.5; }
+.setup-card strong { font-size: 12px; letter-spacing: 0; }
+.setup-card span { font-size: 12px; opacity: 0.75; line-height: 1.5; }
 .page-regrant {
   margin-left: 8px;
   padding: 2px 8px;
@@ -811,12 +819,12 @@ label.panel-export {
   border-radius: 0;
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
 }
 .notes-setup label { display: grid; gap: 7px; }
 .notes-setup label span {
-  font: 500 10px/1 var(--ui);
-  letter-spacing: .12em;
+  font: 400 12px/1 var(--ui);
+  letter-spacing: 1px;
   color: rgba(255, 255, 255, .4);
 }
 .notes-setup input {
@@ -826,21 +834,21 @@ label.panel-export {
   border: 1px solid var(--line);
   border-radius: 7px;
   background: rgba(255, 255, 255, .05);
-  font-size: 13px;
+  font-size: 12px;
 }
 .notes-setup input::placeholder { color: rgba(255, 255, 255, .25); }
 .notes-help {
   margin: 2px 0 0;
   color: rgba(255, 255, 255, .35);
-  font-size: 10.5px;
-  line-height: 1.7;
-  letter-spacing: .03em;
+  font-size: 12px;
+  line-height: 1.75;
+  letter-spacing: 0;
 }
 .notes-error {
   margin: 0;
   color: #e88f7a;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.75;
 }
 
 .notes-primary {
@@ -850,8 +858,8 @@ label.panel-export {
   border: 0;
   border-radius: 999px;
   background: var(--accent);
-  font: 500 13px/1 var(--ui);
-  letter-spacing: .06em;
+  font: 400 12px/1 var(--ui);
+  letter-spacing: 1px;
   cursor: pointer;
   transition: transform .2s ease, box-shadow .2s ease;
 }
@@ -872,7 +880,7 @@ label.panel-export {
   border-radius: 999px;
   background: rgba(255, 255, 255, .05);
   font-family: var(--ui);
-  font-size: 13px;
+  font-size: 12px;
 }
 .notes-search::placeholder { color: rgba(255, 255, 255, .28); }
 .notes-search:focus-visible {
@@ -894,8 +902,8 @@ label.panel-export {
   background: transparent;
   font-family: var(--ui);
   font-size: 12px;
-  font-weight: 500;
-  letter-spacing: .03em;
+  font-weight: 400;
+  letter-spacing: 0;
   cursor: pointer;
   transition: color .2s ease, border-color .2s ease, background .2s ease;
 }
@@ -931,14 +939,14 @@ label.panel-export {
 }
 .notes-files > button:hover { background: rgba(255, 255, 255, .05); color: var(--ink); }
 .notes-files > button strong {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 400;
-  letter-spacing: .05em;
+  letter-spacing: 1px;
 }
 .notes-files > button em {
   font-family: var(--display);
-  font-style: italic;
-  font-size: 13.5px;
+  font-style: normal;
+  font-size: 12px;
   color: rgba(255, 255, 255, .4);
   white-space: nowrap;
   overflow: hidden;
@@ -993,22 +1001,22 @@ label.panel-export {
   border: 1px solid var(--line);
   border-radius: 50%;
   background: transparent;
-  font-size: 15px;
+  font-size: 12px;
   cursor: pointer;
 }
 .notes-editor-bar strong {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 400;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .notes-editor-bar em {
   flex: none;
-  font: 400 10px/1 var(--ui);
-  letter-spacing: .1em;
+  font: 400 12px/1 var(--ui);
+  letter-spacing: 1px;
   font-style: normal;
   color: rgba(var(--accent-rgb), .8);
 }
@@ -1038,8 +1046,8 @@ label.panel-export {
   border: 1px solid rgba(var(--accent-rgb), .3);
   border-radius: 10px;
   background: rgba(var(--accent-rgb), .07);
-  font: 400 11px/1.5 var(--ui);
-  letter-spacing: .04em;
+  font: 400 12px/1.5 var(--ui);
+  letter-spacing: 0;
   color: rgba(226, 228, 233, .75);
 }
 .notes-conflict .conflict-actions {
@@ -1053,8 +1061,8 @@ label.panel-export {
   border-radius: 999px;
   background: transparent;
   color: rgba(226, 228, 233, .7);
-  font: 400 10.5px/1 var(--ui);
-  letter-spacing: .05em;
+  font: 400 12px/1 var(--ui);
+  letter-spacing: 1px;
   cursor: pointer;
   transition: color .25s ease, border-color .25s ease;
 }
@@ -1079,7 +1087,7 @@ label.panel-export {
   background: transparent;
   font-family: var(--ui);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   cursor: pointer;
   transition: color .2s ease, background .2s ease;
 }
@@ -1090,8 +1098,8 @@ label.panel-export {
 .notes-tools .tools-gap { flex: 1; }
 .notes-tools .tools-hint {
   margin-left: 8px;
-  font-size: 10px;
-  letter-spacing: .06em;
+  font-size: 12px;
+  letter-spacing: 1px;
   color: rgba(226, 228, 233, .42);
 }
 /* CodeMirror live-preview editor on the paper page */
@@ -1108,14 +1116,14 @@ label.panel-export {
 }
 .note-cm .cm-scroller {
   font-family: var(--ui);
-  font-weight: 300;
-  letter-spacing: .02em;
-  line-height: 1.9;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 2;
   overflow-y: auto;
 }
-.notes-editor.size-s .cm-scroller { font-size: 13px; }
-.notes-editor.size-m .cm-scroller { font-size: 15px; }
-.notes-editor.size-l .cm-scroller { font-size: 17.5px; }
+.notes-editor.size-s .cm-scroller { font-size: 12px; }
+.notes-editor.size-m .cm-scroller { font-size: 18px; }
+.notes-editor.size-l .cm-scroller { font-size: 24px; }
 .note-cm .cm-content {
   padding: 2px 2px 40px;
   color: rgba(226, 228, 233, .9);
@@ -1124,33 +1132,36 @@ label.panel-export {
 .note-cm .cm-line { padding: 0; }
 .note-cm .cm-placeholder {
   font-family: var(--display);
-  font-style: italic;
-  font-size: 1.1em;
+  font-style: normal;
+  font-size: 1em;
   color: rgba(255, 255, 255, .28);
 }
 .note-cm .cm-cursor { border-left-color: var(--accent); }
 .note-cm .cm-selectionBackground { background: rgba(var(--accent-rgb), .16) !important; }
 
 /* markdown live styling */
-.note-cm .nh1 { font-family: var(--display); font-weight: 600; font-size: 1.7em; line-height: 1.4; }
-.note-cm .nh2 { font-family: var(--display); font-weight: 600; font-size: 1.45em; line-height: 1.4; }
-.note-cm .nh3 { font-family: var(--display); font-weight: 500; font-size: 1.2em; line-height: 1.4; }
-.note-cm .nstrong { font-weight: 600; color: rgba(240, 241, 244, .98); }
-.note-cm .nem { font-style: italic; }
-.note-cm .nquote { font-family: var(--display); font-style: italic; color: rgba(var(--accent-rgb), .8); }
-.note-cm .nstamp { font-family: var(--display); font-style: italic; font-weight: 400; font-size: 1em; color: rgba(var(--accent-rgb), .8); }
+.note-cm .nh1 { font-family: var(--display); font-weight: 400; font-size: 2em; line-height: 1.5; }
+.note-cm .nh2 { font-family: var(--display); font-weight: 400; font-size: 1.5em; line-height: 1.5; }
+/* the faces have no bold and no italic, so emphasis is drawn the bitmap
+   way: bold strikes every stroke twice, one pixel over; italic is a rule
+   under the words */
+.note-cm .nh3 { font-family: var(--display); font-weight: 400; font-size: 1em; line-height: 1.5; text-shadow: 1px 0 0 currentColor; }
+.note-cm .nstrong { font-weight: 400; color: rgba(240, 241, 244, .98); text-shadow: 1px 0 0 currentColor; }
+.note-cm .nem { font-style: normal; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.note-cm .nquote { font-family: var(--display); font-style: normal; color: rgba(var(--accent-rgb), .8); }
+.note-cm .nstamp { font-family: var(--display); font-style: normal; font-weight: 400; font-size: 1em; color: rgba(var(--accent-rgb), .8); }
 .note-cm .nmark { color: rgba(236, 238, 242, .3); }
-.note-cm .nrule { color: rgba(236, 238, 242, .3); letter-spacing: .3em; }
+.note-cm .nrule { color: rgba(236, 238, 242, .3); letter-spacing: 4px; }
 .note-cm .ncode { font-family: ui-monospace, Menlo, monospace; font-size: .92em; color: rgba(226, 228, 233, .85); }
 
 /* live-preview marks */
 .cm-bullet {
   color: rgba(var(--accent-rgb), .75);
-  font-weight: 600;
+  font-weight: 400;
 }
 .note-cm .cm-olmark {
   color: rgba(var(--accent-rgb), .75);
-  font-weight: 500;
+  font-weight: 400;
 }
 .note-cm .cm-quoteline {
   border-left: 2px solid rgba(var(--accent-rgb), .35);
@@ -1190,7 +1201,7 @@ label.panel-export {
 }
 .cm-tooltip-autocomplete ul {
   font-family: var(--ui) !important;
-  font-size: 12.5px !important;
+  font-size: 12px !important;
   max-height: 240px !important;
 }
 .cm-tooltip-autocomplete ul li {
@@ -1204,15 +1215,15 @@ label.panel-export {
 .cm-tooltip-autocomplete .cm-completionDetail {
   margin-left: 12px;
   font-style: normal;
-  font-size: 10.5px;
+  font-size: 12px;
   color: rgba(255, 255, 255, .35);
 }
 .cm-completionMatchedText { text-decoration: none !important; color: var(--accent); }
 .notes-editor-bar strong {
   font-family: var(--display);
-  font-style: italic;
-  font-size: 19px;
-  font-weight: 500;
+  font-style: normal;
+  font-size: 24px;
+  font-weight: 400;
 }
 .notes-plain {
   align-self: flex-start;
@@ -1220,8 +1231,8 @@ label.panel-export {
   color: rgba(255, 255, 255, .35);
   border: 0;
   background: transparent;
-  font-size: 11px;
-  letter-spacing: .08em;
+  font-size: 12px;
+  letter-spacing: 1px;
   cursor: pointer;
 }
 .notes-plain:hover { color: rgba(255, 255, 255, .6); }
@@ -1296,7 +1307,7 @@ label.panel-export {
   .topbar-actions { gap: 5px; }
   .topbar-actions button { width: 40px; height: 40px; }
   .time-ruler { width: min(300px, 78vw); }
-  .tonight-cta { padding: 10px 18px; font-size: 14px; }
+  .tonight-cta { padding: 10px 18px; font-size: 12px; }
 
   /* the status bar already tells the time — the corner clock retires */
   .night-clock { display: none; }
@@ -1315,13 +1326,13 @@ label.panel-export {
   /* the figure grows a step with the words (inline style needs the shove) */
   .brand-you .depot-thumb { width: auto !important; height: 36px !important; }
   .brand-col { gap: 4px; padding-top: 1px; }
-  .brand-word { font-size: 13px; }
-  .brand-eyebrow { font-size: 8px; letter-spacing: .24em; }
+  .brand-word { font-size: 12px; }
+  .brand-eyebrow { font-size: 8px; letter-spacing: 2px; }
   /* the ledger line is desk furniture — the mirror still tells it all */
   .brand-ledger { display: none; }
   /* the phone already fills the glass — no fullscreen row */
   .row-fullscreen { display: none; }
-  .signal { gap: 5px; font-size: 9px; }
+  .signal { gap: 5px; font-size: 12px; }
 }
 
 /* ============================================================
@@ -1342,26 +1353,29 @@ label.panel-export {
    ============================================================ */
 
 .signal,
-.time-date,
 .city-label,
 .city-first,
-.night-clock b,
-.night-clock span,
 .search-veil input,
-.panel-shortcuts span,
-.intro-line {
+.panel-shortcuts span {
   font-family: var(--pixel);
   font-weight: 400;
 }
-.signal { font-size: 8px; letter-spacing: .12em; }
-.time-date { font-size: 9px; letter-spacing: .14em; }
-.night-clock b { font-size: 16px; letter-spacing: .06em; }
-.night-clock span { font-size: 8px; letter-spacing: .12em; }
-.city-label { font-size: 9px; letter-spacing: .05em; }
-.city-first { font-size: 10px; letter-spacing: .1em; }
-.search-veil input { font-size: 11px; }
-.panel-shortcuts span { font-size: 9px; }
-.intro-line { font-size: 9px; letter-spacing: .3em; }
+.time-date,
+.night-clock b,
+.night-clock span,
+.intro-line {
+  font-family: var(--hud);
+  font-weight: 400;
+}
+.signal { font-size: 12px; letter-spacing: 1px; }
+.time-date { font-size: 8px; letter-spacing: 1px; }
+.night-clock b { font-size: 16px; letter-spacing: 1px; }
+.night-clock span { font-size: 8px; letter-spacing: 1px; }
+.city-label { font-size: 12px; letter-spacing: 1px; }
+.city-first { font-size: 12px; letter-spacing: 1px; }
+.search-veil input { font-size: 12px; }
+.panel-shortcuts span { font-size: 12px; }
+.intro-line { font-size: 8px; letter-spacing: 2px; }
 
 .city-label,
 .search-veil input,
@@ -1376,9 +1390,9 @@ label.panel-export {
 .signal.live i { background: var(--amber); box-shadow: 0 0 6px rgba(232, 180, 100, .55); }
 
 .tonight-cta {
-  font: 400 11px/1 var(--pixel);
+  font: 400 12px/1 var(--pixel);
   font-style: normal;
-  letter-spacing: .1em;
+  letter-spacing: 1px;
   border-width: 1px;
   box-shadow: 2px 2px 0 rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(255, 255, 255, .03);
 }
@@ -1424,12 +1438,12 @@ label.panel-export {
 }
 .id-fields .lv-bar { margin-top: 3px; }
 .depot-balance b {
-  font: 400 26px/1 var(--pixel);
+  font: 400 24px/1 var(--hud);
   color: var(--v7);
 }
 .depot-balance span {
-  font: 400 8.5px/1 var(--pixel);
-  letter-spacing: .14em;
+  font: 400 12px/1 var(--pixel);
+  letter-spacing: 2px;
   color: var(--v5);
 }
 
@@ -1437,7 +1451,9 @@ label.panel-export {
    Each tile is goods + name + price; the sentence lives at the counter. */
 .depot-items {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* as many shelves across as leave the label under each some air: the
+     longest is eight characters, 104px, and it is never broken in two */
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   gap: 8px;
   overflow-y: auto;
 }
@@ -1447,7 +1463,7 @@ label.panel-export {
      centred, so every name lines up with its neighbours' */
   grid-template-rows: 38px auto auto;
   gap: 6px;
-  padding: 12px 6px 10px;
+  padding: 12px 2px 10px;
   justify-items: center;
   align-content: start;
   text-align: center;
@@ -1462,15 +1478,26 @@ label.panel-export {
 .depot-item.owned { opacity: 1; border-color: rgba(255, 255, 255, .16); }
 .depot-item.picked { border-color: rgba(232, 180, 100, .55); background: rgba(232, 180, 100, .05); }
 .depot-item strong {
-  font: 400 10px/1.35 var(--pixel);
+  font: 400 12px/1.25 var(--pixel);
   color: var(--v7);
 }
 .depot-item span {
-  font: 400 8.5px/1 var(--pixel);
-  letter-spacing: .08em;
+  /* eight full-width characters must fit a third of a phone */
+  font: 400 12px/1.25 var(--pixel);
+  letter-spacing: 0;
+  white-space: nowrap;
   color: var(--v5);
 }
 .depot-item.owned span { color: var(--v6); }
+/* a Cubic character is 11 dots on a 13-dot advance. On a 3x phone the face
+   can step down to 8px and stay on the grid — two device pixels to the dot —
+   so the label sits small under its name and the shelf holds three across.
+   At 1x and 2x 8px would smear, so there the label stays 12 and the shelf
+   gives it room instead. */
+@media (min-resolution: 3dppx) {
+  .depot-items { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+  .depot-item span { font-size: 8px; }
+}
 
 /* the depot splits into three posts: heading on top, shelves scrolling
    in the middle, counter holding the floor. No sticky involved — iOS
@@ -1505,11 +1532,11 @@ label.panel-export {
   gap: 4px;
 }
 .depot-counter strong {
-  font: 400 10.5px/1.3 var(--pixel);
+  font: 400 12px/1.25 var(--pixel);
   color: var(--v7);
 }
 .depot-counter em {
-  font: 400 11.5px/1.45 var(--ui);
+  font: 400 12px/1.5 var(--ui);
   font-style: normal;
   color: var(--v5);
 }
@@ -1520,8 +1547,8 @@ label.panel-export {
   min-height: 36px;
   border: 1px solid rgba(232, 180, 100, .55);
   background: transparent;
-  font: 400 9.5px/1 var(--pixel);
-  letter-spacing: .08em;
+  font: 400 12px/1 var(--pixel);
+  letter-spacing: 1px;
   color: var(--amber);
   cursor: pointer;
 }
@@ -1536,8 +1563,8 @@ label.panel-export {
   margin: 0;
   padding-top: 12px;
   border-top: 1px solid var(--line);
-  font: 400 8.5px/1.7 var(--pixel);
-  letter-spacing: .08em;
+  font: 400 12px/1.75 var(--pixel);
+  letter-spacing: 1px;
   color: var(--v4);
 }
 .depot-item.active { border-color: rgba(232, 180, 100, .4); }
@@ -1556,8 +1583,8 @@ label.panel-export {
   gap: 14px;
 }
 .month-dock span {
-  font: 400 10px/1 var(--pixel);
-  letter-spacing: .18em;
+  font: 400 12px/1 var(--pixel);
+  letter-spacing: 2px;
   color: var(--v5);
   min-width: 74px;
   text-align: center;
@@ -1569,7 +1596,7 @@ label.panel-export {
   border: 1px solid var(--line);
   background: transparent;
   color: var(--v5);
-  font-size: 9px;
+  font-size: 12px;
   cursor: pointer;
   transition: color .25s ease, border-color .25s ease;
 }
@@ -1598,8 +1625,8 @@ label.panel-export {
   border-top: 1px solid var(--line);
 }
 .depot-orders span {
-  font: 400 9px/1.5 var(--pixel);
-  letter-spacing: .08em;
+  font: 400 12px/1.5 var(--pixel);
+  letter-spacing: 1px;
   color: var(--v4);
 }
 .depot-orders span.done { color: var(--v6); }
@@ -1614,9 +1641,9 @@ label.panel-export {
   opacity: .55;
 }
 .dex-item.found { border-style: solid; opacity: 1; }
-.dex-item strong { font: 400 11px/1.3 var(--pixel); color: var(--v7); }
-.dex-item em { font: 400 11.5px/1.5 var(--ui); font-style: normal; color: var(--v5); }
-.dex-item span { font: 400 9px/1 var(--pixel); letter-spacing: .1em; color: var(--v4); }
+.dex-item strong { font: 400 12px/1.25 var(--pixel); color: var(--v7); }
+.dex-item em { font: 400 12px/1.5 var(--ui); font-style: normal; color: var(--v5); }
+.dex-item span { font: 400 12px/1 var(--pixel); letter-spacing: 1px; color: var(--v4); }
 .dex-item.found span { color: var(--v6); }
 
 .no-gl {
@@ -1627,8 +1654,8 @@ label.panel-export {
   justify-items: center;
   gap: 10px;
 }
-.no-gl strong { font: 500 18px/1.4 var(--display); color: var(--v6); }
-.no-gl span { font: 400 10px/1.6 var(--pixel); letter-spacing: .08em; color: var(--v4); }
+.no-gl strong { font: 400 24px/1.5 var(--display); color: var(--v6); }
+.no-gl span { font: 400 12px/1.75 var(--pixel); letter-spacing: 1px; color: var(--v4); }
 
 .notes-recent {
   display: flex;
@@ -1644,8 +1671,8 @@ label.panel-export {
   border: 1px solid var(--line);
   background: transparent;
   color: var(--v5);
-  font: 400 10px/1 var(--mono);
-  letter-spacing: .03em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 0;
   cursor: pointer;
   white-space: nowrap;
   transition: color .25s ease, border-color .25s ease;
@@ -1669,16 +1696,16 @@ label.panel-export {
   padding: 7px 10px;
   border: 1px solid var(--v4);
   background: rgba(13, 15, 19, .95);
-  font: 400 11px/1.45 var(--mono);
-  letter-spacing: .03em;
+  font: 400 12px/1.5 var(--mono);
+  letter-spacing: 0;
   color: var(--v6);
   pointer-events: none;
 }
 
 .city-bubble strong {
-  font-weight: 600;
-  font-size: 9.5px;
-  letter-spacing: .08em;
+  font-weight: 400;
+  font-size: 12px;
+  letter-spacing: 1px;
   text-transform: uppercase;
   color: var(--v5);
 }
@@ -1691,8 +1718,8 @@ label.panel-export {
 .mirror-watts {
   margin-left: auto;
   margin-right: 14px;
-  font: 400 10px/1 var(--pixel);
-  letter-spacing: .12em;
+  font: 400 12px/1 var(--pixel);
+  letter-spacing: 1px;
   color: var(--amber);
 }
 
@@ -1723,8 +1750,8 @@ label.panel-export {
 .mirror-row-title {
   display: block;
   margin-bottom: 5px;
-  font: 400 9.5px/1 var(--mono);
-  letter-spacing: .1em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 1px;
   text-transform: uppercase;
   color: var(--v5);
 }
@@ -1739,8 +1766,8 @@ label.panel-export {
   padding: 5px 9px;
   border: 1px solid var(--line);
   background: transparent;
-  font: 400 10.5px/1 var(--mono);
-  letter-spacing: .03em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 0;
   color: var(--v6);
   cursor: pointer;
 }
@@ -1764,8 +1791,8 @@ label.panel-export {
   padding: 8px 16px;
   border: 1px solid var(--amber);
   background: transparent;
-  font: 500 11px/1 var(--mono);
-  letter-spacing: .08em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 1px;
   text-transform: uppercase;
   color: var(--amber);
   cursor: pointer;
@@ -1809,8 +1836,8 @@ label.panel-export {
   padding: 10px 18px;
   border: 1px solid var(--amber);
   background: rgba(13, 15, 19, .94);
-  font: 500 12px/1 var(--mono);
-  letter-spacing: .12em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 1px;
   color: var(--amber);
   pointer-events: none;
   animation: toast-in .5s ease both;
@@ -1846,16 +1873,16 @@ label.panel-export {
   padding: 6px 8px;
   border: 0;
   background: transparent;
-  font: 400 11px/1.3 var(--mono);
+  font: 400 12px/1.25 var(--mono);
   color: var(--v6);
   cursor: pointer;
   text-align: left;
 }
 .month-list button:hover { background: rgba(255, 255, 255, .05); }
 .month-list button span { color: var(--v5); flex: none; }
-.month-list button strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.month-list button strong { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .month-list button em { margin-left: auto; font-style: normal; color: var(--v4); flex: none; }
-.month-list p { padding: 8px; font: 400 11px/1.4 var(--mono); color: var(--v5); }
+.month-list p { padding: 8px; font: 400 12px/1.5 var(--mono); color: var(--v5); }
 
 /* the month label is long-form — dates don't fold into squares */
 .month-dock .month-label {
@@ -1866,7 +1893,7 @@ label.panel-export {
   font-variant-numeric: tabular-nums;
 }
 
-.dex-prof { font-weight: 400; color: var(--v5); font-size: 10px; letter-spacing: .06em; }
+.dex-prof { font-weight: 400; color: var(--v5); font-size: 12px; letter-spacing: 1px; }
 
 /* the dialogue box docks — a steady window, Pokemon-style */
 .city-bubble--docked {
@@ -1895,8 +1922,8 @@ label.panel-export {
   padding: 4px 0 8px;
 }
 .notes-backlinks span {
-  font: 400 9.5px/1 var(--mono);
-  letter-spacing: .08em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 1px;
   text-transform: uppercase;
   color: var(--v4);
 }
@@ -1904,7 +1931,7 @@ label.panel-export {
   padding: 3px 8px;
   border: 1px solid var(--line);
   background: transparent;
-  font: 400 10.5px/1 var(--mono);
+  font: 400 12px/1 var(--mono);
   color: var(--v5);
   cursor: pointer;
 }
@@ -1915,7 +1942,7 @@ label.panel-export {
   content: "●";
   margin-right: 6px;
   color: var(--amber);
-  font-size: 8px;
+  font-size: 12px;
   vertical-align: 2px;
 }
 .letter-veil {
@@ -1938,7 +1965,7 @@ label.panel-export {
 }
 .letter-paper pre {
   white-space: pre-wrap;
-  font: 400 12.5px/1.9 var(--mono);
+  font: 400 12px/2 var(--mono);
   color: var(--v6);
 }
 .letter-actions {
@@ -1951,8 +1978,8 @@ label.panel-export {
   padding: 6px 14px;
   border: 1px solid var(--line);
   background: transparent;
-  font: 400 10.5px/1 var(--mono);
-  letter-spacing: .06em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 1px;
   color: var(--v6);
   cursor: pointer;
 }
@@ -1998,9 +2025,9 @@ label.panel-export {
   text-align: center;
 }
 .welcome-card p {
-  font: 400 14px/2 var(--mono);
+  font: 400 12px/2 var(--mono);
   color: var(--p1, #0d0f13);
-  letter-spacing: .04em;
+  letter-spacing: 0;
 }
 .welcome-actions {
   display: flex;
@@ -2013,7 +2040,7 @@ label.panel-export {
   border: 1px solid var(--line);
   background: transparent;
   font: 400 12px/1 var(--mono);
-  letter-spacing: .08em;
+  letter-spacing: 1px;
   color: var(--v6);
   cursor: pointer;
   min-height: 44px;
@@ -2023,7 +2050,7 @@ label.panel-export {
   border: 2px solid var(--p0, #06070a);
   color: var(--p0, #06070a);
   background: transparent;
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .sw-toast { display: flex; gap: 12px; align-items: center; pointer-events: auto; }
@@ -2031,7 +2058,7 @@ label.panel-export {
   padding: 6px 12px;
   border: 1px solid var(--line);
   background: transparent;
-  font: 400 10.5px/1 var(--mono);
+  font: 400 12px/1 var(--mono);
   color: var(--v6);
   cursor: pointer;
 }
@@ -2044,9 +2071,9 @@ label.panel-export {
   gap: 6px;
 }
 .notes-steps li {
-  font: 400 12px/1.7 var(--mono);
+  font: 400 12px/1.75 var(--mono);
   color: var(--v5);
-  letter-spacing: .03em;
+  letter-spacing: 0;
 }
 
 /* the character card: your amber self, level worn like a name */
@@ -2073,14 +2100,14 @@ label.panel-export {
   text-align: left;
 }
 .hud-col b {
-  font: 500 11px/1 var(--mono);
-  letter-spacing: .12em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 1px;
   color: var(--amber);
 }
 .hud-col em {
-  font: 400 9.5px/1 var(--mono);
+  font: 400 12px/1 var(--mono);
   font-style: normal;
-  letter-spacing: .08em;
+  letter-spacing: 1px;
   color: var(--v4);
 }
 
@@ -2097,8 +2124,8 @@ label.panel-export {
   padding: 6px 10px;
   border: 1px solid var(--line);
   background: transparent;
-  font: 400 10.5px/1 var(--mono);
-  letter-spacing: .06em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 1px;
   color: var(--v5);
   cursor: pointer;
   min-height: 32px;
@@ -2114,7 +2141,7 @@ label.panel-export {
   border: 1px solid var(--line);
   background: transparent;
   color: var(--v5);
-  font: 400 14px/1 var(--mono);
+  font: 400 12px/1 var(--mono);
   min-width: 36px;
   min-height: 36px;
   cursor: pointer;
@@ -2133,7 +2160,7 @@ label.panel-export {
   padding: 9px 12px;
   border: 1px solid var(--line);
   background: rgba(13, 15, 19, .8);
-  font: 400 11.5px/1.3 var(--mono);
+  font: 400 12px/1.25 var(--mono);
   color: var(--v6);
   cursor: pointer;
   text-align: left;
@@ -2142,9 +2169,9 @@ label.panel-export {
 .search-results em { color: var(--v4); font-style: normal; white-space: nowrap; }
 .search-empty {
   margin-top: 10px;
-  font: 400 11px/1.6 var(--mono);
+  font: 400 12px/1.75 var(--mono);
   color: var(--v4);
-  letter-spacing: .05em;
+  letter-spacing: 1px;
 }
 
 /* the mirror, reachable without a keyboard */
@@ -2152,8 +2179,8 @@ label.panel-export {
   padding: 11px 14px;
   border: 1px solid var(--line);
   background: transparent;
-  font: 400 11px/1 var(--mono);
-  letter-spacing: .08em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 1px;
   color: var(--amber);
   border-color: rgba(224, 168, 79, .4);
   cursor: pointer;
@@ -2188,20 +2215,20 @@ label.panel-export {
   max-width: calc(100vw - 32px);
 }
 .pick-chip strong {
-  font: 400 12px/1.3 var(--mono);
+  font: 400 12px/1.25 var(--mono);
   color: var(--v6);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pick-chip em { font: 400 10.5px/1 var(--mono); color: var(--v4); font-style: normal; white-space: nowrap; }
+.pick-chip em { font: 400 12px/1 var(--mono); color: var(--v4); font-style: normal; white-space: nowrap; }
 .pick-chip button {
   flex: none;
   white-space: nowrap; /* two CJK glyphs are a word, not a column */
   border: 1px solid var(--line);
   background: transparent;
   color: var(--v6);
-  font: 400 11px/1 var(--mono);
+  font: 400 12px/1 var(--mono);
   padding: 8px 12px;
   min-height: 36px;
   cursor: pointer;
@@ -2221,8 +2248,8 @@ label.panel-export {
   padding: 5px 10px;
   border: 1px solid rgba(224, 168, 79, .4);
   background: rgba(10, 12, 16, .9);
-  font: 400 10px/1 var(--mono);
-  letter-spacing: .08em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 1px;
   color: var(--amber);
   cursor: pointer;
 }
@@ -2238,7 +2265,7 @@ label.panel-export {
   padding: 10px 16px;
   border: 1px solid var(--amber);
   background: rgba(10, 12, 16, .94);
-  font: 400 11.5px/1.4 var(--mono);
+  font: 400 12px/1.5 var(--mono);
   color: var(--amber);
   max-width: calc(100vw - 32px);
 }
@@ -2289,7 +2316,7 @@ label.panel-export {
   background: transparent;
   border: 0;
   color: var(--v5);
-  font: 400 18px/1 var(--mono);
+  font: 400 24px/1 var(--mono);
   cursor: pointer;
 }
 
@@ -2304,8 +2331,8 @@ label.panel-export {
   padding: 9px 14px;
   border: 1px solid rgba(224, 168, 79, .45);
   background: rgba(10, 12, 16, .85);
-  font: 400 11.5px/1.3 var(--mono);
-  letter-spacing: .04em;
+  font: 400 12px/1.25 var(--mono);
+  letter-spacing: 0;
   color: var(--amber);
   cursor: pointer;
   min-height: 38px;
@@ -2322,8 +2349,8 @@ label.panel-export {
 .mirror-name span {
   flex: none;
   white-space: nowrap;
-  font: 400 10.5px/1 var(--mono);
-  letter-spacing: .08em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 1px;
   color: var(--v5);
   text-transform: uppercase;
 }
@@ -2336,7 +2363,7 @@ label.panel-export {
   padding: 9px 10px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, .03);
-  font: 400 16px/1 var(--mono);
+  font: 400 12px/1 var(--mono);
   color: var(--v6);
 }
 
@@ -2359,8 +2386,8 @@ label.panel-export {
   padding-bottom: 10px;
 }
 .id-issuer {
-  font: 500 9.5px/1 var(--mono);
-  letter-spacing: .3em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 4px;
   color: var(--v5);
   text-transform: uppercase;
 }
@@ -2383,9 +2410,15 @@ label.panel-export {
 }
 .id-photo .depot-thumb { position: static; transform: none; }
 .id-fields { display: grid; gap: 7px; }
-.id-fields strong { font: 500 20px/1 var(--serif, Georgia, serif); color: var(--v7); letter-spacing: .04em; }
-.id-fields em { font: 400 10px/1 var(--mono); font-style: normal; color: var(--amber); letter-spacing: .18em; }
-.id-fields span { font: 400 10.5px/1.5 var(--mono); color: var(--v5); letter-spacing: .06em; }
+.id-fields strong { font: 400 24px/1 var(--display); color: var(--v7); letter-spacing: 1px; }
+.id-fields em { font: 400 12px/1 var(--mono); font-style: normal; color: var(--amber); letter-spacing: 2px; }
+.id-fields span { font: 400 12px/1.5 var(--mono); color: var(--v5); letter-spacing: 0; }
+/* each line of the record is one line: on a phone the card is 335px wide
+   and the longest of them needs every dot of it */
+@media (max-width: 430px) {
+  .id-body { gap: 12px; }
+  .id-fields span { letter-spacing: -1px; white-space: nowrap; }
+}
 .id-foot {
   display: flex;
   align-items: center;
@@ -2399,13 +2432,13 @@ label.panel-export {
   background: repeating-linear-gradient(90deg, var(--v4) 0 2px, transparent 2px 5px, var(--v3) 5px 6px, transparent 6px 10px);
   opacity: .7;
 }
-.id-serial { font: 400 9.5px/1 var(--mono); letter-spacing: .12em; color: var(--v4); }
+.id-serial { font: 400 8px/1 var(--hud); letter-spacing: 1px; color: var(--v4); }
 .id-foot button {
   padding: 7px 14px;
   border: 1px solid rgba(224, 168, 79, .45);
   background: transparent;
-  font: 400 10.5px/1 var(--mono);
-  letter-spacing: .08em;
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 1px;
   color: var(--amber);
   cursor: pointer;
   min-height: 34px;
@@ -2444,9 +2477,9 @@ label.panel-export {
 }
 .archive-month { display: grid; gap: 3px; }
 .archive-month em {
-  font: 500 10px/1 var(--mono);
+  font: 400 12px/1 var(--mono);
   font-style: normal;
-  letter-spacing: .14em;
+  letter-spacing: 2px;
   color: var(--amber);
   padding: 4px 0 5px;
   border-bottom: 1px solid var(--line);
@@ -2457,7 +2490,7 @@ label.panel-export {
   padding: 7px 8px;
   border: none;
   background: transparent;
-  font: 400 11.5px/1.3 var(--mono);
+  font: 400 12px/1.25 var(--mono);
   color: var(--v6);
   cursor: pointer;
 }
@@ -2481,7 +2514,7 @@ label.panel-export {
   min-height: 44px;
 }
 .dex-tile i {
-  font: 400 13px/1 var(--mono);
+  font: 400 12px/1 var(--mono);
   font-style: normal;
   color: var(--v3);
 }
@@ -2490,12 +2523,12 @@ label.panel-export {
 .dex-tile.picked { border-color: var(--amber); }
 .dex-tile .depot-thumb { position: static; transform: none; }
 .dex-caption {
-  font: 400 11px/1.6 var(--mono);
+  font: 400 12px/1.75 var(--mono);
   color: var(--v5);
-  letter-spacing: .04em;
+  letter-spacing: 0;
   padding: 2px 2px 0;
 }
-.dex-caption strong { color: var(--v6); font-weight: 500; }
+.dex-caption strong { color: var(--v6); font-weight: 400; }
 
 /* ============================================================
    The notebook — black, white, amber. Nothing else.
@@ -2871,7 +2904,7 @@ label.panel-export {
   border-radius: 0;
   background: var(--p6);
   color: var(--p1);
-  font: 600 14px/1 var(--mono, monospace);
+  font: 400 12px/1 var(--mono, monospace);
   cursor: pointer;
   padding: 6px 0;
 }
@@ -2887,8 +2920,8 @@ label.panel-export {
   border: 0;
   background: transparent;
   color: var(--p4);
-  font: 500 10px/1 var(--ui);
-  letter-spacing: .12em;
+  font: 400 12px/1 var(--ui);
+  letter-spacing: 1px;
   text-align: left;
   cursor: pointer;
 }
@@ -2916,7 +2949,7 @@ label.panel-export {
   border-radius: 0;
   background: var(--p6);
   color: var(--p0);
-  font: 700 13px/1 var(--mono, monospace);
+  font: 400 12px/1 var(--mono, monospace);
   cursor: pointer;
 }
 .book-x:hover { background: #ffffff; }
@@ -2985,10 +3018,10 @@ label.panel-export {
 }
 /* the date writes itself in pixels */
 .notebook .notes-editor-bar strong {
-  font-family: "Silkscreen", var(--mono, monospace);
+  font-family: var(--px);
   font-style: normal;
-  font-size: 13px;
-  letter-spacing: .04em;
+  font-size: 12px;
+  letter-spacing: 0;
   color: var(--p1);
 }
 
@@ -3070,8 +3103,8 @@ label.panel-export {
   border-radius: 0;
   background: #f2f3f5;
   color: var(--p1);
-  font-family: "Silkscreen", var(--mono, monospace);
-  font-size: 11px;
+  font-family: var(--px);
+  font-size: 12px;
   line-height: 30px;
   text-align: left;
   clip-path: polygon(0 0, 100% 0, calc(100% - 9px) 50%, 100% 100%, 0 100%);
@@ -3134,7 +3167,7 @@ label.panel-export {
   border: 2px solid var(--p0);
   background: var(--p6);
   color: var(--p0);
-  font: 700 12px/1 var(--mono, monospace);
+  font: 400 12px/1 var(--mono, monospace);
   cursor: pointer;
 }
 .archive-close:hover { background: #ffffff; }
@@ -3190,8 +3223,8 @@ label.panel-export {
   border-bottom: 2px solid var(--p0);
 }
 .archive-head strong {
-  font: 600 12px/1 var(--mono, monospace);
-  letter-spacing: .18em;
+  font: 400 12px/1 var(--mono, monospace);
+  letter-spacing: 2px;
   color: rgba(255, 255, 255, .8);
 }
 /* on the dark stand the close wears the standard square frame,
@@ -3204,7 +3237,7 @@ label.panel-export {
   border-radius: 0;
   background: transparent;
   color: var(--v5);
-  font: 400 18px/1 var(--mono, monospace);
+  font: 400 24px/1 var(--mono, monospace);
 }
 .archive-head .archive-close:hover { background: rgba(255, 255, 255, .06); }
 .archive-stand .archive-month {
@@ -3213,8 +3246,8 @@ label.panel-export {
   gap: 4px;
 }
 .archive-stand .archive-month em {
-  font: 600 10px/1 var(--mono, monospace);
-  letter-spacing: .16em;
+  font: 400 12px/1 var(--mono, monospace);
+  letter-spacing: 2px;
   color: rgba(255, 255, 255, .4);
   font-style: normal;
   padding-bottom: 4px;
@@ -3235,15 +3268,15 @@ label.panel-export {
 }
 .archive-note {
   margin: 10px 14px 4px;
-  font-size: 10px;
-  letter-spacing: .08em;
+  font-size: 12px;
+  letter-spacing: 1px;
   color: rgba(255, 255, 255, .35);
 }
 
 /* the seal on a past page */
 .page-sealed {
-  font: 500 10px/1.6 var(--ui);
-  letter-spacing: .08em;
+  font: 400 12px/1.75 var(--ui);
+  letter-spacing: 1px;
   color: var(--p4);
   font-style: normal;
 }
@@ -3269,8 +3302,8 @@ label.panel-export {
 }
 .notebook .notes-setup .notes-help {
   font-family: var(--px);
-  font-size: 13px;
-  line-height: 1.9;
+  font-size: 12px;
+  line-height: 2;
 }
 .notebook .notes-setup label span {
   font-family: var(--px);
@@ -3289,8 +3322,8 @@ label.panel-export {
   background: var(--amber, #e0a84f);
   color: #06070a;
   font-family: var(--px);
-  font-size: 14px;
-  letter-spacing: .1em;
+  font-size: 12px;
+  letter-spacing: 1px;
   box-shadow: 3px 3px 0 rgba(0, 0, 0, .5);
 }
 .notebook .notes-setup .notes-plain {
@@ -3303,11 +3336,11 @@ label.panel-export {
 .notebook .notes-connect {
   font-family: var(--px);
   font-size: 12px;
-  letter-spacing: .06em;
+  letter-spacing: 1px;
 }
 /* and the book's chrome follows */
 .notebook .notes-editor-bar strong { font-family: var(--px); }
-.notebook .notes-editor-bar em { font-family: var(--px); font-size: 11px; }
+.notebook .notes-editor-bar em { font-family: var(--px); font-size: 12px; }
 .notebook .page-gear { font-family: var(--px); }
 .archive-stand,
 .archive-stand .archive-month button,
@@ -3343,13 +3376,13 @@ label.panel-export {
   border-top: 1px solid var(--line);
 }
 .debug-panel em {
-  font: 600 9px/1 var(--mono, monospace);
-  letter-spacing: .2em;
+  font: 400 12px/1 var(--mono, monospace);
+  letter-spacing: 2px;
   color: rgba(255, 255, 255, .3);
   font-style: normal;
 }
 .debug-panel code {
-  font: 400 9px/1.5 var(--mono, monospace);
+  font: 400 12px/1.5 var(--mono, monospace);
   color: rgba(255, 255, 255, .5);
   word-break: break-all;
 }
@@ -3366,8 +3399,8 @@ label.panel-export {
   border-radius: 0;
   background: rgba(13, 15, 19, .85);
   color: var(--amber, #e0a84f);
-  font: 500 12px/1 var(--ui);
-  letter-spacing: .1em;
+  font: 400 12px/1 var(--ui);
+  letter-spacing: 1px;
   cursor: pointer;
 }
 .demo-exit:hover { background: rgba(224, 168, 79, .15); }
@@ -3377,7 +3410,7 @@ label.panel-export {
 .notes-steps a:hover { border-bottom-color: var(--amber, #e0a84f); }
 .notes-keynote {
   margin: 2px 0 0;
-  font: 400 11px/1.7 var(--px, monospace);
+  font: 400 12px/1.75 var(--px, monospace);
   color: rgba(255, 255, 255, .45);
 }
 .notes-forget { color: rgba(255, 255, 255, .4); }
@@ -3406,7 +3439,7 @@ label.panel-export {
     background: transparent;
     border: 0;
     color: var(--p3);
-    font: 400 22px/1 var(--mono, monospace);
+    font: 400 24px/1 var(--mono, monospace);
     cursor: pointer;
   }
 
@@ -3446,8 +3479,8 @@ label.panel-export {
     background: rgba(255, 255, 255, .16);
   }
   .archive-stand .archive-head strong {
-    font: 500 11px/1 var(--mono, monospace);
-    letter-spacing: .18em;
+    font: 400 12px/1 var(--mono, monospace);
+    letter-spacing: 2px;
     color: var(--v5);
   }
   .archive-stand .archive-close {
@@ -3458,7 +3491,7 @@ label.panel-export {
     border: 1px solid var(--line);
     border-radius: 0;
     background: transparent;
-    font-size: 18px;
+    font-size: 24px;
     cursor: pointer;
   }
 
@@ -3601,8 +3634,8 @@ label.panel-export {
 }
 .depot-daily .depot-thumb { position: static; transform: none; flex: none; image-rendering: pixelated; }
 .depot-daily .daily-text { display: flex; flex-direction: column; gap: 3px; }
-.depot-daily strong { color: var(--p7); font-size: 15px; }
-.depot-daily .daily-text > span { font-size: 13px; color: var(--p5); font-variant-numeric: tabular-nums; }
+.depot-daily strong { color: var(--p7); font-size: 12px; }
+.depot-daily .daily-text > span { font-size: 12px; color: var(--p5); font-variant-numeric: tabular-nums; }
 .depot-daily.locked { opacity: .5; }
 
 /* while the book is open, toasts float in the night sky above it */
