@@ -1364,7 +1364,6 @@ label.panel-export {
   .brand-ledger { display: none; }
   /* the phone already fills the glass — no fullscreen row */
   .row-fullscreen { display: none; }
-  .signal { gap: 5px; font-size: 12px; }
 }
 
 /* ============================================================
@@ -3585,8 +3584,14 @@ label.panel-export {
      centres the text inside that — which is the real distance you see,
      not the 2px between the boxes. Keep the target, lift the words. */
   .brand-col { gap: 5px; }
-  .signal { align-items: flex-start; }
-  .signal i { margin-top: 3px; }
+  /* and keep it quieter than the name: 8px is two device pixels to the dot
+     on a 3x phone; a 2x screen reads better a step up */
+  .signal { align-items: flex-start; gap: 4px; font-size: 9px; letter-spacing: 0; }
+  .signal i { margin-top: 2px; }
+  .signal:not(.live) i { background: var(--v6); }
+  @media (min-resolution: 3dppx) {
+    .signal { font-size: 8px; }
+  }
 
   /* 9 — mobile overrides live BELOW their base rules (lesson, 4th time):
      the demo-exit bar ducks below the corner block instead of covering it —
