@@ -16,6 +16,7 @@ import { FIGURE_H } from "./parts";
 
 import { LANDMARKS_PX } from "./landmarks";
 import { TURNING_PX } from "./turning";
+import { ALOFT_PX } from "./aloft";
 
 export const SPRITES: Record<string, string[]> = {
   /* cat · slate coat, tabby stripes, pale bib and socks. Idle is the sit, so
@@ -888,16 +889,19 @@ export const SPRITES: Record<string, string[]> = {
     ".000000.",
   ],
   bench: [
-    ".00000000000000.",
-    "0999999999999980",
-    "0555555555555540",
-    "0000000000000000",
-    "0999999999999980",
-    "0555555555555540",
-    "0000000000000000",
-    ".0340......0340.",
-    ".0330......0330.",
-    "..00........00..",
+    ".000000000000000000000000.",
+    "06999999999999999999999980",
+    "05555555555555555555555540",
+    "00000000000000000000000000",
+    "06999999999999999999999980",
+    "05555555555555555555555540",
+    "00000000000000000000000000",
+    "06666666666666666666666690",
+    "09999999999999999999999950",
+    "00000000000000000000000000",
+    ".0340................0340.",
+    ".0330................0330.",
+    "..00..................00..",
   ],
   /* what a written month grows on the days left open: small things, well
    * under the height of the trees the depot sells */
@@ -2595,7 +2599,7 @@ const MOVING_PX: Record<string, string[]> = {
     ".............0000000000.............",
   ],
 };
-for (const [k, v] of Object.entries({ ...MOVING_PX, ...LANDMARKS_PX, ...TURNING_PX })) SPRITES[k] = v;
+for (const [k, v] of Object.entries({ ...MOVING_PX, ...LANDMARKS_PX, ...TURNING_PX, ...ALOFT_PX })) SPRITES[k] = v;
 
 /**
  * World units one drawn pixel spans. Everything in the cast shares it, so at

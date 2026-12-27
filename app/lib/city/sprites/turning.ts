@@ -13,7 +13,7 @@ const TILT = Math.sin(0.62);
 
 /** a sheet to work on. x to the right, `near` towards the camera, z up, all in
  *  drawn pixels from the middle of the thing, on the ground */
-class Sheet {
+export class Sheet {
   readonly ink: string[][];
   private readonly depth: Float32Array;
   constructor(readonly w: number, readonly h: number, readonly ground: number) {
@@ -83,7 +83,7 @@ const framed = (rows: string[]): string[] => {
 
 /** drops empty rows off the bottom and says how far the last one lies below
  *  the middle; empty columns come off both sides alike */
-function trimmed(rows: string[], ground: number): { rows: string[]; foot: number } {
+export function trimmed(rows: string[], ground: number): { rows: string[]; foot: number } {
   let r = rows;
   while (/^\.*$/.test(r[r.length - 1])) r = r.slice(0, -1);
   const foot = r.length - ground;
@@ -446,7 +446,7 @@ export function horseBack(yaw: number, t: number, horse: number): Perch {
   return { x: across * Math.cos(yaw) + near * Math.sin(yaw), z: near * Math.cos(yaw) - across * Math.sin(yaw), up: s.up };
 }
 /** the rocket's window, which is always round our side */
-export const porthole = (yaw: number): Perch => ({ x: Math.sin(yaw) * 9.6 * PX, z: Math.cos(yaw) * 9.6 * PX, up: 32 });
+export const porthole = (yaw: number): Perch => ({ x: Math.sin(yaw) * 9.6 * PX, z: Math.cos(yaw) * 9.6 * PX, up: 30.2 });
 /** two whole turns: the ride ends where it began */
 export const RIDE_SECONDS = TURN * 2;
 

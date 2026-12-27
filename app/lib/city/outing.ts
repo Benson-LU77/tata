@@ -10,10 +10,12 @@ import { phaseToGo } from "./overture";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, roadFrom } from "./residents";
 import { fireworksOn, tramAt, tramLine } from "./sprites/landmarks";
 import { FLIGHT, RIDE_SECONDS, TOUCHDOWN, flightFrom } from "./sprites/turning";
+import { BALLOON_DOWN, WHEEL_TURN, wheelBoards } from "./sprites/aloft";
 import { SPRITES } from "./sprites/data";
 
 export type Spot = { x: number; z: number };
-export type OutingId = "cinema" | "tram" | "fireworks" | "carousel" | "rocket" | "aurora";
+export type OutingId = "cinema" | "tram" | "fireworks" | "carousel" | "rocket" | "aurora"
+  | "ferris" | "balloon" | "observatory" | "bench";
 export type Outing = {
   id: OutingId;
   /** wait: on the platform; there: sat down, aboard, or looking up */
@@ -27,6 +29,12 @@ export type Outing = {
   end: -1 | 1;
   /** which way you look once you are there */
   facing: number;
+  /** when it is over, once you are there */
+  until?: number;
+  /** when you asked to get off, up where you cannot just step out */
+  asked?: number;
+  /** which bench: there are many */
+  bench?: Spot;
 };
 export type OutingPose = Spot & { y: number; facing: number; moving: boolean; phase: number };
 
@@ -35,10 +43,32 @@ const HURRY = 4.5;
 /** you stay for the whole programme, and a little of the next */
 export const FILM_SECONDS = 45;
 export const GAZE_SECONDS = 20;
+export const BENCH_SECONDS = 60;
+export const STARS_SECONDS = 40;
+/** up, a while over the roofs, and down again */
+export const BALLOON_SECONDS = BALLOON_DOWN * 2 + 26;
+/** how long each one lasts, if you let it */
+const STAY: Record<OutingId, number> = {
+  cinema: FILM_SECONDS, carousel: RIDE_SECONDS, rocket: FLIGHT, aurora: GAZE_SECONDS, fireworks: Infinity, tram: Infinity,
+  ferris: WHEEL_TURN * 2, balloon: BALLOON_SECONDS, observatory: STARS_SECONDS, bench: BENCH_SECONDS,
+};
 /** things you look up at from wherever you are */
 export const overhead = (id: OutingId) => id === "fireworks" || id === "aurora";
 /** up there is no getting off, until it is down again */
-export const airborne = (o: Outing, t: number) => o.id === "rocket" && o.phase === "there" && t - o.since < TOUCHDOWN;
+export const airborne = (o: Outing, t: number) =>
+  o.phase === "there" &&
+  (o.id === "rocket" ? t - o.since < TOUCHDOWN : (o.id === "ferris" || o.id === "balloon") && t < (o.until ?? Infinity));
+/** asked to get off up there: the wheel lets you out next time round, the
+ *  balloon starts down at once. The rocket goes where it goes */
+export function letDown(o: Outing, t: number): Outing {
+  if (o.id === "rocket" || !airborne(o, t)) return o;
+  const soonest = o.id === "ferris" ? o.since + Math.max(1, Math.ceil((t - o.since) / WHEEL_TURN)) * WHEEL_TURN : t + BALLOON_DOWN;
+  return { ...o, asked: t, until: Math.min(o.until ?? Infinity, soonest) };
+}
+/** the balloon is wanted on the ground: somebody is on the way to it, or it is
+ *  nearly time to get out */
+export const balloonDown = (o: Outing | null, t: number) =>
+  o?.id === "balloon" && (o.phase === "walk" || o.phase === "wait" || (o.phase === "there" && t >= (o.until ?? Infinity) - BALLOON_DOWN));
 /** part of the picture: in a seat, on a horse, at a window */
 export const aboard = (o: Outing) => o.phase === "there" && !overhead(o.id);
 
@@ -232,6 +262,7 @@ export function carried(
 /** one step on. `done` once you are back on the road of your own month */
 export function goOn(
   o: Outing, plan: CityPlan, things: Spot[], home: number, t: number, dt: number,
+  /** the balloon is down */ landed = false,
 ): { outing: Outing; pose: OutingPose; done: boolean } {
   const still = (n: Outing): { outing: Outing; pose: OutingPose; done: boolean } => ({
     outing: n, pose: { ...n.at, y: 0, facing: n.facing, moving: false, phase: 0 }, done: false,
@@ -257,18 +288,21 @@ export function goOn(
       return { outing: { ...o, at, path }, pose: { ...at, y: 0, facing, moving: true, phase: phaseToGo(togo) }, done: false };
     }
     if (o.phase === "home") return { outing: { ...o, at, path }, pose: { ...at, y: 0, facing, moving: false, phase: 0 }, done: true };
-    return still({ ...o, at, path, phase: o.id === "tram" || o.id === "rocket" ? "wait" : "there", since: t });
+    const waits = o.id === "tram" || o.id === "rocket" || o.id === "ferris" || o.id === "balloon";
+    return still({ ...o, at, path, phase: waits ? "wait" : "there", since: t, until: t + STAY[o.id] });
   }
   // the rocket may be out on its own round: it is back in a moment
-  if (o.phase === "wait") return still((o.id === "rocket" ? flightFrom(t, null) === null : boarding(t, o.end)) ? { ...o, phase: "there", since: t } : o);
+  if (o.phase === "wait") {
+    const ready = o.id === "rocket" ? flightFrom(t, null) === null : o.id === "ferris" ? wheelBoards(t) : o.id === "balloon" ? landed : boarding(t, o.end);
+    return still(ready ? { ...o, phase: "there", since: t, until: t + STAY[o.id] } : o);
+  }
   if (o.id === "tram") {
     const line = tramLine(plan.blocks[plan.blocks.length - 1]);
     const where = tramAt(t);
     const n = { ...o, at: { x: line.mid + where * line.reach, z: line.z - 1.15 } };
     return still(Math.abs(where + o.end) < 1e-6 ? headHome(n, plan, things, home, t) : n);
   }
-  const stay = { cinema: FILM_SECONDS, carousel: RIDE_SECONDS, rocket: FLIGHT, aurora: GAZE_SECONDS, fireworks: Infinity }[o.id];
-  const over = t - o.since > stay || (o.id === "fireworks" && !fireworksOn(t));
+  const over = t > (o.until ?? o.since + STAY[o.id]) || (o.id === "fireworks" && !fireworksOn(t));
   return still(over ? headHome(o, plan, things, home, t) : o);
 }
 
@@ -280,10 +314,17 @@ export function goOn(
 export function outingFrames(you: Record<string, string[]>): Record<string, string[]> {
   const out: Record<string, string[]> = {
     hero_window: [".4443.", ".8444.", ".2222.", "844443", ".6166.", ".5665."],
+    // leaning out of a cabin or a basket, there is a little more to see
+    hero_ride: ["..00000..", ".0884430.", ".0844430.", ".0222220.", "088444330", ".0616160.", ".0666660.", ".0559950."],
   };
+  // on a bench, facing us: the lap goes, the shoes stay on the ground
+  const front = you.you_S_i;
+  out.hero_bench = [...front.slice(0, 16), front[18], ...front.slice(20)];
   for (const dir of ["S", "E", "N"]) {
     const rows = you[`you_${dir}_i`];
     out[`hero_sit_${dir}`] = rows.slice(0, 15);
+    // at a rail: as much of you as shows above it, looking up
+    out[`hero_rail_${dir}`] = [...rows.slice(0, 11), ...rows.slice(12, 17)];
     // the head comes down between the shoulders by a row
     out[`you_up_${dir}`] = [...rows.slice(0, 11), ...rows.slice(12)];
   }

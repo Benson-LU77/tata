@@ -1,0 +1,168 @@
+/**
+ * Places with a view: a cabin on the big wheel, the basket of the balloon, the
+ * balcony of the observatory, and a bench. Where you are in each, and when.
+ */
+
+import type { Perch } from "./landmarks";
+import { type Seen, Sheet, trimmed } from "./turning";
+
+const PX = 1 / 15;
+/** a place in the picture: this far across, and up, in drawn pixels */
+export const skyward = (yaw: number, across: number, up: number): Perch => ({
+  x: across * PX * Math.cos(yaw), z: -across * PX * Math.sin(yaw), up,
+});
+
+/* ---------- the big wheel ---------- */
+
+const WHEEL_FPS = 1.6;
+const WHEEL = ["ferris_a", "ferris_b", "ferris_c", "ferris_d"];
+/** eight cabins, four drawings to an eighth of a turn */
+const STEPS = 32;
+export const WHEEL_TURN = STEPS / WHEEL_FPS;
+const wheelStep = (t: number) => Math.floor(t * WHEEL_FPS);
+export const wheelSeen = (t: number): Seen => ({ name: WHEEL[wheelStep(t) % 4], mirror: 0, foot: 0 });
+/** a cabin is at the bottom, with its door open */
+export const wheelBoards = (t: number) => wheelStep(t) % 4 === 0;
+/** where the cabin you got into at `since` has got to */
+export function cabin(yaw: number, t: number, since: number): Perch {
+  const a = Math.PI + ((wheelStep(t) - wheelStep(since)) / STEPS) * 2 * Math.PI;
+  return skyward(yaw, Math.round(24.5 * Math.sin(a)), Math.round(34 + 24.5 * Math.cos(a)));
+}
+
+/* ---------- the balloon ---------- */
+
+/** something that takes its time between two states: 0 and 1 */
+export type Glide = { from: number; since: number; to: 0 | 1; dur: number };
+export function glideAt(g: Glide, t: number): number {
+  const p = Math.min(1, Math.max(0, (t - g.since) / g.dur));
+  return g.from + (g.to - g.from) * p * p * (3 - 2 * p);
+}
+/** the same one if it is going there already: it never starts over */
+export const glideTo = (g: Glide, to: 0 | 1, t: number): Glide => (g.to === to ? g : { ...g, from: glideAt(g, t), since: t, to });
+
+/** seconds it takes to come down, or go up again */
+export const BALLOON_DOWN = 9;
+/** between its own drifting and the ground: over the spot before it is down,
+ *  and off the ground before it wanders */
+export function balloonBetween<T extends { x: number; y: number; z: number }>(free: T, down: { x: number; z: number }, k: number) {
+  const over = 1 - (1 - k) ** 2;
+  return { x: free.x + (down.x - free.x) * over, y: free.y * (1 - k * k), z: free.z + (down.z - free.z) * over };
+}
+export const basket = (yaw: number): Perch => skyward(yaw, 0, 7);
+
+/* ---------- the observatory ---------- */
+
+const DRUM = 17;
+const WALK = 24;
+const RAIL = 30;
+const DOME = 13;
+/** 0 shut, 1 and 2 opening, 3 to 5 open and looking about */
+function observatory(state: number): { rows: string[]; foot: number } {
+  const s = new Sheet(64, 110, 84);
+  const stone = (side: number) => (side < -0.6 ? "6" : side < 0.2 ? "9" : side < 0.7 ? "5" : "8");
+  s.turn([[DRUM + 1.5, 0], [DRUM + 1.5, 2], [DRUM, 2], [DRUM, WALK]], (_a, z, _r, side) => {
+    if (z < 2) return side < 0.3 ? "8" : "4";
+    if (z > WALK - 2) return "4";
+    if (z > 16 && z < 17.6) return side < 0.2 ? "5" : "4"; // a course of darker stone
+    return stone(side);
+  });
+  // a door and two lit windows, always round our side
+  const front = (x: number, z: number, ink: string) => s.put(x + 0.5, Math.sqrt(Math.max(0, DRUM * DRUM - x * x)) + 0.8, z + 0.2, ink);
+  for (let z = 0; z < 14; z += 1) {
+    for (let x = -4; x <= 4; x += 1) {
+      const arch = z < 9 ? 4 : Math.sqrt(Math.max(0, 16 - (z - 9) ** 2));
+      if (Math.abs(x) > arch) continue;
+      const rim = Math.abs(x) > arch - 1 || z > 12;
+      front(x, z, rim ? "4" : x === 0 ? "1" : x === 2 && z === 5 ? "7" : "2");
+    }
+  }
+  for (const wx of [-10, 10]) {
+    for (let z = 7; z < 15; z += 1) for (let x = -2; x <= 2; x += 1) front(wx + x, z, Math.abs(x) === 2 || z === 7 || z === 14 ? "4" : x === 0 ? "9" : "7");
+  }
+  // the balcony, its rail, and the dome standing in the middle of it
+  s.turn([[0, WALK], [DRUM + 4, WALK], [DRUM + 4, WALK - 2.4]], (_a, z, r, side) => (z < WALK - 0.3 ? (side < 0.3 ? "8" : "4") : r > DRUM + 3 ? "9" : "5"));
+  s.turn([[DRUM + 3.5, WALK], [DRUM + 3.5, RAIL]], (a, z, _r, side) => {
+    if (z > RAIL - 1) return side < 0.3 ? "7" : "9";
+    // panels between the posts: gaps would only show as black specks
+    const post = Math.abs((((a / (2 * Math.PI)) * 20) % 1) - 0.5) < 0.09;
+    return Math.cos(a) < 0 ? "4" : post ? (side < 0.3 ? "9" : "5") : side < 0.3 ? "8" : "4";
+  });
+  const wide = [0.7, 2.4, 4.4, 4.4, 4.4, 4.4][state];
+  const turn = ([-52, -52, -52, -52, -30, -76][state] * Math.PI) / 180;
+  const slit = (x: number, near: number) => {
+    const along = x * Math.sin(turn) + near * Math.cos(turn);
+    return along > -3 && Math.abs(x * Math.cos(turn) - near * Math.sin(turn)) < wide;
+  };
+  const base = WALK + 5;
+  const round: [number, number][] = Array.from({ length: 13 }, (_, i) => {
+    const e = (i / 12) * (Math.PI / 2);
+    return [DOME * Math.cos(e), base + DOME * 0.78 * Math.sin(e)];
+  });
+  s.turn([[DOME + 0.8, WALK], [DOME + 0.8, base], ...round], (a, z, r, side) => {
+    if (z < base) return z > base - 1.2 ? "4" : stone(side);
+    const x = Math.sin(a) * r;
+    const near = Math.cos(a) * r;
+    if (slit(x, near)) return state === 0 ? "4" : "1";
+    // light from the upper left, in four plain steps
+    const lit = side * (r / DOME) * 0.9 - (z - base) / DOME;
+    return lit < -0.72 ? "7" : lit < -0.05 ? "6" : lit < 0.42 ? "9" : "5";
+  });
+  // the telescope looks out of the gap once it is open
+  const long = [0, 0, 20, 34, 34, 34][state];
+  if (long > 0) {
+    const e = ([0, 0, 50, 50, 62, 44][state] * Math.PI) / 180;
+    const dir = [Math.sin(turn) * Math.cos(e), Math.cos(turn) * Math.cos(e), Math.sin(e)];
+    for (let k = 6; k <= long; k += 0.3) {
+      const fat = k > long - 4 ? 3.4 : k > long * 0.55 ? 2.6 : 3;
+      for (let a = 0; a < 40; a += 1) {
+        const q = (a / 40) * 2 * Math.PI;
+        const u = Math.cos(q) * fat;
+        const v = Math.sin(q) * fat;
+        // a paler ring at the end and one half way, or it is only a stick
+        const ring = k > long - 4 || Math.abs(k - long * 0.55) < 0.8;
+        const ink = v > 0.9 ? (ring ? "7" : "9") : v > -1.2 ? (ring ? "6" : "8") : "4";
+        s.put(dir[0] * k + Math.cos(turn) * u, dir[1] * k - Math.sin(turn) * u, base + 2 + dir[2] * k + v, ink);
+      }
+    }
+  }
+  return trimmed(s.rows(), 84);
+}
+const domes = [0, 1, 2, 3, 4, 5].map(observatory);
+export const DOME_FRAMES = domes.map((_, i) => `observatory_${i}`);
+/** `open` from 0 to 1; once it is, it looks at one thing and then another */
+export function domeSeen(open: number, t: number): Seen {
+  const n = open < 0.1 ? 0 : open < 0.5 ? 1 : open < 0.95 ? 2 : [3, 4, 3, 5][Math.floor(t / 4) % 4];
+  return { name: DOME_FRAMES[n], mirror: 0, foot: domes[n].foot };
+}
+/** at the rail, clear of the telescope */
+export const balcony = (yaw: number): Perch => skyward(yaw, 15, 23);
+/** the stairs: out of sight for a moment on the way up, and on the way down */
+export const STAIRS = 1.2;
+
+/** one falls every few seconds while you are up there: how far along it is */
+export function meteorAt(t: number): { step: number; across: number; up: number } | null {
+  const EVERY = 3.4;
+  const n = Math.floor(t / EVERY);
+  const p = (t - n * EVERY) / 0.7;
+  if (p >= 1) return null;
+  const h = ((n * 7919) % 97) / 97;
+  return { step: p < 0.2 ? 0 : p < 0.75 ? 1 : 2, across: -70 + h * 120 - p * 34, up: 92 + ((n * 31) % 40) - p * 17 };
+}
+export const METEORS = ["meteor_0", "meteor_1", "meteor_2"];
+const streak = (long: number, inks: string): string[] =>
+  Array.from({ length: Math.ceil(long / 2) + 1 }, (_, y) =>
+    Array.from({ length: long + 2 }, (_x, x) => {
+      const down = Math.round((long - x) / 2);
+      return x <= long && down === y ? inks[Math.min(inks.length - 1, Math.floor((x / (long + 1)) * inks.length))] : ".";
+    }).join(""));
+
+/** what is drawn here and nowhere else */
+export const ALOFT_PX: Record<string, string[]> = {
+  ...Object.fromEntries(DOME_FRAMES.map((n, i) => [n, domes[i].rows])),
+  meteor_0: streak(8, "776"),
+  meteor_1: streak(20, "7776698"),
+  meteor_2: streak(14, "9884"),
+};
+
+/** sat down at one end, with your feet on the ground: there is room for two */
+export const benchSeat = (yaw: number): Perch => skyward(yaw, -5, 0);
