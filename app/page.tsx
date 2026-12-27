@@ -999,34 +999,29 @@ export default function Home() {
     return () => window.clearTimeout(t);
   }, [emote]);
 
-  /** unlock a wardrobe part with Watts, or wear a look — the Mirror's two verbs */
-  const unlockPart = useCallback(
-    (id: string, cost: number) => {
-      if (demoRef.current) return;
+  /** the Mirror's one verb: put this on, paying for whatever in it is new.
+   *  One step, so a look can never be worn with half of it paid for */
+  const wearLook = useCallback(
+    (look: GameState["look"], buying: { id: string; cost: number }[]): boolean => {
+      if (demoRef.current) return false; // museum glass here too
+      if (buying.reduce((sum, p) => sum + p.cost, 0) > earned - game.spent) return false;
       setGame((prev) => {
-        if (prev.owned.includes(id) || earned - prev.spent < cost) return prev;
+        const fresh = buying.filter((p) => !prev.owned.includes(p.id));
         const next: GameState = {
           ...prev,
-          spent: prev.spent + cost,
-          owned: [...prev.owned, id],
+          look,
+          spent: prev.spent + fresh.reduce((sum, p) => sum + p.cost, 0),
+          owned: [...prev.owned, ...fresh.map((p) => p.id)],
           updatedAt: Date.now(),
         };
-        if (!demoRef.current) void saveGameState(next, clientRef.current);
-        hum().purchase();
+        void saveGameState(next, clientRef.current);
         return next;
       });
+      if (buying.length > 0) hum().purchase();
+      return true;
     },
-    [earned, hum],
+    [earned, game.spent, hum],
   );
-  const wearLook = useCallback((look: GameState["look"]) => {
-    if (demoRef.current) return;
-    setGame((prev) => {
-      const next: GameState = { ...prev, look, updatedAt: Date.now() };
-      if (!demoRef.current) void saveGameState(next, clientRef.current);
-      return next;
-    });
-    setMirrorOpen(false);
-  }, []);
 
   /* the neighbours you know, for the Registry */
   const knownResidents = useMemo(() => {
@@ -3123,7 +3118,6 @@ export default function Home() {
         owned={game.owned}
         watts={earned - game.spent}
         onClose={() => setMirrorOpen(false)}
-        onUnlock={unlockPart}
         onWear={wearLook}
         name={game.name ?? ""}
         onName={(next) => {

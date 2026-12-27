@@ -4,14 +4,22 @@
  * illegal character, which keeps the whole pipeline honest.
  */
 
-import { drawCast } from "./parts";
+import type { OutfitId } from "./outfits";
+import { drawCast, type HairInk } from "./parts";
+
+/** a step on the amber ramp (0 dim .. 4 cream) — always free */
+export type Tone = 0 | 1 | 2 | 3 | 4;
 
 export type YouLook = {
   hat: string;
   hair: string;
   acc: string;
-  /** coat step on the amber ramp (0 dim .. 3 bright) — always free */
-  tone: 0 | 1 | 2 | 3;
+  /** the clothes; the hat too, unless it has a tone of its own */
+  tone: Tone;
+  /* saves from before there were clothes to change have none of these */
+  outfit?: OutfitId;
+  hairInk?: HairInk;
+  hatTone?: Tone;
 };
 
 export const DEFAULT_LOOK: YouLook = {
@@ -21,15 +29,28 @@ export const DEFAULT_LOOK: YouLook = {
   tone: 1,
 };
 
-/** coat ink per tone — the sprite shader swaps the greys for amber */
-export const COAT_INKS = ["3", "4", "8", "5"] as const;
+/** cloth ink per tone — the sprite shader swaps the greys for amber */
+export const COAT_INKS = ["3", "4", "8", "5", "9"] as const;
+
+/** an old save filled in with what it always looked like */
+export function wholeLook(look: YouLook): Required<YouLook> {
+  return {
+    ...look,
+    outfit: look.outfit ?? "coat",
+    hairInk: look.hairInk ?? "dark",
+    hatTone: look.hatTone ?? look.tone,
+  };
+}
 
 export function composeYou(look: YouLook): Record<string, string[]> {
+  const { outfit, hat, hair, acc, hairInk, tone, hatTone } = wholeLook(look);
   return drawCast("you", {
-    outfit: "coat",
-    hat: look.hat,
-    hair: look.hair,
-    acc: look.acc,
-    cloth: COAT_INKS[look.tone] ?? "4",
+    outfit,
+    hat,
+    hair,
+    acc,
+    hairInk,
+    cloth: COAT_INKS[tone] ?? "4",
+    hatCloth: COAT_INKS[hatTone] ?? "4",
   });
 }

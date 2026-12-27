@@ -161,15 +161,15 @@ assert.ok(after >= before, "the city never shrinks overnight");
       "..066166661660..",
       "..069666666960..",
       "...0055995500...",
-      "...0887557430...",
-      "..088387543430..",
-      "..084384743430..",
-      "..084044040430..",
-      "..066044740690..",
-      "...0084404300...",
-      "....03333330....",
+      "...0875555730...",
+      "..088375573430..",
+      "..084347743430..",
+      "..088044340840..",
+      "..066047340690..",
+      "...0082432300...",
+      "....04430330....",
       "....04400340....",
-      "....08300830....",
+      "....09300930....",
       "....000..000....",
     ],
     "default look reproduces the canonical you",
@@ -179,6 +179,8 @@ assert.ok(after >= before, "the city never shrinks overnight");
   for (const part of PARTS) {
     const worn = composeYou({ ...DEFAULT_LOOK, [part.slot]: part.id });
     for (const [name, rows] of Object.entries(worn)) {
+      // what is carried in the hand swings in front of everything
+      if (part.held) continue;
       assert.deepStrictEqual(rows.slice(-3), golden[name].slice(-3), `${part.id} leaves the feet of ${name} alone`);
     }
   }

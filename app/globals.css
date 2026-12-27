@@ -1770,45 +1770,147 @@ label.panel-export {
   color: var(--amber);
 }
 
-.mirror-body {
-  display: flex;
-  gap: 16px;
-  align-items: flex-start;
-}
+/* everything but the wardrobe keeps its place: the figure, the bill and the
+   button stay in sight while the cells scroll between them */
+.mirror-panel { gap: 12px; overflow-y: auto; scrollbar-width: none; }
+.mirror-panel > * { flex: none; }
+.mirror-panel .depot-thumb { position: static; transform: none; opacity: 1; }
 
-.mirror-preview {
-  width: 96px;
-  height: 156px;
-  image-rendering: pixelated;
+/* a mirror is lit — on near-black the hood, the satchel, every dark
+   part vanished and the wardrobe looked like it sold one outfit */
+.mirror-stage {
+  position: relative;
+  display: grid;
+  place-items: end center;
+  height: 176px;
+  padding-bottom: 12px;
   border: 1px solid var(--line);
-  /* a mirror is lit — on near-black the hood, the satchel, every dark
-     part vanished and the wardrobe looked like it sold one outfit */
-  background: linear-gradient(180deg, #4a4f59, #3a3e47);
-  flex: none;
+  background: linear-gradient(180deg, #4a4f59 0 148px, #33373f 148px);
+  touch-action: pan-y;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mirror-figure { width: 96px; height: 144px; image-rendering: pixelated; }
+
+.mirror-panel button { font: 400 12px/1 var(--pixel); color: var(--v6); cursor: pointer; }
+.mirror-stage button,
+.mirror-pick button,
+.mirror-tabs button,
+.mirror-cell,
+.mirror-bill button,
+.mirror-foot button { padding: 0; border: 1px solid var(--line); background: transparent; }
+
+.mirror-stage .mirror-turn {
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  width: 44px;
+  height: 44px;
+  margin-top: -22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+}
+.mirror-stage .mirror-turn.right { left: auto; right: 4px; }
+.mirror-stage .mirror-walk {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  height: 28px;
+  padding: 0 9px;
+  border-color: rgba(255, 255, 255, .25);
+  background: rgba(6, 7, 10, .35);
+  color: var(--v7);
 }
 
-.mirror-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.mirror-row { display: flex; align-items: center; gap: 10px; margin: -3px 0; }
+.mirror-say {
+  flex: 1;
   min-width: 0;
-}
-
-.mirror-row-title {
-  display: block;
-  margin-bottom: 5px;
-  font: 400 12px/1 var(--mono);
-  letter-spacing: 1px;
-  text-transform: uppercase;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 12px/1.5 var(--pixel);
   color: var(--v5);
 }
+.mirror-say strong { margin-right: 10px; font-weight: 400; color: var(--v7); }
+.mirror-pick { flex: none; display: flex; }
+.mirror-pick button { height: 32px; padding: 0 9px; color: var(--v5); }
+.mirror-pick button + button { margin-left: -1px; }
+.mirror-pick button[aria-pressed="true"],
+.mirror-stage .mirror-walk[aria-pressed="true"] { border-color: var(--amber); color: var(--amber); }
+.mirror-pick button[aria-pressed="true"] { position: relative; }
+.mirror-pick button:disabled { opacity: .4; cursor: default; }
 
-.mirror-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.mirror-tabs { display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid var(--line); }
+.mirror-tabs button {
+  height: 36px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--v5);
 }
+.mirror-tabs button[aria-selected="true"] { border-color: var(--amber); color: var(--amber); }
 
+/* a short window scrolls as a whole before it loses its last row of cells */
+.mirror-panel > .mirror-grid { flex: 1 0 0; min-height: 101px; }
+.mirror-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  align-content: start;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.mirror-grid.dye { grid-template-columns: 1fr; gap: 12px; }
+.mirror-dye { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.mirror-grid h3,
+.mirror-grid p {
+  grid-column: 1 / -1;
+  margin: 0;
+  font: 400 12px/1.5 var(--pixel);
+  color: var(--v6);
+}
+.mirror-grid p { color: var(--v5); }
+.mirror-cell { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.mirror-grid .mirror-cell { padding: 7px 0; background: #23272f; }
+.mirror-grid .mirror-cell[aria-pressed="true"] { border-color: var(--amber); background: #343943; }
+.mirror-cell small { height: 8px; font: 400 8px/1 var(--hud); color: var(--v6); }
+/* what you have on, on your way out of the door */
+.mirror-cell small.worn { width: 6px; height: 6px; margin: 1px; background: var(--amber); }
+
+.mirror-bill {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font: 400 12px/1 var(--pixel);
+  color: var(--v7);
+}
+.mirror-bill p { grid-column: 1 / -1; margin: 0; line-height: 1.5; color: var(--v5); }
+.mirror-bill em { margin-left: 10px; font-style: normal; color: var(--v7); }
+.mirror-bill div {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding-left: 9px;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.mirror-bill b { margin-left: auto; font: 400 8px/1 var(--hud); color: var(--amber); }
+.mirror-bill button { width: 34px; height: 34px; display: grid; place-items: center; border: 0; }
+
+.mirror-foot { display: flex; gap: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.mirror-foot button { height: 40px; padding: 0 10px; white-space: nowrap; }
+.mirror-foot button:disabled { color: var(--dim); cursor: default; }
+.mirror-foot .mirror-wear { flex: 1; border-color: var(--amber); color: var(--amber); }
+/* nothing to put on, or more than the purse holds */
+.mirror-foot .mirror-wear:disabled { border-color: var(--line); color: var(--v5); }
+
+/* a small choice in a row: the language switch */
 .mirror-opt {
   padding: 5px 9px;
   border: 1px solid var(--line);
@@ -1824,32 +1926,7 @@ label.panel-export {
   color: var(--amber);
 }
 
-.mirror-opt.locked { color: var(--dim); }
-.mirror-opt.locked em { font-style: normal; color: var(--v5); }
-
-.mirror-opt.tone { padding: 5px; }
-.tone-chip { display: block; width: 14px; height: 14px; }
-
 .lang-switch { display: flex; gap: 6px; }
-
-.mirror-wear {
-  align-self: flex-start;
-  margin-top: 4px;
-  padding: 8px 16px;
-  border: 1px solid var(--amber);
-  background: transparent;
-  font: 400 12px/1 var(--mono);
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: var(--amber);
-  cursor: pointer;
-}
-/* the outfit costs more than the purse holds */
-.mirror-wear:disabled {
-  border-color: var(--line);
-  color: var(--v5);
-  cursor: default;
-}
 
 /* registry topbar icon: two little ledger lines */
 .icon-registry {
@@ -3639,15 +3716,6 @@ label.panel-export {
      has none — it lands on top of the list it is describing */
   .cm-completionInfo { display: none; }
 
-  /* 2 — a sheet must never be wider than the phone it is on. Fixed by
-     letting the contents fit, NOT by clipping: overflow-x on the sheet
-     changes how it scrolls, and a mirror you cannot scroll is worse than
-     a mirror that is slightly wide. */
-  .mirror-body { flex-wrap: wrap; }
-  .mirror-preview { flex: none; }
-  .mirror-controls { min-width: 0; }
-  .mirror-options { flex-wrap: wrap; }
-
   /* 6 — the book may grow downwards with the words, never sideways */
   .notebook .notes-editor { width: 100%; max-width: 100%; }
   .notebook .notes-editor-bar { flex-wrap: wrap; row-gap: 4px; }
@@ -3828,11 +3896,8 @@ label.panel-export {
 
   /* small labels, full-size targets: 32px drawn, 44px to the finger. The
      gaps are exactly the overhang, so neighbours never overlap. */
-  .mirror-options { gap: 12px 6px; }
-  .mirror-controls { gap: 22px; }
   .mirror-opt { position: relative; min-width: 38px; min-height: 32px; }
   .mirror-opt::after { content: ""; position: absolute; inset: -7px -4px; }
-  .mirror-opt.tone { display: grid; place-items: center; }
 }
 
 /* a picked tower's label stands above the open compass, not on it */
@@ -3933,11 +3998,17 @@ label.panel-export {
 }
 
 @media (max-width: 900px) {
-  /* the figure stays put while the wardrobe scrolls past it: you cannot
-     choose a hat for someone you cannot see */
-  .mirror-body { flex-wrap: nowrap; }
-  .mirror-preview { position: sticky; top: 0; }
-  .mirror-controls { flex: 1 1 0; }
+  /* taller than the other sheets: a figure and a bill, and still two rows
+     to choose from — and the name stands clear of the keyboard */
+  .mirror-panel { max-height: none; height: min(90dvh, 760px); }
+  /* on a short phone the sheet scrolls: the way to pay stays put */
+  .mirror-foot {
+    position: sticky;
+    bottom: calc(-1 * var(--panel-pad-b));
+    margin-bottom: calc(-1 * var(--panel-pad-b));
+    padding-bottom: var(--panel-pad-b);
+    background: #08090d;
+  }
 
   /* the star is the phone's only door to everything: it may dim, never vanish */
   .ui-hidden:not(.zen):not(.talking) .dpad-summon { opacity: .7; }

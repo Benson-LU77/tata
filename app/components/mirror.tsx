@@ -1,21 +1,145 @@
 "use client";
 
 /**
- * The Mirror — where you decide how the amber figure walks its city.
- * A draft look previews live on a small canvas (composed exactly like the
- * atlas, amber remap and all); nothing changes outside until "Wear it".
- * Silhouettes (hats, hair, accessories) can cost Watts; the amber tone
- * itself is free forever — amber is not for sale, in any direction.
+ * The Mirror — a fitting room. You try things on for nothing: every cell of
+ * the wardrobe is you, as you stand now, with that one thing changed. What
+ * you do not own yet collects on a bill, and one button pays for it and puts
+ * it on; nothing outside changes until then.
+ * Colour is free forever, and only ever amber: amber is not for sale.
  */
 
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { COAT_INKS, composeYou, type YouLook } from "../lib/city/sprites/compose";
-import { FIGURE_H, FIGURE_W, PARTS, type PartSlot } from "../lib/city/sprites/parts";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { COAT_INKS, composeYou, wholeLook, type Tone, type YouLook } from "../lib/city/sprites/compose";
 import { AMBER_INK } from "../lib/city/sprites/ink";
+import { OUTFIT_IDS, OUTFITS, type OutfitId } from "../lib/city/sprites/outfits";
+import { dyeable, FIGURE_H, FIGURE_W, HAIR_INK_IDS, PARTS } from "../lib/city/sprites/parts";
 import { MIRROR_PX, STAR_PAL } from "../lib/game/star";
 import { PixelIcon } from "./pixel-icon";
 
-const SLOTS: PartSlot[] = ["hat", "hair", "acc"];
+type Look = Required<YouLook>;
+type Slot = "outfit" | "hat" | "hair" | "acc";
+type Dye = "tone" | "hairInk" | "hatTone";
+/** `id` is what the save file remembers you paid for; `value` what you wear */
+type Item = { id: string; value: string; cost: number };
+
+const SLOTS: Slot[] = ["outfit", "hat", "hair", "acc"];
+const SHELF: Record<Slot, Item[]> = {
+  outfit: OUTFIT_IDS.map((id) => ({ id: "outfit." + id, value: id, cost: OUTFITS[id].cost })),
+  hat: [],
+  hair: [],
+  acc: [],
+};
+for (const p of PARTS) SHELF[p.slot].push({ id: p.id, value: p.id, cost: p.cost });
+
+const TONES = COAT_INKS.map((_, i) => i as Tone);
+const DYES: { key: Dye; slot: Slot; values: readonly (Tone | string)[] }[] = [
+  { key: "tone", slot: "outfit", values: TONES },
+  { key: "hairInk", slot: "hair", values: HAIR_INK_IDS },
+  { key: "hatTone", slot: "hat", values: TONES },
+];
+
+const TURN = ["S", "E", "N", "W"] as const;
+const STRIDE = ["a", "i", "b", "i"] as const;
+const DRAG_PX = 28;
+
+const itemOf = (slot: Slot, look: Look): Item =>
+  SHELF[slot].find((o) => o.value === look[slot]) ?? SHELF[slot][0];
+/** a part whose drawing holds no cloth ignores the dye */
+const takesDye = (key: Dye, look: Look): boolean =>
+  key === "hairInk" ||
+  dyeable(key === "tone" ? OUTFITS[look.outfit as OutfitId]?.art ?? {} : PARTS.find((p) => p.id === look.hat)?.art ?? {});
+const anyOf = <T,>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
+
+const ARROW_PX = ["......0", "....070", "...0770", "..07770", ".077770", "0777770", ".077770", "..07770", "...0770", "....070", "......0"];
+const ARROW_BACK_PX = ARROW_PX.map((r) => [...r].reverse().join(""));
+const CROSS_PX = ["6...6", ".6.6.", "..6..", ".6.6.", "6...6"];
+
+/** a '1' with skin on both sides is an eye: a lid over it, a lash below */
+const closeEyes = (rows: string[]) => {
+  const eye = (y: number, x: number) =>
+    rows[y]?.[x] === "1" && "69".includes(rows[y][x - 1] ?? ".") && "69".includes(rows[y][x + 1] ?? ".");
+  return rows.map((row, y) => [...row].map((ch, x) => (!eye(y, x) ? ch : eye(y - 1, x) ? "3" : "6")).join(""));
+};
+
+function Figure({ look, face, walking, label }: { look: Look; face: number; walking: boolean; label: string }) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  const cast = useMemo(() => composeYou(look), [look]);
+  useEffect(() => {
+    const dir = TURN[face];
+    let beat = 0;
+    let timer = 0;
+    const paint = (frame: string, shut = false) => {
+      const ctx = ref.current?.getContext("2d");
+      if (!ctx) return;
+      const rows = cast[`you_${dir === "W" ? "E" : dir}_${frame}`];
+      ctx.clearRect(0, 0, FIGURE_W, FIGURE_H);
+      (shut ? closeEyes(rows) : rows).forEach((row, y) => {
+        for (let x = 0; x < FIGURE_W; x += 1) {
+          if (row[x] === ".") continue;
+          ctx.fillStyle = AMBER_INK[Number(row[x])];
+          ctx.fillRect(dir === "W" ? FIGURE_W - 1 - x : x, y, 1, 1);
+        }
+      });
+    };
+    const step = () => {
+      paint(STRIDE[beat % STRIDE.length]);
+      beat += 1;
+    };
+    const blink = () => {
+      timer = window.setTimeout(() => {
+        paint("i", true);
+        timer = window.setTimeout(() => {
+          paint("i");
+          blink();
+        }, 130);
+      }, 2400 + Math.random() * 2600);
+    };
+    if (walking) {
+      step();
+      const id = window.setInterval(step, 190);
+      return () => window.clearInterval(id);
+    }
+    paint("i");
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) blink();
+    return () => window.clearTimeout(timer);
+  }, [cast, face, walking]);
+  return <canvas ref={ref} className="mirror-figure" width={FIGURE_W} height={FIGURE_H} role="img" aria-label={label} />;
+}
+
+function Cell({
+  look,
+  back,
+  active,
+  worn,
+  price,
+  label,
+  wornLabel,
+  onPick,
+}: {
+  look: Look;
+  back?: boolean;
+  active: boolean;
+  worn: boolean;
+  /** 0 = yours */
+  price: number;
+  label: string;
+  wornLabel: string;
+  onPick: () => void;
+}) {
+  const rows = useMemo(() => composeYou(look)[back ? "you_N_i" : "you_S_i"], [look, back]);
+  return (
+    <button
+      type="button"
+      className="mirror-cell"
+      aria-pressed={active}
+      aria-label={label + (price > 0 ? ` ${price} W` : worn ? ` · ${wornLabel}` : "")}
+      onClick={onPick}
+    >
+      <PixelIcon rows={rows} dot={3} pal={AMBER_INK} />
+      <small className={price === 0 && worn ? "worn" : undefined}>{price > 0 ? `${price} W` : ""}</small>
+    </button>
+  );
+}
 
 export function MirrorPanel({
   open,
@@ -24,7 +148,6 @@ export function MirrorPanel({
   watts,
   name,
   onClose,
-  onUnlock,
   onWear,
   onName,
   t,
@@ -35,12 +158,18 @@ export function MirrorPanel({
   watts: number;
   name: string;
   onClose: () => void;
-  onUnlock: (id: string, cost: number) => void;
-  onWear: (look: YouLook) => void;
+  /** pay for what is new and put it all on; false = it did not happen */
+  onWear: (look: YouLook, buying: { id: string; cost: number }[]) => boolean;
   onName: (name: string) => void;
   t: (key: string) => string;
 }) {
-  const [draft, setDraft] = useState<YouLook>(look);
+  const worn = useMemo(() => wholeLook(look), [look]);
+  const [draft, setDraft] = useState<Look>(worn);
+  const [tab, setTab] = useState<Slot | "dye">("outfit");
+  const [mine, setMine] = useState(false);
+  const [face, setFace] = useState(0);
+  const [walking, setWalking] = useState(false);
+  const [bought, setBought] = useState<Item[]>([]);
   const [nameDraft, setNameDraft] = useState(name);
   // reset the drafts each time the Mirror opens (setState-during-render
   // is React's endorsed pattern for derived resets — no effect cascade)
@@ -48,8 +177,12 @@ export function MirrorPanel({
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      setDraft(look);
+      setDraft(worn);
       setNameDraft(name);
+      setFace(0);
+      setBought([]);
+    } else {
+      setWalking(false);
     }
   }
   /* commit wherever the field ends its life: blur, Enter, or the panel
@@ -70,41 +203,53 @@ export function MirrorPanel({
     if (!open) commitName();
   }, [open, commitName]);
 
-  const frames = useMemo(() => {
-    const all = composeYou(draft);
-    return [all.you_S_i, all.you_S_a, all.you_S_i, all.you_S_b];
-  }, [draft]);
-
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (!open) return;
-    let fi = 0;
-    const draw = () => {
-      const canvas = canvasRef.current;
-      const ctx = canvas?.getContext("2d");
-      if (!canvas || !ctx) return;
-      const rows = frames[fi % frames.length];
-      // whole canvas pixels per drawn pixel; the figure stands centred
-      const sc = Math.floor(Math.min(canvas.width / FIGURE_W, canvas.height / FIGURE_H));
-      const ox = Math.floor((canvas.width - FIGURE_W * sc) / 2);
-      const oy = Math.floor((canvas.height - FIGURE_H * sc) / 2);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      rows.forEach((row, y) => {
-        for (let x = 0; x < row.length; x += 1) {
-          if (row[x] === ".") continue;
-          ctx.fillStyle = AMBER_INK[Number(row[x])];
-          ctx.fillRect(ox + x * sc, oy + y * sc, sc, sc);
-        }
-      });
-      fi += 1;
-    };
-    draw();
-    const id = window.setInterval(draw, 420);
-    return () => window.clearInterval(id);
-  }, [open, frames]);
+    gridRef.current?.scrollTo(0, 0);
+  }, [tab, mine, open]);
 
-  const isOwned = (id: string, cost: number) => cost === 0 || owned.includes(id);
-  const pick = (slot: PartSlot, id: string) => setDraft((d) => ({ ...d, [slot]: id }));
+  const dragX = useRef<number | null>(null);
+  const turn = (by: number) => setFace((f) => (f + by + TURN.length) % TURN.length);
+  const drag = (e: PointerEvent) => {
+    if (dragX.current === null || Math.abs(e.clientX - dragX.current) <= DRAG_PX) return;
+    turn(e.clientX > dragX.current ? 1 : -1);
+    dragX.current = e.clientX;
+  };
+
+  const tryOn = (change: Partial<Look>) => {
+    setBought([]);
+    setDraft((d) => ({ ...d, ...change }));
+  };
+  const isMine = (o: Item) => o.cost === 0 || owned.includes(o.id);
+  const shown = (slot: Slot) => SHELF[slot].filter((o) => !mine || isMine(o));
+  const slotName = (slot: Slot) => t("mirror.slot." + slot);
+  const nameOf = (o: Item) => t(`part.${o.id}.name`);
+  const say = (key: string, n: string | number, w: string | number = "") =>
+    t(key).replace("{n}", String(n)).replace("{w}", String(w));
+
+  const bill = SLOTS.map((slot) => ({ slot, item: itemOf(slot, draft) })).filter((b) => !isMine(b.item));
+  const cost = bill.reduce((sum, b) => sum + b.item.cost, 0);
+  const same = (Object.keys(draft) as (keyof Look)[]).every((k) => draft[k] === worn[k]);
+  const short = cost - watts;
+
+  const shuffle = () => {
+    const pick = (slot: Slot) => anyOf(shown(slot)).value;
+    tryOn({
+      outfit: pick("outfit") as OutfitId,
+      hat: pick("hat"),
+      hair: pick("hair"),
+      acc: pick("acc"),
+      tone: anyOf(TONES),
+      hatTone: anyOf(TONES),
+      hairInk: anyOf(HAIR_INK_IDS),
+    });
+  };
+  const wear = () => {
+    const items = bill.map((b) => b.item);
+    if (onWear(draft, items.map(({ id, cost: price }) => ({ id, cost: price })))) setBought(items);
+  };
+
+  const head = tab === "dye" ? null : itemOf(tab, draft);
 
   return (
     <aside className="settings-panel mirror-panel" aria-label={t("mirror.title")} aria-hidden={!open} inert={!open}>
@@ -119,7 +264,7 @@ export function MirrorPanel({
           ×
         </button>
       </div>
-      <div className="panel-scroll">
+
       <label className="mirror-name">
         <span>{t("mirror.name")}</span>
         <input
@@ -139,77 +284,139 @@ export function MirrorPanel({
           spellCheck={false}
         />
       </label>
-      <div className="mirror-body">
-        <canvas ref={canvasRef} className="mirror-preview" width={96} height={156} aria-label="Your figure" />
-        <div className="mirror-controls">
-          {SLOTS.map((slot) => (
-            <div key={slot} className="mirror-row">
-              <span className="mirror-row-title">{t("mirror.slot." + slot)}</span>
-              <div className="mirror-options">
-                {PARTS.filter((p) => p.slot === slot).map((p) => {
-                  const unlocked = isOwned(p.id, p.cost);
-                  const active = draft[slot] === p.id;
-                  const name = t("part." + p.id + ".name") !== "part." + p.id + ".name" ? t("part." + p.id + ".name") : p.name;
-                  const line = t("part." + p.id + ".line") !== "part." + p.id + ".line" ? t("part." + p.id + ".line") : p.line;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className={"mirror-opt" + (active ? " active" : "") + (unlocked ? "" : " locked")}
-                      title={line}
-                      // trying on is free — the till only rings at "Wear it"
-                      onClick={() => pick(slot, p.id)}
-                    >
-                      {name}
-                      {!unlocked && <em> {p.cost}W</em>}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-          <div className="mirror-row">
-            <span className="mirror-row-title">{t("mirror.slot.amber")}</span>
-            <div className="mirror-options">
-              {[0, 1, 2, 3].map((tone) => (
-                <button
-                  key={tone}
-                  type="button"
-                  className={"mirror-opt tone" + (draft.tone === tone ? " active" : "")}
-                  aria-label={`${t("mirror.tone.aria")} ${tone + 1}`}
-                  onClick={() => setDraft((d) => ({ ...d, tone: tone as YouLook["tone"] }))}
-                >
-                  <span
-                    className="tone-chip"
-                    style={{ background: AMBER_INK[Number(COAT_INKS[tone])] }}
-                  />
-                </button>
-              ))}
-            </div>
-          </div>
-          {(() => {
-            /* whatever in the draft isn't yours yet gets bought here,
-               in one press — or the press stays out of reach */
-            const pending = SLOTS.map((slot) => PARTS.find((p) => p.id === draft[slot])).filter(
-              (p): p is (typeof PARTS)[number] => Boolean(p && !isOwned(p.id, p.cost)),
-            );
-            const cost = pending.reduce((s, p) => s + p.cost, 0);
-            return (
-              <button
-                type="button"
-                className="mirror-wear"
-                disabled={watts < cost}
-                onClick={() => {
-                  for (const p of pending) onUnlock(p.id, p.cost);
-                  onWear(draft);
-                }}
-              >
-                {cost > 0 ? `${t("mirror.wear")} · ${cost} W` : t("mirror.wear")}
-              </button>
-            );
-          })()}
+
+      <div
+        className="mirror-stage"
+        onPointerDown={(e) => {
+          if ((e.target as Element).closest("button")) return;
+          dragX.current = e.clientX;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={drag}
+        onPointerUp={() => (dragX.current = null)}
+        onPointerCancel={() => (dragX.current = null)}
+      >
+        <Figure look={draft} face={face} walking={open && walking} label={t("mirror.you")} />
+        <button type="button" className="mirror-turn" onClick={() => turn(-1)} aria-label={t("mirror.left")}>
+          <PixelIcon rows={ARROW_PX} dot={2} />
+        </button>
+        <button type="button" className="mirror-turn right" onClick={() => turn(1)} aria-label={t("mirror.right")}>
+          <PixelIcon rows={ARROW_BACK_PX} dot={2} />
+        </button>
+        <button type="button" className="mirror-walk" aria-pressed={walking} onClick={() => setWalking((w) => !w)}>
+          {t("mirror.walk")}
+        </button>
+      </div>
+
+      <div className="mirror-row">
+        <p className="mirror-say" aria-live="polite">
+          <strong>{head ? nameOf(head) : t("mirror.slot.dye")}</strong>
+          {head ? t(`part.${head.id}.line`) : t("mirror.dye.line")}
+        </p>
+        <div className="mirror-pick" role="group" aria-label={t("mirror.which")}>
+          <button type="button" aria-pressed={!mine} disabled={tab === "dye"} onClick={() => setMine(false)}>
+            {t("mirror.all")}
+          </button>
+          <button type="button" aria-pressed={mine} disabled={tab === "dye"} onClick={() => setMine(true)}>
+            {t("mirror.mine")}
+          </button>
         </div>
       </div>
+
+      <div className="mirror-tabs" role="tablist">
+        {([...SLOTS, "dye"] as const).map((key) => (
+          <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>
+            {t("mirror.slot." + key)}
+          </button>
+        ))}
+      </div>
+
+      <div ref={gridRef} className={"mirror-grid" + (tab === "dye" ? " dye" : "")}>
+        {tab !== "dye" &&
+          shown(tab).map((o) => (
+            <Cell
+              key={o.id}
+              look={{ ...draft, [tab]: o.value }}
+              back={o.id === "acc.backpack"}
+              active={draft[tab] === o.value}
+              worn={worn[tab] === o.value}
+              price={isMine(o) ? 0 : o.cost}
+              label={nameOf(o)}
+              wornLabel={t("mirror.wearing")}
+              onPick={() => tryOn({ [tab]: o.value })}
+            />
+          ))}
+        {tab !== "dye" && mine && !SHELF[tab].some((o) => owned.includes(o.id)) && (
+          <p>{say("mirror.mine.none", slotName(tab))}</p>
+        )}
+        {tab === "dye" &&
+          DYES.map(({ key, slot, values }) => (
+            <div key={key} className="mirror-dye" role="group" aria-label={slotName(slot)}>
+              <h3>{slotName(slot)}</h3>
+              {!takesDye(key, draft) ? (
+                <p>{draft[slot] === "hat.none" ? t("mirror.dye.nohat") : say("mirror.dye.one", nameOf(itemOf(slot, draft)))}</p>
+              ) : (
+                values.map((v) => (
+                  <Cell
+                    key={v}
+                    look={{ ...draft, [key]: v }}
+                    active={draft[key] === v}
+                    worn={worn[key] === v}
+                    price={0}
+                    label={t((key === "hairInk" ? "mirror.hair." : "mirror.tone.") + v)}
+                    wornLabel={t("mirror.wearing")}
+                    onPick={() => tryOn({ [key]: v })}
+                  />
+                ))
+              )}
+            </div>
+          ))}
+      </div>
+
+      {(bill.length > 0 || bought.length > 0) && (
+        <div className="mirror-bill" aria-live="polite">
+          {bill.length > 0 ? (
+            <>
+              <p>{t("mirror.bill")}</p>
+              {bill.map(({ slot, item }) => (
+                <div key={item.id}>
+                  <span>{nameOf(item)}</span>
+                  <b>{item.cost} W</b>
+                  <button
+                    type="button"
+                    aria-label={say("mirror.drop", nameOf(item))}
+                    onClick={() => tryOn({ [slot]: worn[slot] })}
+                  >
+                    <PixelIcon rows={CROSS_PX} dot={2} />
+                  </button>
+                </div>
+              ))}
+            </>
+          ) : (
+            <p>
+              {t("mirror.bought")}
+              <em>{bought.map(nameOf).join(t("mirror.and"))}</em>
+            </p>
+          )}
+        </div>
+      )}
+
+      <div className="mirror-foot">
+        <button type="button" onClick={shuffle}>
+          {t("mirror.shuffle")}
+        </button>
+        <button type="button" disabled={same} onClick={() => tryOn(worn)}>
+          {t("mirror.undo")}
+        </button>
+        <button type="button" className="mirror-wear" disabled={same || short > 0} onClick={wear}>
+          {same
+            ? t("mirror.wearing")
+            : short > 0
+              ? say("mirror.short", short)
+              : cost > 0
+                ? say(bill.length === 1 ? "mirror.buy.one" : "mirror.buy", bill.length, cost)
+                : t("mirror.wear")}
+        </button>
       </div>
     </aside>
   );

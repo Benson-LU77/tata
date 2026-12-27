@@ -6,7 +6,8 @@
  * baked once.
  */
 
-import { drawCast, type HairInk, type OutfitId } from "./sprites/parts";
+import type { OutfitId } from "./sprites/outfits";
+import { drawCast, type HairInk } from "./sprites/parts";
 
 export type Citizen = {
   profession: string;

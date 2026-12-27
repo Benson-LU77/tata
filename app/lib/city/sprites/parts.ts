@@ -2,10 +2,12 @@
  * The wardrobe — every person in the city, you included, is dressed from
  * this file. A figure is a 16×24 canvas built up in layers:
  *
- *   legs → outfit → satchel/apron → arms → head → hair → hat → scarf
+ *   legs → outfit → satchel/apron → arms → lantern/camera → head → hair → hat
+ *   → scarf
  *
  * Legs and arms carry the walk; everything else is one drawing per
- * direction. Rows 0-3 are headroom for hats, 4-13 the head, 14-20 the
+ * direction, though hems, loose hair and lanterns swing a pixel with it.
+ * Clothes are in outfits.ts, hats, hair and extras here. Rows 0-3 are headroom for hats, 4-13 the head, 14-20 the
  * torso, 20-23 the legs.
  *
  * Characters (none of these letters reach the atlas — resolve() below
@@ -17,6 +19,8 @@
  *   '0'-'9' literal inks (see ink.ts; '0' is the outline, as everywhere)
  */
 
+import { OUTFITS, type Outfit, type OutfitId } from "./outfits";
+
 export type Dir = "S" | "E" | "N";
 export type Beat = "i" | "a" | "b";
 export type PartSlot = "hat" | "hair" | "acc";
@@ -26,8 +30,6 @@ export type Patch = { top: number; rows: string[] };
 export type Part = {
   id: string;
   slot: PartSlot;
-  name: string;
-  line: string;
   /** Watts to unlock; 0 = yours from the start */
   cost: number;
   art: Partial<Record<Dir, Patch>>;
@@ -35,6 +37,18 @@ export type Part = {
   crown?: boolean;
   /** drawn last, over chin and hair (scarves) */
   over?: boolean;
+  /** stands out past the head: tucked in beside a hat that covers the crown */
+  full?: boolean;
+  /** from these sides it is in front of the arms, not under them */
+  held?: Dir[];
+  sway?: Sway;
+};
+
+/** which way it swings on each of the two steps, in pixels, from a row down */
+type Sway = Record<Dir, readonly [a: number, b: number]> & {
+  from: number;
+  /** a pair that moves together and apart, not side to side */
+  pinch?: boolean;
 };
 
 export const FIGURE_W = 16;
@@ -104,281 +118,6 @@ const LEGS: Record<Dir, Record<Beat, string[]>> = {
       "..0380...03330..",
       "..000....00000..",
     ],
-  },
-};
-
-/* ------------------------------------------------------------- outfits */
-
-export type OutfitId = "coat" | "dress" | "robe" | "overalls" | "uniform" | "smock";
-
-type Outfit = {
-  art: Record<Dir, Patch>;
-  /** sleeves in their own cloth; omitted = same as the coat */
-  sleeve?: [light: string, base: string, shade: string];
-  /** a skirt: bare legs under it, and a hem that swings with the stride.
-   *  It stops at the knee — cut to the ground it hid the walk entirely,
-   *  and whoever wore it glided */
-  hem?: Record<Dir, Record<"a" | "b", string>>;
-};
-
-const OUTFITS: Record<OutfitId, Outfit> = {
-  /* open collar, one row of buttons */
-  coat: {
-    art: {
-      S: {
-        top: 14,
-        rows: [
-          "...0tt7557cs0...",
-          "....0ct75cs0....",
-          "....0ttc7cs0....",
-          "....0tcc0cs0....",
-          "....0tcc7cs0....",
-          "....0tcc0cs0....",
-          "....0ssssss0....",
-        ],
-      },
-      E: {
-        top: 14,
-        rows: [
-          "....0ttcc60.....",
-          "....0tcccc0.....",
-          "....0tccccs0....",
-          "....0tccccs0....",
-          "....0tccccs0....",
-          "....0ccccss0....",
-          "....0ssssss0....",
-        ],
-      },
-      N: {
-        top: 14,
-        rows: [
-          "...0tttccccs0...",
-          "....0ttcccs0....",
-          "....0tccccs0....",
-          "....0ssssss0....",
-          "....0tcsccs0....",
-          "....0tcsccs0....",
-          "....0ssssss0....",
-        ],
-      },
-    },
-  },
-  /* fitted bodice, sash, a skirt with folds */
-  dress: {
-    hem: {
-      S: { a: ".077767767660_..", b: ".._077767767660." },
-      E: { a: "..0777677660....", b: "..0777677660...." },
-      N: { a: ".._077767767660.", b: ".077767767660_.." },
-    },
-    art: {
-      S: {
-        top: 14,
-        rows: [
-          "...0tt7557cs0...",
-          "....0ttcccs0....",
-          "....07777760....",
-          "....0ttcccs0....",
-          "...0ttcsccss0...",
-          "...0tcccscsc0...",
-          "..077767767660..",
-        ],
-      },
-      E: {
-        top: 14,
-        rows: [
-          "....0ttcc70.....",
-          "....0tcccc0.....",
-          "....0777760.....",
-          "....0tcccs0.....",
-          "...0ttcscss0....",
-          "...0tccsccs0....",
-          "...077677660....",
-        ],
-      },
-      N: {
-        top: 14,
-        rows: [
-          "...0tttccccs0...",
-          "....0ttcccs0....",
-          "....07766760....",
-          "....0t7667s0....",
-          "...0ttc67css0...",
-          "...0tcccscsc0...",
-          "..077767767660..",
-        ],
-      },
-    },
-  },
-  /* a long star-watcher's robe, pale border down the front */
-  robe: {
-    hem: {
-      S: { a: "..0555555550_...", b: "..._0555555550.." },
-      E: { a: "..0555555550....", b: "..0555555550...." },
-      N: { a: "..._0555555550..", b: "..0555555550_..." },
-    },
-    art: {
-      S: {
-        top: 14,
-        rows: [
-          "...0tt5885cs0...",
-          "....0tc55cs0....",
-          "....05555550....",
-          "....0tc55cs0....",
-          "....0tc55cs0....",
-          "...0ttc55css0...",
-          "...0555555550...",
-        ],
-      },
-      E: {
-        top: 14,
-        rows: [
-          "....0ttcc50.....",
-          "....0tccc50.....",
-          "....0555550.....",
-          "....0tcccc50....",
-          "....0tcccs50....",
-          "...0ttcccs50....",
-          "...055555550....",
-        ],
-      },
-      N: {
-        top: 14,
-        rows: [
-          "...0tttccccs0...",
-          "....0ttcccs0....",
-          "....05555550....",
-          "....0tcsccs0....",
-          "....0tcsccs0....",
-          "...0ttcsccss0...",
-          "...0555555550...",
-        ],
-      },
-    },
-  },
-  /* bib and brace over a pale work shirt */
-  overalls: {
-    sleeve: ["6", "9", "5"],
-    art: {
-      S: {
-        top: 14,
-        rows: [
-          "...069t55t950...",
-          "....09t99t50....",
-          "....0tttccs0....",
-          "....0tc77cs0....",
-          "....0tcccss0....",
-          "....0tcssss0....",
-          "....0tcssss0....",
-        ],
-      },
-      E: {
-        top: 14,
-        rows: [
-          "....069t960.....",
-          "....09tt9c0.....",
-          "....0ttcccs0....",
-          "....0tccccs0....",
-          "....0tccccs0....",
-          "....0tcccss0....",
-          "....0tcccss0....",
-        ],
-      },
-      N: {
-        top: 14,
-        rows: [
-          "...069tcct950...",
-          "....099tc950....",
-          "....0ttcccs0....",
-          "....0tccccs0....",
-          "....0tcccss0....",
-          "....0tcssss0....",
-          "....0tcssss0....",
-        ],
-      },
-    },
-  },
-  /* stationmaster's tunic: epaulettes, two rows of brass, a belt */
-  uniform: {
-    art: {
-      S: {
-        top: 14,
-        rows: [
-          "...077c55c760...",
-          "....0t7cc7s0....",
-          "....0tccccs0....",
-          "....0t7cc7s0....",
-          "....02266220....",
-          "....0t7cc7s0....",
-          "....0ssssss0....",
-        ],
-      },
-      E: {
-        top: 14,
-        rows: [
-          "....0777c60.....",
-          "....0tccc70.....",
-          "....0tccccs0....",
-          "....0tccc7s0....",
-          "....02222260....",
-          "....0tccc7s0....",
-          "....0ssssss0....",
-        ],
-      },
-      N: {
-        top: 14,
-        rows: [
-          "...077cccc760...",
-          "....0ttcccs0....",
-          "....0tccccs0....",
-          "....0tccccs0....",
-          "....02222220....",
-          "....0tcsccs0....",
-          "....0ssssss0....",
-        ],
-      },
-    },
-  },
-  /* shirt sleeves and a waistcoat */
-  smock: {
-    sleeve: ["7", "6", "9"],
-    art: {
-      S: {
-        top: 14,
-        rows: [
-          "...077t55c690...",
-          "....0tt77cs0....",
-          "....0ttc7cs0....",
-          "....0tcc6cs0....",
-          "....0tccscs0....",
-          "....0s6ss6s0....",
-          "....03320330....",
-        ],
-      },
-      E: {
-        top: 14,
-        rows: [
-          "....077cc70.....",
-          "....0tccc70.....",
-          "....0tccccs0....",
-          "....0tccccs0....",
-          "....0tccccs0....",
-          "....0ssssss0....",
-          "....03333320....",
-        ],
-      },
-      N: {
-        top: 14,
-        rows: [
-          "...077tccc690...",
-          "....0ttcccs0....",
-          "....0tccccs0....",
-          "....0ts66ss0....",
-          "....0tccccs0....",
-          "....0ssssss0....",
-          "....03333320....",
-        ],
-      },
-    },
   },
 };
 
@@ -458,11 +197,10 @@ const ARMS: Record<Dir, Record<Beat, Patch>> = {
       top: 15,
       rows: [
         "......bbd.......",
-        "......bad0......",
-        "......bad0......",
-        "......bad0......",
-        "......6690......",
-        ".......00.......",
+        "......bad.......",
+        "......bad.......",
+        "......bad.......",
+        "......669.......",
       ],
     },
     // the near arm swings against the near leg, in its own thin outline —
@@ -546,16 +284,12 @@ export const PARTS: Part[] = [
   {
     id: "hat.none",
     slot: "hat",
-    name: "Bare head",
-    line: "The stars can see you thinking.",
     cost: 0,
     art: {},
   },
   {
     id: "hat.tophat",
     slot: "hat",
-    name: "Top hat",
-    line: "The classic. The city knew you by it.",
     cost: 0,
     crown: true,
     art: {
@@ -606,8 +340,6 @@ export const PARTS: Part[] = [
   {
     id: "hat.beanie",
     slot: "hat",
-    name: "Beanie",
-    line: "Space is cold. Ears first.",
     cost: 0,
     crown: true,
     art: {
@@ -661,8 +393,6 @@ export const PARTS: Part[] = [
   {
     id: "hat.cap",
     slot: "hat",
-    name: "Field cap",
-    line: "Brim forward. Deadlines behind.",
     cost: 45,
     crown: true,
     art: {
@@ -707,10 +437,358 @@ export const PARTS: Part[] = [
     },
   },
   {
+    id: "hat.strawhat",
+    slot: "hat",
+    cost: 45,
+    crown: true,
+    art: {
+      S: {
+        top: 2,
+        rows: [
+          ".....000000.....",
+          "....07696950....",
+          "...0769695950...",
+          "...0222222220...",
+          ".00769696959500.",
+          "0769696959595850",
+          "0000000000000000",
+        ],
+      },
+      E: {
+        top: 2,
+        rows: [
+          ".....000000.....",
+          "....07696950....",
+          "...0769695950...",
+          "...0222222220...",
+          ".00769696959500.",
+          "0769696959595850",
+          "0000000000000000",
+        ],
+      },
+      N: {
+        top: 2,
+        rows: [
+          ".....000000.....",
+          "....07696950....",
+          "...0769695950...",
+          "...0222222220...",
+          ".00769696959500.",
+          "0769696959595850",
+          "0000000000000000",
+        ],
+      },
+    },
+  },
+  {
+    id: "hat.bucket",
+    slot: "hat",
+    cost: 45,
+    crown: true,
+    art: {
+      S: {
+        top: 1,
+        rows: [
+          "....00000000....",
+          "...0ttccccss0...",
+          "...0ttccccss0...",
+          "..0tttccccsss0..",
+          "..022222222220..",
+          ".0ttcctccsccss0.",
+          "0ttcccccccccsss0",
+          "0000000000000000",
+        ],
+      },
+      E: {
+        top: 1,
+        rows: [
+          "....00000000....",
+          "...0ttccccss0...",
+          "...0ttccccss0...",
+          "..0tttccccsss0..",
+          "..022222222220..",
+          ".0ttcctccsccss0.",
+          "0ttcccccccccsss0",
+          "0000000000000000",
+        ],
+      },
+      N: {
+        top: 1,
+        rows: [
+          "....00000000....",
+          "...0ttccccss0...",
+          "...0ttccccss0...",
+          "..0tttccccsss0..",
+          "..022222222220..",
+          ".0ttcctccsccss0.",
+          "0ttcccccccccsss0",
+          "0000000000000000",
+        ],
+      },
+    },
+  },
+  {
+    id: "hat.beret",
+    slot: "hat",
+    cost: 45,
+    crown: true,
+    art: {
+      S: {
+        top: 2,
+        rows: [
+          "......00........",
+          "....00tt0000....",
+          "..00tttcccccc0..",
+          ".0tttcccccccss0.",
+          ".0ttccccccccss0.",
+          "..0sscccccsss0..",
+          "...0222222220...",
+        ],
+      },
+      E: {
+        top: 2,
+        rows: [
+          ".....00.........",
+          "...00tt0000.....",
+          ".00tttcccccc0...",
+          "0tttcccccccss0..",
+          "0ttccccccccsss0.",
+          ".0sscccccssss0..",
+          "..022222222220..",
+        ],
+      },
+      N: {
+        top: 2,
+        rows: [
+          "........00......",
+          "....0000tt00....",
+          "..0ttttccccc00..",
+          ".0tttcccccccss0.",
+          ".0ttccccccccss0.",
+          "..0sscccccsss0..",
+          "...0222222220...",
+        ],
+      },
+    },
+  },
+  {
+    id: "hat.toque",
+    slot: "hat",
+    cost: 45,
+    crown: true,
+    art: {
+      S: {
+        top: 0,
+        rows: [
+          "....000.0000....",
+          "...0777077690...",
+          "..077777776690..",
+          "..077767769690..",
+          "..097767769690..",
+          "...0967769650...",
+          "...0777766660...",
+          "...0999999990...",
+          "....00000000....",
+        ],
+      },
+      E: {
+        top: 0,
+        rows: [
+          "...0000.000.....",
+          "..07777077600...",
+          "..077777776690..",
+          "..077767769690..",
+          "..097767769690..",
+          "...0967769650...",
+          "...0777766660...",
+          "...0999999990...",
+          "....00000000....",
+        ],
+      },
+      N: {
+        top: 0,
+        rows: [
+          "....000.0000....",
+          "...0777077690...",
+          "..077777776690..",
+          "..077767769690..",
+          "..097767769690..",
+          "...0967769650...",
+          "...0777766660...",
+          "...0999999990...",
+          "....00000000....",
+        ],
+      },
+    },
+  },
+  {
+    id: "hat.goggles",
+    slot: "hat",
+    cost: 45,
+    art: {
+      S: {
+        top: 5,
+        rows: [
+          "....00000000....",
+          "..205760057602..",
+          "..204550045502..",
+          "...0000000000...",
+        ],
+      },
+      E: {
+        top: 5,
+        rows: [
+          "........0000....",
+          "..222222057600..",
+          "..022222045500..",
+          "........0000....",
+        ],
+      },
+      N: {
+        top: 6,
+        rows: [
+          "..022222222220..",
+          "..033333333330..",
+        ],
+      },
+    },
+  },
+  {
+    id: "hat.nightcap",
+    slot: "hat",
+    cost: 45,
+    crown: true,
+    art: {
+      S: {
+        top: 1,
+        rows: [
+          ".....000000.....",
+          "....0tt9cc900...",
+          "...0tt9cc9cc900.",
+          "..0tt9cc9cc90cs0",
+          "..0t9cc9cc9c0cs0",
+          "..07777777660770",
+          "..09696969690790",
+          "...000000000.00.",
+        ],
+      },
+      E: {
+        top: 1,
+        rows: [
+          ".....000000.....",
+          "...00tt9cc90....",
+          ".00tt9cc9cc90...",
+          "0tc0t9cc9cc9c0..",
+          "0tc09cc9cc9cs0..",
+          "07707777777660..",
+          "07906969696960..",
+          ".00.0000000000..",
+        ],
+      },
+      N: {
+        top: 1,
+        rows: [
+          ".....000000.....",
+          "...00tt9cc90....",
+          ".00tt9cc9cc90...",
+          "0tc0t9cc9cc9c0..",
+          "0tc09cc9cc9cs0..",
+          "07707777777660..",
+          "07906969696960..",
+          ".00.0000000000..",
+        ],
+      },
+    },
+  },
+  {
+    id: "hat.catears",
+    slot: "hat",
+    cost: 45,
+    art: {
+      S: {
+        top: 1,
+        rows: [
+          "..00........00..",
+          "..0t0......0s0..",
+          "..0t70....07s0..",
+          "..0t7c0..0c7s0..",
+        ],
+      },
+      E: {
+        top: 1,
+        rows: [
+          "......00........",
+          ".....0tc0.......",
+          ".....0t7c0......",
+          "....0tt7cs0.....",
+        ],
+      },
+      N: {
+        top: 1,
+        rows: [
+          "..00........00..",
+          "..0t0......0s0..",
+          "..0tc0....0cs0..",
+          "..0tcc0..0ccs0..",
+        ],
+      },
+    },
+  },
+  {
+    id: "hat.headphones",
+    slot: "hat",
+    cost: 60,
+    art: {
+      S: {
+        top: 2,
+        rows: [
+          "....00000000....",
+          "...0555555550...",
+          "..050......050..",
+          ".050........050.",
+          ".050........050.",
+          ".000........000.",
+          "0770........0540",
+          "0750........0540",
+          "0750........0440",
+          ".00..........00.",
+        ],
+      },
+      E: {
+        top: 2,
+        rows: [
+          "......0000......",
+          "......0550......",
+          "......0550......",
+          "......0550......",
+          "......0550......",
+          ".....077550.....",
+          ".....075540.....",
+          ".....075540.....",
+          ".....055440.....",
+          "......0000......",
+        ],
+      },
+      N: {
+        top: 2,
+        rows: [
+          "....00000000....",
+          "...0555555550...",
+          "..050......050..",
+          ".050........050.",
+          ".050........050.",
+          ".000........000.",
+          "0770........0540",
+          "0750........0540",
+          "0750........0440",
+          ".00..........00.",
+        ],
+      },
+    },
+  },
+  {
     id: "hat.hood",
     slot: "hat",
-    name: "Hood",
-    line: "For nights that ask for fewer edges.",
     cost: 70,
     crown: true,
     art: {
@@ -771,10 +849,171 @@ export const PARTS: Part[] = [
     },
   },
   {
+    id: "hat.wizard",
+    slot: "hat",
+    cost: 70,
+    crown: true,
+    art: {
+      S: {
+        top: 0,
+        rows: [
+          "........000.....",
+          "......00ts0.....",
+          ".....0ttcs0.....",
+          "....0ttc7cs0....",
+          "...0ttc777ss0...",
+          "...0555775550...",
+          ".00tttccccsss00.",
+          "0ttcccccccccsss0",
+          "0000000000000000",
+        ],
+      },
+      E: {
+        top: 0,
+        rows: [
+          "........000.....",
+          "......00ts0.....",
+          ".....0ttcs0.....",
+          "....0ttc7cs0....",
+          "...0ttc777ss0...",
+          "...0555775550...",
+          ".00tttccccsss00.",
+          "0ttcccccccccsss0",
+          "0000000000000000",
+        ],
+      },
+      N: {
+        top: 0,
+        rows: [
+          "........000.....",
+          "......00ts0.....",
+          ".....0ttcs0.....",
+          "....0ttc7cs0....",
+          "...0ttc777ss0...",
+          "...0555775550...",
+          ".00tttccccsss00.",
+          "0ttcccccccccsss0",
+          "0000000000000000",
+        ],
+      },
+    },
+  },
+  {
+    id: "hat.crown",
+    slot: "hat",
+    cost: 90,
+    art: {
+      S: {
+        top: 1,
+        rows: [
+          "...00..00..00...",
+          "...0500550050...",
+          "...0550550550...",
+          "...0525775290...",
+          "...0888888880...",
+        ],
+      },
+      E: {
+        top: 1,
+        rows: [
+          "...00..00..00...",
+          "...0500550050...",
+          "...0550550550...",
+          "...0525775290...",
+          "...0888888880...",
+        ],
+      },
+      N: {
+        top: 1,
+        rows: [
+          "...00..00..00...",
+          "...0500550050...",
+          "...0550550550...",
+          "...0525775290...",
+          "...0888888880...",
+        ],
+      },
+    },
+  },
+  {
+    id: "hat.helmet",
+    slot: "hat",
+    cost: 90,
+    art: {
+      S: {
+        top: 1,
+        rows: [
+          "_____000000_____",
+          "___0077777700___",
+          "__077666666990__",
+          "_07700000000990_",
+          "_070.77.....090_",
+          "_070.7......090_",
+          "_070........090_",
+          "_070........090_",
+          "_070........090_",
+          "_070........090_",
+          "_070........090_",
+          "_0770......0990_",
+          "__055555555550__",
+          "________________",
+          "________________",
+          "________________",
+          "________________",
+          "________________",
+        ],
+      },
+      E: {
+        top: 1,
+        rows: [
+          "_____000000_____",
+          "___0077777700___",
+          "__077766666990__",
+          "_07776600000090_",
+          "_077660.77...90_",
+          "_077660......90_",
+          "_077660......90_",
+          "_077660......90_",
+          "_077660......90_",
+          "_077660......90_",
+          "_077660......90_",
+          "_07776600000990_",
+          "__055555555550__",
+          "________________",
+          "________________",
+          "________________",
+          "________________",
+          "________________",
+        ],
+      },
+      N: {
+        top: 1,
+        rows: [
+          "_____000000_____",
+          "___0077777700___",
+          "__077777666990__",
+          "_07777776666990_",
+          "_07777776666990_",
+          "_07777776666990_",
+          "_07777588566990_",
+          "_07777588566990_",
+          "_07777776666990_",
+          "_07777776666990_",
+          "_07777776666990_",
+          "_07766666669990_",
+          "__055555555550__",
+          "________________",
+          "________________",
+          "________________",
+          "________________",
+          "________________",
+        ],
+      },
+    },
+  },
+  {
     id: "hair.short",
     slot: "hair",
-    name: "Short crop",
-    line: "Low maintenance. High output.",
     cost: 0,
     art: {
       S: {
@@ -811,11 +1050,11 @@ export const PARTS: Part[] = [
           ".....0hh0h0.....",
           "...00hggghhh0...",
           "..0hhgghhhhhh0..",
-          "..0hghhhhhhhh0..",
-          "..0hhhhhhhhhk0..",
-          "..0hhhhhhhhhk0..",
-          "..0hhhhhhhhkk0..",
-          "..06hhhhhhkk60..",
+          "..0hghhhkhhhh0..",
+          "..0hhghhkhhgk0..",
+          "..0hhghkhhhhk0..",
+          "..0hkhhkhhkkk0..",
+          "..06hkhhkhkk60..",
           "...0khkhkhkk0...",
           "....00k66k00....",
         ],
@@ -825,8 +1064,6 @@ export const PARTS: Part[] = [
   {
     id: "hair.fringe",
     slot: "hair",
-    name: "Fringe",
-    line: "A line of night over the eyes.",
     cost: 0,
     art: {
       S: {
@@ -864,38 +1101,32 @@ export const PARTS: Part[] = [
           ".....000000.....",
           "...00hhhhhh00...",
           "..0hhggggghhh0..",
-          "..0hghhhhhhhh0..",
-          "..0hhhhhhhhhh0..",
-          "..0hhhhhhhhhk0..",
-          "..0hhhhhhhhkk0..",
-          "..0hhhhhhhhkk0..",
-          "..0khhhhhhkkk0..",
+          "..0hghhkhhghh0..",
+          "..0hhghkhhghk0..",
+          "..0hhghhkhhhk0..",
+          "..0hkhhhkhhkk0..",
+          "..0hkhhkhhkkk0..",
+          "..0khkhkhkkkk0..",
           "...00kkkkkk00...",
         ],
       },
     },
   },
   {
-    id: "hair.bob",
+    id: "hair.part",
     slot: "hair",
-    name: "Bob",
-    line: "Frames the face; the face frames the city.",
-    cost: 40,
+    cost: 30,
     art: {
       S: {
         top: 4,
         rows: [
           ".....000000.....",
-          "...00hhhhhh00...",
-          "..0hhgggghhhh0..",
-          ".0hhghhhhhhhhk0.",
-          ".0hghhhhhhhhhk0.",
-          ".0hghh6hhh6hhk0.",
-          ".0hh........hk0.",
-          ".0hh........hk0.",
-          ".0hhk......khk0.",
-          ".0hhk......kkk0.",
-          "..000......000..",
+          "...00hhhkhh00...",
+          "..0hgggkhhghh0..",
+          "..0hghk6hhhgk0..",
+          "..0hhk666hhhk0..",
+          "..0hk66666hhk0..",
+          "..0h........k0..",
         ],
       },
       E: {
@@ -903,100 +1134,28 @@ export const PARTS: Part[] = [
         rows: [
           ".....000000.....",
           "...00hhhhhh0....",
-          "..0hhgggghhhh0..",
-          ".0hhghhhhhhhh0..",
-          ".0hghhhhhhhhh0..",
-          ".0hghhhhhh660...",
-          ".0hhhhhh6.......",
-          ".0hhhhhk........",
-          ".0hhhhhk........",
-          ".0khhhkk0.......",
-          "..000000........",
+          "..0hhggghhhhh0..",
+          "..0hghhkhhhhh0..",
+          "..0hhghhkhhh60..",
+          "..0hhghhk66660..",
+          "..0khhh6........",
+          "..0kkh6.........",
+          "...0k...........",
         ],
       },
       N: {
         top: 4,
         rows: [
           ".....000000.....",
-          "...00hhhhhh00...",
-          "..0hhgggghhhh0..",
-          ".0hhghhhhhhhhk0.",
-          ".0hghhhhhhhhhk0.",
-          ".0hghhhhhhhhhk0.",
-          ".0hhhhhhhhhhhk0.",
-          ".0hhhhhhhhhhkk0.",
-          ".0hhhhhhhhhhkk0.",
-          ".0khkhhkhhkhkk0.",
-          "..000000000000..",
-        ],
-      },
-    },
-  },
-  {
-    id: "hair.long",
-    slot: "hair",
-    name: "Long",
-    line: "It remembers every gust you walked through.",
-    cost: 60,
-    art: {
-      S: {
-        top: 4,
-        rows: [
-          ".....000000.....",
-          "...00hhhhhh00...",
-          "..0hhgghhhhhh0..",
-          "..0hghhhhhhhk0..",
-          "..0hhhh66hhhk0..",
-          "..0hh6....6hk0..",
-          ".0hh........hk0.",
-          ".0hh........hk0.",
-          ".0hh........hk0.",
-          ".0hhk......khk0.",
-          ".0hgk......khk0.",
-          ".0hgk......khk0.",
-          ".0hhk......kkk0.",
-          "..0k0......0k0..",
-          "...0........0...",
-        ],
-      },
-      E: {
-        top: 4,
-        rows: [
-          ".....000000.....",
-          "...00hhhhhh0....",
-          "..0hhgghhhhhh0..",
-          "..0hghhhhhhhh0..",
-          "..0hhhhhhhhh60..",
-          ".0hhhhhhhh6.....",
-          ".0hhhhhhh.......",
-          ".0hghhhhk.......",
-          ".0hghhhhk.......",
-          ".0hghhhkk.......",
-          ".0hhghhk0.......",
-          ".0hhhhhk0.......",
-          ".0khhhk0........",
-          "..0khk0.........",
-          "...000..........",
-        ],
-      },
-      N: {
-        top: 4,
-        rows: [
-          ".....000000.....",
-          "...00hhhhhh00...",
-          "..0hhgghhhhhh0..",
-          "..0hghhhhhhhh0..",
-          "..0hhhhhhhhhk0..",
-          ".0hhhhhhhhhhhk0.",
-          ".0hhhhhhhhhhhk0.",
-          ".0hghhhghhhhhk0.",
-          ".0hghhhghhhhkk0.",
-          ".0hghhhghhhhkk0.",
-          ".0hhhghhhhhhkk0.",
-          ".0hhhghhhhhhkk0.",
-          ".0khhhhkhhhkkk0.",
-          "..0khhk0khhkk0..",
-          "...0000.00000...",
+          "...00hhkhhh00...",
+          "..0hggkhhghhh0..",
+          "..0hghkhhhghh0..",
+          "..0hghhkhhghk0..",
+          "..0hhghkhhhhk0..",
+          "..0hhghhkhkkk0..",
+          "..06hkhhkhkk60..",
+          "...0kk0kk0kk0...",
+          "....00k66k00....",
         ],
       },
     },
@@ -1004,9 +1163,8 @@ export const PARTS: Part[] = [
   {
     id: "hair.ponytail",
     slot: "hair",
-    name: "Ponytail",
-    line: "Practical in zero wind. Still swings.",
     cost: 30,
+    sway: { from: 13, S: [0, 0], E: [0, 0], N: [-1, 1] },
     art: {
       S: {
         top: 3,
@@ -1059,9 +1217,8 @@ export const PARTS: Part[] = [
   {
     id: "hair.twintails",
     slot: "hair",
-    name: "Twin tails",
-    line: "Twice the silhouette.",
     cost: 30,
+    sway: { from: 12, pinch: true, S: [1, 0], E: [-1, 0], N: [1, 0] },
     art: {
       S: {
         top: 4,
@@ -1120,8 +1277,6 @@ export const PARTS: Part[] = [
   {
     id: "hair.bun",
     slot: "hair",
-    name: "Bun",
-    line: "All the thinking, tied up neatly.",
     cost: 30,
     art: {
       S: {
@@ -1162,13 +1317,13 @@ export const PARTS: Part[] = [
           ".....0hggh0.....",
           ".....0hhhk0.....",
           ".....077770.....",
-          "...00hhhhhh00...",
-          "..0hhghhhghhh0..",
-          "..0hghhhhhhhh0..",
-          "..0hhhhhhhhhk0..",
-          "..0hhhhhhhhhk0..",
-          "..0hhhhhhhhkk0..",
-          "..06khhhhhkk60..",
+          "...00hhgghh00...",
+          "..0hhghhhhghh0..",
+          "..0hghhkkhhgh0..",
+          "..0hghkhhkhhk0..",
+          "..0hhhkhhkhhk0..",
+          "..0hhkhhhhkkk0..",
+          "..06hkhhhhkk60..",
           "...0kkhhhkkk0...",
           "....00k66k00....",
         ],
@@ -1176,139 +1331,411 @@ export const PARTS: Part[] = [
     },
   },
   {
-    id: "hat.strawhat",
-    slot: "hat",
-    name: "Straw hat",
-    line: "Grown for sun this island doesn't have.",
-    cost: 45,
-    crown: true,
+    id: "hair.twobuns",
+    slot: "hair",
+    cost: 30,
+    full: true,
     art: {
       S: {
-        top: 2,
+        top: 1,
         rows: [
-          ".....000000.....",
-          "....07696950....",
-          "...0769695950...",
-          "...0222222220...",
-          ".00769696959500.",
-          "0769696959595850",
-          "0000000000000000",
+          "..000......000..",
+          ".0hgh0....0hgk0.",
+          ".0hhk0....0hhk0.",
+          ".07700000000770.",
+          "..00hhhkhhhh00..",
+          "..0hhghkhghhh0..",
+          "..0hghhkhhhhk0..",
+          "..0hhh6hh6hhk0..",
+          "..0h66666666k0..",
         ],
       },
       E: {
-        top: 2,
+        top: 1,
         rows: [
-          ".....000000.....",
-          "....07696950....",
-          "...0769695950...",
-          "...0222222220...",
-          ".00769696959500.",
-          "0769696959595850",
-          "0000000000000000",
+          "....000.........",
+          "...0hgh0........",
+          "...0hhk0........",
+          "...077000000....",
+          "...00hhhhhhh0...",
+          "..0hhghhhghhh0..",
+          "..0hghhkhhhhh0..",
+          "..0hhhhkhh6h60..",
+          "..0hhhkhh66660..",
+          "..0khhh6........",
+          "..0khh6.........",
+          "...0k...........",
         ],
       },
       N: {
-        top: 2,
+        top: 1,
         rows: [
-          ".....000000.....",
-          "....07696950....",
-          "...0769695950...",
-          "...0222222220...",
-          ".00769696959500.",
-          "0769696959595850",
-          "0000000000000000",
+          "..000......000..",
+          ".0hgh0....0hgk0.",
+          ".0hhk0....0hhk0.",
+          ".07700000000770.",
+          "..00hhhkhhhh00..",
+          "..0hhghkhghhh0..",
+          "..0hghhkhhghk0..",
+          "..0hghhkhhhhk0..",
+          "..0hhghkhhhkk0..",
+          "..0hhhkhkhhkk0..",
+          "..06hkhhkhkk60..",
+          "...0kk0kk0kk0...",
+          "....00k66k00....",
         ],
       },
     },
   },
   {
-    id: "hat.toque",
-    slot: "hat",
-    name: "Baker's toque",
-    line: "Rises like good dough.",
-    cost: 45,
-    crown: true,
+    id: "hair.braids",
+    slot: "hair",
+    cost: 30,
+    sway: { from: 14, S: [-1, 1], E: [-1, 1], N: [-1, 1] },
     art: {
       S: {
-        top: 0,
+        top: 4,
         rows: [
-          "....000.0000....",
-          "...0777077690...",
-          "..077777776690..",
-          "..077767769690..",
-          "..097767769690..",
-          "...0967769650...",
-          "...0777766660...",
-          "...0999999990...",
-          "....00000000....",
+          ".....000000.....",
+          "...00hhkhhh00...",
+          "..0hhghkhghhh0..",
+          "..0hghhkhhhhk0..",
+          "..0hhh6666hhk0..",
+          "..0h6......6k0..",
+          "..0h........k0..",
+          ".0hh........hk0.",
+          ".0gk........hk0.",
+          ".0kh0......0kh0.",
+          ".0hg0......0hk0.",
+          ".0770......0770.",
+          ".0hk0......0hk0.",
+          "..00........00..",
         ],
       },
       E: {
-        top: 0,
+        top: 4,
         rows: [
-          "...0000.000.....",
-          "..07777077600...",
-          "..077777776690..",
-          "..077767769690..",
-          "..097767769690..",
-          "...0967769650...",
-          "...0777766660...",
-          "...0999999990...",
-          "....00000000....",
+          ".....000000.....",
+          "...00hhhhhh0....",
+          "..0hhgghhhhhh0..",
+          "..0hghhkhhhhh0..",
+          "..0hhghhkhhh60..",
+          "..0hhghhk66660..",
+          "..0khhhh6.......",
+          "...0hhhk0.......",
+          "....0hg0........",
+          "....0kh0........",
+          "....0hg0........",
+          "....0770........",
+          "....0hk0........",
+          ".....00.........",
         ],
       },
       N: {
-        top: 0,
+        top: 4,
         rows: [
-          "....000.0000....",
-          "...0777077690...",
-          "..077777776690..",
-          "..077767769690..",
-          "..097767769690..",
-          "...0967769650...",
-          "...0777766660...",
-          "...0999999990...",
-          "....00000000....",
+          ".....000000.....",
+          "...00hhkhhh00...",
+          "..0hhghkhghhh0..",
+          "..0hghhkhhghk0..",
+          "..0hghhkhhhhk0..",
+          "..0hhghkhhghk0..",
+          "..0hhhkkkhhkk0..",
+          ".0hhkk0660kkhk0.",
+          ".0gk00....00hk0.",
+          ".0kh0......0kh0.",
+          ".0hg0......0hk0.",
+          ".0770......0770.",
+          ".0hk0......0hk0.",
+          "..00........00..",
         ],
       },
     },
   },
   {
-    id: "hat.goggles",
-    slot: "hat",
-    name: "Goggles",
-    line: "For welding. For style. Mostly style.",
-    cost: 45,
+    id: "hair.bob",
+    slot: "hair",
+    cost: 40,
     art: {
       S: {
-        top: 5,
+        top: 4,
         rows: [
-          "....00000000....",
-          "..205760057602..",
-          "..204550045502..",
-          "...0000000000...",
+          ".....000000.....",
+          "...00hhhhhh00...",
+          "..0hhgggghhhh0..",
+          ".0hhghhhhhhhhk0.",
+          ".0hghhhhhhhhhk0.",
+          ".0hghh6hhh6hhk0.",
+          ".0hh........hk0.",
+          ".0hh........hk0.",
+          ".0hhk......khk0.",
+          ".0hhk......kkk0.",
+          "..000......000..",
         ],
       },
       E: {
-        top: 5,
+        top: 4,
         rows: [
-          "........0000....",
-          "..222222057600..",
-          "..022222045500..",
-          "........0000....",
+          ".....000000.....",
+          "...00hhhhhh0....",
+          "..0hhgggghhhh0..",
+          ".0hhghhhhhhhh0..",
+          ".0hghhhhhhhhh0..",
+          ".0hghhhhhh660...",
+          ".0hhhhhh6.......",
+          ".0hhhhhk........",
+          ".0hhhhhk........",
+          ".0khhhkk0.......",
+          "..000000........",
         ],
       },
       N: {
-        top: 6,
-        rows: ["..022222222220..", "..033333333330.."],
+        top: 4,
+        rows: [
+          ".....000000.....",
+          "...00hhhhhh00...",
+          "..0hhgggghhhh0..",
+          ".0hhghhhkhhghk0.",
+          ".0hghhghkhhghk0.",
+          ".0hghhghkhhhhk0.",
+          ".0hghkhhkhhkhk0.",
+          ".0hhhkhhkhhkkk0.",
+          ".0hhhkhhhkhkkk0.",
+          ".0khkhkhkhkhkk0.",
+          "..000000000000..",
+        ],
+      },
+    },
+  },
+  {
+    id: "hair.spiky",
+    slot: "hair",
+    cost: 40,
+    full: true,
+    art: {
+      S: {
+        top: 1,
+        rows: [
+          "....0...0...0...",
+          "...0h0.0h0.0h0..",
+          "..0hgh0hgh0hhk0.",
+          ".0hghhhghhhhhk0.",
+          ".00hghhghhhhk00.",
+          "0hhhghhhhhhhhkk0",
+          ".0hhh6hh6hh6hk0.",
+          "..0h66666666k0..",
+        ],
+      },
+      E: {
+        top: 1,
+        rows: [
+          "..0...0...0.....",
+          ".0h0.0h0.0h0....",
+          ".0hgh0hgh0hhk0..",
+          "0hghhhghhhhhhk0.",
+          ".0hhghhghhhhh0..",
+          "0hhhghhhhhhh60..",
+          ".0hhhhhhh6h660..",
+          "0hhhhhh6........",
+          ".0khhhh6........",
+          "..0khhh6........",
+          "..0kkh6.........",
+          "...0k...........",
+        ],
+      },
+      N: {
+        top: 1,
+        rows: [
+          "....0...0...0...",
+          "...0h0.0h0.0h0..",
+          "..0hgh0hgh0hhk0.",
+          ".0hghhhghhhhhk0.",
+          ".00hghhghhhhk00.",
+          "0hhhghhhkhhhhkk0",
+          ".0hhghhkhhghhk0.",
+          "0hhghhhkhhhhhkk0",
+          ".0hhkhhhkhhkkk0.",
+          "..0khhkhhkkkk0..",
+          "..06kkhhkhkk60..",
+          "...0kk0kk0kk0...",
+          "....00k66k00....",
+        ],
+      },
+    },
+  },
+  {
+    id: "hair.curly",
+    slot: "hair",
+    cost: 40,
+    full: true,
+    art: {
+      S: {
+        top: 2,
+        rows: [
+          "....00.00.00....",
+          "..00hg0hg0hh00..",
+          ".0hghhgghhghhk0.",
+          ".0hhkhhhkhhhkk0.",
+          "0hgghkhhghkhghk0",
+          "0hhkhhkhhhkhhkk0",
+          ".0hgh6hh6hh6hk0.",
+          ".0hhk......hhk0.",
+          "0hgh........hhk0",
+          "0hhk........hkk0",
+          ".0k0........0k0.",
+        ],
+      },
+      E: {
+        top: 2,
+        rows: [
+          "....00.00.0.....",
+          "..00hg0hg0h00...",
+          ".0hghhgghhghh0..",
+          ".0hhkhhhkhhhk0..",
+          "0hgghkhhghkhgh0.",
+          "0hhkhhkhhkhh6h0.",
+          "0hghhghhgh66660.",
+          "0hhkhhkhh.......",
+          "0hghhghk........",
+          "0hhkhhk0........",
+          ".0kk0kk0........",
+        ],
+      },
+      N: {
+        top: 2,
+        rows: [
+          "....00.00.00....",
+          "..00hg0hg0hh00..",
+          ".0hghhgghhghhk0.",
+          ".0hhkhhhkhhhkk0.",
+          "0hgghkhhghkhghk0",
+          "0hhkhhkhhhkhhkk0",
+          ".0hhghkhhghkhk0.",
+          ".0hhkhhkhhkhkk0.",
+          "0hghkhhghhkhgkk0",
+          "0hhkhhkhhkhhkkk0",
+          ".0kk0kk0kk0kk0..",
+        ],
+      },
+    },
+  },
+  {
+    id: "hair.long",
+    slot: "hair",
+    cost: 60,
+    sway: { from: 15, S: [-1, 1], E: [-1, 0], N: [-1, 1] },
+    art: {
+      S: {
+        top: 4,
+        rows: [
+          ".....000000.....",
+          "...00hhhhhh00...",
+          "..0hhgghhhhhh0..",
+          "..0hghhhhhhhk0..",
+          "..0hhhh66hhhk0..",
+          "..0hh6....6hk0..",
+          ".0hh........hk0.",
+          ".0hh........hk0.",
+          ".0hh........hk0.",
+          ".0hhk......khk0.",
+          ".0hgk......khk0.",
+          ".0hgk......khk0.",
+          ".0hhk......kkk0.",
+          "..0k0......0k0..",
+          "...0........0...",
+        ],
+      },
+      E: {
+        top: 4,
+        rows: [
+          ".....000000.....",
+          "...00hhhhhh0....",
+          "..0hhgghhhhhh0..",
+          "..0hghhhhhhhh0..",
+          "..0hhhhhhhhh60..",
+          ".0hhhhhhhh6.....",
+          ".0hhhhhhh.......",
+          ".0hghhhhk.......",
+          ".0hghhhhk.......",
+          ".0hghhhkk.......",
+          ".0hhghhk0.......",
+          ".0hhhhhk0.......",
+          ".0khhhk0........",
+          "..0khk0.........",
+          "...000..........",
+        ],
+      },
+      N: {
+        top: 4,
+        rows: [
+          ".....000000.....",
+          "...00hhhhhh00...",
+          "..0hhgghhhhhh0..",
+          "..0hghhhkhhhh0..",
+          "..0hhghhkhhgk0..",
+          ".0hhghhhkhhghk0.",
+          ".0hhghhkhhhghk0.",
+          ".0hghhhkhhghhk0.",
+          ".0hghhkhhhghkk0.",
+          ".0hghhkhhkhhkk0.",
+          ".0hhghkhhkhhkk0.",
+          ".0hhghhkhkhkkk0.",
+          ".0khkhhkhhkkkk0.",
+          "..0khkk0khkk0...",
+          "...0000.00000...",
+        ],
+      },
+    },
+  },
+  {
+    id: "acc.none",
+    slot: "acc",
+    cost: 0,
+    art: {},
+  },
+  {
+    id: "acc.scarf",
+    slot: "acc",
+    cost: 40,
+    over: true,
+    art: {
+      S: {
+        top: 13,
+        rows: [
+          "...0558558540...",
+          "...0884884840...",
+          "........0580....",
+          "........0840....",
+          "........0505....",
+        ],
+      },
+      E: {
+        top: 13,
+        rows: [
+          "...0558558540...",
+          "..05884884840...",
+          ".0580000000.....",
+          ".0840...........",
+          "0580............",
+          "0840............",
+          "0505............",
+        ],
+      },
+      N: {
+        top: 13,
+        rows: [
+          "...0558558540...",
+          "...0884884840...",
+          "....0580........",
+          "....0840........",
+          "....0505........",
+        ],
       },
     },
   },
   {
     id: "acc.satchel",
     slot: "acc",
-    name: "Satchel",
-    line: "Letters in, letters out.",
     cost: 40,
     art: {
       S: {
@@ -1352,8 +1779,6 @@ export const PARTS: Part[] = [
   {
     id: "acc.apron",
     slot: "acc",
-    name: "Apron",
-    line: "Soil is proof of work.",
     cost: 40,
     art: {
       S: {
@@ -1392,57 +1817,141 @@ export const PARTS: Part[] = [
     },
   },
   {
-    id: "acc.none",
+    id: "acc.shades",
     slot: "acc",
-    name: "Nothing extra",
-    line: "You, undecorated.",
-    cost: 0,
-    art: {},
-  },
-  {
-    id: "acc.scarf",
-    slot: "acc",
-    name: "Scarf",
-    line: "One loop for warmth, one for style.",
     cost: 40,
     over: true,
     art: {
       S: {
-        top: 13,
+        top: 10,
         rows: [
-          "...0558558540...",
-          "...0884884840...",
-          "....000558000...",
-          "......0580......",
-          "......0840......",
-          "......0580......",
-          "......0840......",
-          "......0505......",
+          "..222222222222..",
+          "...2712..2712...",
         ],
       },
       E: {
-        top: 13,
+        top: 10,
         rows: [
-          "...0558558540...",
-          "..05884884840...",
-          ".0580000000.....",
-          ".0840...........",
-          "0580............",
-          "0840............",
-          "0505............",
+          "...2222222222...",
+          "........2712....",
+        ],
+      },
+    },
+  },
+  {
+    id: "acc.backpack",
+    slot: "acc",
+    cost: 50,
+    held: ["N"],
+    art: {
+      S: {
+        top: 14,
+        rows: [
+          "....22....22....",
+          "......2..2......",
+          "......2..2......",
+          "......2..2......",
+        ],
+      },
+      E: {
+        top: 14,
+        rows: [
+          "..00000.........",
+          ".055550.........",
+          ".058850.........",
+          ".057750.........",
+          ".044440.........",
+          "..00000.........",
         ],
       },
       N: {
-        top: 13,
+        top: 14,
         rows: [
-          "...0558558540...",
-          "...0884884840...",
-          "....0005580.....",
-          ".......0580.....",
-          ".......0840.....",
-          ".......0580.....",
-          ".......0840.....",
-          ".......0505.....",
+          "....00000000....",
+          "....05555540....",
+          "....05888840....",
+          "....05877840....",
+          "....05888840....",
+          "....04444440....",
+          ".....000000.....",
+        ],
+      },
+    },
+  },
+  {
+    id: "acc.camera",
+    slot: "acc",
+    cost: 60,
+    held: ["S", "E", "N"],
+    art: {
+      S: {
+        top: 14,
+        rows: [
+          ".....2....2.....",
+          "......2..2......",
+          ".....033370.....",
+          ".....037530.....",
+          ".....000000.....",
+        ],
+      },
+      E: {
+        top: 15,
+        rows: [
+          "........2.......",
+          ".........03370..",
+          ".........03370..",
+          ".........00000..",
+        ],
+      },
+      N: {
+        top: 14,
+        rows: [
+          "......2222......",
+        ],
+      },
+    },
+  },
+  {
+    id: "acc.lantern",
+    slot: "acc",
+    cost: 60,
+    held: ["S", "E", "N"],
+    sway: { from: 0, S: [0, 0], E: [1, 0], N: [0, 0] },
+    art: {
+      S: {
+        top: 17,
+        rows: [
+          "............00..",
+          "...........0220.",
+          "...........0000.",
+          "...........0750.",
+          "...........0570.",
+          "...........0220.",
+          "............00..",
+        ],
+      },
+      E: {
+        top: 17,
+        rows: [
+          "..........00....",
+          ".........0220...",
+          ".........0000...",
+          ".........0750...",
+          ".........0570...",
+          ".........0220...",
+          "..........00....",
+        ],
+      },
+      N: {
+        top: 17,
+        rows: [
+          "..00............",
+          ".0220...........",
+          ".0000...........",
+          ".0750...........",
+          ".0570...........",
+          ".0220...........",
+          "..00............",
         ],
       },
     },
@@ -1464,9 +1973,11 @@ export const HAIR_INKS = {
   dark: ["2", "3", "4"],
   ash: ["3", "4", "8"],
   slate: ["4", "8", "5"],
+  gold: ["4", "5", "9"],
   silver: ["5", "9", "6"],
 } as const;
 export type HairInk = keyof typeof HAIR_INKS;
+export const HAIR_INK_IDS = Object.keys(HAIR_INKS) as HairInk[];
 
 export type FigureSpec = {
   outfit: OutfitId;
@@ -1475,8 +1986,67 @@ export type FigureSpec = {
   acc: string;
   /** the ink of the cloth itself */
   cloth: string;
+  /** the ink of the hat; omitted = cut from the same cloth */
+  hatCloth?: string;
   hairInk?: HairInk;
 };
+
+/** does the drawing have any cloth in it to dye, or is it all fixed inks */
+export const dyeable = (art: Part["art"]): boolean =>
+  Object.values(art).some((p) => p.rows.some((r) => /[cts]/.test(r)));
+
+/** the walk's legs in this outfit's trousers, and its shoes on the last row */
+function dressLegs(rows: string[], outfit: Outfit): string[] {
+  return rows.map((row, y) =>
+    [...row]
+      .map((ch, x) => {
+        if (ch === "." || ch === "0") return ch;
+        let from = x;
+        let to = x;
+        while (!".0".includes(row[from - 1])) from -= 1;
+        while (!".0".includes(row[to + 1])) to += 1;
+        const sole = /^0+$/.test(rows[y + 1].slice(from, to + 1));
+        return (sole ? outfit.shoe : outfit.trouser)?.[ch] ?? ch;
+      })
+      .join(""),
+  );
+}
+
+/** the walk's arms in this outfit's sleeves */
+function dressArms(arms: Patch, outfit: Outfit): Patch | undefined {
+  if (outfit.noArms) return undefined;
+  return {
+    top: arms.top,
+    rows: arms.rows.map((row, y) =>
+      [...row]
+        .map((ch, x) => {
+          const k = "bad".indexOf(ch);
+          if (k < 0) return ch;
+          const wrist = /[69]/.test((arms.rows[y + 1] ?? "").slice(Math.max(0, x - 1), x + 2));
+          return (outfit.bands?.[arms.top + y] ?? (wrist ? outfit.cuff : undefined))?.[k] ?? ch;
+        })
+        .join(""),
+    ),
+  };
+}
+
+const slide = (row: string, by: number) =>
+  by < 0 ? row.slice(-by) + ".".repeat(-by) : ".".repeat(by) + row.slice(0, row.length - by);
+
+function swing(part: Part | undefined, dir: Dir, beat: Beat): Patch | undefined {
+  const art = part?.art[dir];
+  const sway = part?.sway;
+  const by = sway && beat !== "i" ? sway[dir][beat === "a" ? 0 : 1] : 0;
+  if (!art || !sway || !by) return art;
+  const mid = FIGURE_W / 2;
+  return {
+    top: art.top,
+    rows: art.rows.map((r, i) => {
+      if (art.top + i < sway.from) return r;
+      return sway.pinch && dir !== "E" ? slide(r.slice(0, mid), by) + slide(r.slice(mid), -by) : slide(r, by);
+    }),
+  };
+}
 
 function stamp(grid: string[][], patch: Patch | undefined) {
   if (!patch) return;
@@ -1494,49 +2064,48 @@ function stamp(grid: string[][], patch: Patch | undefined) {
 /** one finished frame, legal inks only */
 function drawFigure(spec: FigureSpec, dir: Dir, beat: Beat): string[] {
   const grid = Array.from({ length: FIGURE_H }, () => Array<string>(FIGURE_W).fill("."));
-  const outfit = OUTFITS[spec.outfit];
+  const outfit: Outfit = OUTFITS[spec.outfit] ?? OUTFITS.coat;
   const hat = PART_BY_ID.get(spec.hat);
   const hair = PART_BY_ID.get(spec.hair);
   const acc = PART_BY_ID.get(spec.acc);
+  const held = acc?.held?.includes(dir);
 
-  const legs = LEGS[dir][beat];
-  // bare legs are the ink of the hands: trouser grey vanished into the street
-  stamp(grid, { top: 20, rows: outfit.hem ? legs.map((r) => r.replace(/[348]/g, (c) => (c === "4" ? "6" : "9"))) : legs });
+  stamp(grid, { top: 20, rows: dressLegs(LEGS[dir][beat], outfit) });
   stamp(grid, outfit.art[dir]);
+  if (acc && !acc.over && !held) stamp(grid, swing(acc, dir, beat));
+  stamp(grid, dressArms(ARMS[dir][beat], outfit));
   if (outfit.hem && beat !== "i") stamp(grid, { top: 20, rows: [outfit.hem[dir][beat]] });
-  if (acc && !acc.over) stamp(grid, acc.art[dir]);
-  stamp(grid, ARMS[dir][beat]);
+  if (held) stamp(grid, swing(acc, dir, beat));
 
   // the head is composed on its own sheet so a hat can tuck hair away
   // without eating into the collar underneath
   const head = Array.from({ length: FIGURE_H }, () => Array<string>(FIGURE_W).fill("."));
   stamp(head, HEAD[dir]);
-  stamp(head, hair?.art[dir]);
+  stamp(head, swing(hair, dir, beat));
   const hatArt = hat?.art[dir];
   if (hat?.crown && hatArt) {
     for (let y = 0; y < hatArt.top + 4; y += 1) head[y].fill(".");
+    if (hair?.full) {
+      hatArt.rows.forEach((r, i) => {
+        const y = hatArt.top + i;
+        const left = r.search(/[^.]/);
+        const right = r.replace(/\.+$/, "").length;
+        for (let x = 0; x < FIGURE_W; x += 1) {
+          if ((x < left || x >= right) && (y < 8 || x < 2 || x > 13)) head[y][x] = ".";
+        }
+      });
+    }
   }
-  stamp(head, hatArt);
+  const hatCloth = spec.hatCloth ?? spec.cloth;
+  const felt: Record<string, string> = { c: hatCloth, t: step(hatCloth, 1), s: step(hatCloth, -1) };
+  stamp(head, hatArt && { top: hatArt.top, rows: hatArt.rows.map((r) => r.replace(/[cts]/g, (ch) => felt[ch])) });
   stamp(grid, { top: 0, rows: head.map((r) => r.join("")) });
-  if (acc?.over) stamp(grid, acc.art[dir]);
+  if (acc?.over) stamp(grid, swing(acc, dir, beat));
 
-  const [sb, sa, sd] = outfit.sleeve ?? [
-    step(spec.cloth, 1),
-    spec.cloth,
-    step(spec.cloth, -1),
-  ];
-  const [hk, hh, hg] = HAIR_INKS[spec.hairInk ?? "dark"];
-  const inks: Record<string, string> = {
-    c: spec.cloth,
-    t: step(spec.cloth, 1),
-    s: step(spec.cloth, -1),
-    b: sb,
-    a: sa,
-    d: sd,
-    h: hh,
-    g: hg,
-    k: hk,
-  };
+  const [hk, hh, hg] = HAIR_INKS[spec.hairInk ?? "dark"] ?? HAIR_INKS.dark;
+  const cloth: Record<string, string> = { c: spec.cloth, t: step(spec.cloth, 1), s: step(spec.cloth, -1) };
+  const [sb, sa, sd] = (outfit.sleeve ?? ["t", "c", "s"]).map((ch) => cloth[ch] ?? ch);
+  const inks: Record<string, string> = { ...cloth, b: sb, a: sa, d: sd, h: hh, g: hg, k: hk };
   const rows = grid.map((r) => r.map((ch) => inks[ch] ?? ch).join(""));
   if (beat === "i") return rows;
   // a stride lowers the body: everything above the hips drops one pixel
