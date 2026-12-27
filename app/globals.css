@@ -4045,7 +4045,19 @@ label.panel-export {
   margin: 0 0 0 8px;
   font-family: var(--px);
   letter-spacing: 0;
-  line-height: 1.7;
+  line-height: 20px;
+  /* one row: a piece that has no room goes to a second, which nobody sees */
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  height: 20px;
+  overflow: hidden;
+}
+.notebook .notes-tools .tools-hint span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
 }
 @media (max-width: 900px) {
   .notebook .book-page-left { padding: 10px 16px 4px; gap: 2px; }
@@ -4058,12 +4070,7 @@ label.panel-export {
   .notebook .notes-editor-bar .bar-side { flex: 0 1 auto; min-width: 0; }
   .notebook .book-page-left .notes-editor-bar em { white-space: nowrap; line-height: 1.25; }
   .notebook .book-page-left .notes-tools { flex-wrap: nowrap; margin-left: -9px; }
-  .notebook .notes-tools .tools-hint {
-    text-align: right;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+  .notebook .notes-tools .tools-hint { justify-content: flex-end; }
   .notebook .notes-tools .page-gear { margin-right: -9px; }
   /* a finger needs more than the drawing: the target grows, the row does not */
   .notebook .notes-tools button { position: relative; }
@@ -4287,6 +4294,8 @@ label.panel-export {
   .notebook .notes-tools .page-gear { margin-right: 2px; }
   .notebook .notes-tools button { width: 26px; margin: 2px; }
   .notebook .notes-tools .tools-hint { margin-left: 6px; margin-right: 2px; }
+  /* clear of the gear, where there is one */
+  .notebook .notes-tools .tools-hint:has(+ .page-gear) { margin-left: 0; margin-right: 8px; }
   .notebook .notes-editor-bar .bar-side { overflow: hidden; }
   .notebook .book-page-left .notes-editor-bar em { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .notebook .book-page-right { padding: 8px 16px 14px; }
@@ -4298,7 +4307,7 @@ label.panel-export {
 @media (max-width: 340px) { .notebook .notes-tools .tools-hint:not(.past) { visibility: hidden; } }
 /* "/" is two keyboards away on a phone: said only where it is a key */
 @media (pointer: coarse) { .notebook .notes-tools .tools-hint.slash { visibility: hidden; } }
-.notebook .notes-tools .tools-hint.past { color: var(--p3); margin-right: 8px; }
+.notebook .notes-tools .tools-hint.past { color: var(--p3); }
 .notebook .notes-tools .tools-hint.nudged { animation: past-nudge .6s steps(1); }
 @keyframes past-nudge {
   0%, 50% { color: var(--p7); background: var(--p1); }

@@ -928,7 +928,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "hud.nights": " 夜",
     "notes.status.saving": "儲存中",
     "notes.status.saved": "已儲存",
-    "notes.status.offline": "已儲存在本機",
+    "notes.status.offline": "已存到本機",
     "notes.status.loading": "…",
     "notes.recent.aria": "最近的頁面",
     "notes.editor.placeholder": "今天過得怎麼樣？",

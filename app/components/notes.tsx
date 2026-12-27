@@ -1272,11 +1272,17 @@ export function NotesPanel({
               key={past ? `past${nudge}` : "hint"}
               className={"tools-hint" + (past ? " past" + (nudge ? " nudged" : "") : !photo.busy && written <= 0 ? " slash" : "")}
             >
-              {past ? t("notes.past") : photo.busy ? t("photo.busy") : written <= 0
-                ? t("notes.tool.hint")
-                : [statusLabel, sealed ? "" : `${t("notes.tonight")}${Math.floor(Math.min(105, wordWatts(written)) + 28)}W`]
-                    .filter(Boolean)
-                    .join(" · ")}
+              {/* in whole pieces: the last one is left out where the row is too short for it */}
+              {(past
+                ? [t("notes.past")]
+                : photo.busy
+                  ? [t("photo.busy")]
+                  : written <= 0
+                    ? [t("notes.tool.hint")]
+                    : [statusLabel, sealed ? "" : `${t("notes.tonight")}${Math.floor(Math.min(105, wordWatts(written)) + 28)}W`].filter(Boolean)
+              ).map((piece, i) => (
+                <span key={i}>{(i ? " · " : "") + piece}</span>
+              ))}
             </span>
             {/* in the shell there is exactly one place pages can live, so the
                 vault button only appears where there is a choice to make —
