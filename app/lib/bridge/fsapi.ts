@@ -8,6 +8,7 @@
  */
 
 import type { FileStore } from "./fs-bridge";
+import { dirPhotos } from "./photo-box";
 
 type DirEntries = FileSystemDirectoryHandle & {
   entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
@@ -112,6 +113,8 @@ export function fsapiStore(handle: FileSystemDirectoryHandle): FileStore {
   };
 
   return {
+    photos: dirPhotos(async () => handle),
+
     async list() {
       const out: string[] = [];
       const SKIP = /^(\.|node_modules$)/; // .obsidian, .git, .trash …

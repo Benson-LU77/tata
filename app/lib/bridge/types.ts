@@ -12,6 +12,16 @@ import type { NoteDoc, WriteResult } from "../obsidian";
 
 export type BridgeKind = "rest" | "fsapi" | "opfs" | "native";
 
+/** the photos that lie beside the pages, by path ("photos/….jpg") */
+export type PhotoBox = {
+  list(): Promise<string[]>;
+  /** null = provably none, exactly as with a page; anything that merely
+   *  stopped us from looking throws, so it is never taken for a free spot */
+  read(name: string): Promise<Blob | null>;
+  write(name: string, photo: Blob): Promise<void>;
+  remove(name: string): Promise<void>;
+};
+
 export type VaultBridge = {
   list(): Promise<string[]>;
   readDoc(name: string): Promise<NoteDoc>;
@@ -24,6 +34,8 @@ export type VaultBridge = {
   ): Promise<WriteResult>;
   /** tata.json only — pages you wrote never travel this way */
   writeOwn(name: string, content: string): Promise<void>;
+  /** absent on REST: a page there has no photo and no camera button */
+  photos?: PhotoBox;
   /** full-text search — REST only today; absent bridges fall back */
   search?(q: string, signal?: AbortSignal): Promise<{ name: string; snippet: string }[]>;
   /** open the note in the Obsidian app — REST only */

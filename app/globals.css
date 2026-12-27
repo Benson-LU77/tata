@@ -4087,3 +4087,80 @@ label.panel-export {
 .levelup-toast.quest-toast { top: 27%; } /* over the new roof, not on it */
 .levelup-toast.found-toast { top: 27%; display: grid; gap: 9px; justify-items: center; padding: 13px 18px; }
 .found-toast small { font: inherit; color: var(--v6); }
+
+/* the page's photo lies on top of it and scrolls away with the words. Its
+   height is whole rows of the ruled paper, so the lines below stay put */
+/* width 0, at least the whole line: on a narrow phone the photo is trimmed
+   to the page instead of pushing the page, and its words, off the sheet */
+.notebook .note-cm { --photo: 196px; }
+.notebook .notes-editor.size-l .note-cm { --photo: 200px; }
+.notebook .cm-photo { width: 0; min-width: 100%; height: var(--photo); padding-top: 10px; }
+/* the rules begin under it, or they stick out on both sides of it */
+.notebook .note-cm .cm-content:has(> .cm-photo) {
+  background-position: 0 var(--photo);
+  background-size: 100% calc(100% - var(--photo));
+  background-repeat: no-repeat;
+}
+.notebook .cm-photo button {
+  display: grid;
+  place-items: center;
+  width: 316px;
+  max-width: 100%;
+  height: 172px;
+  margin: 0 auto;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid var(--p1);
+  background: var(--p1);
+  color: var(--p6);
+  font: 400 12px/1.5 var(--pixel);
+  cursor: pointer;
+}
+.notebook .cm-photo img {
+  width: 312px;
+  height: 168px;
+  max-width: none;
+  image-rendering: pixelated;
+}
+.notebook .notes-tools button:disabled { opacity: .35; cursor: default; background: transparent; }
+/* a sealed page asks for nothing */
+.note-cm .cm-content[contenteditable="false"] .cm-placeholder { visibility: hidden; }
+
+/* the photo as it was taken */
+.photo-view {
+  outline: 0;
+  position: fixed;
+  z-index: 90;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 18px calc(env(safe-area-inset-bottom, 0px) + 16px);
+  background: var(--p0);
+  color: var(--p6);
+  font: 400 12px/1.5 var(--pixel);
+}
+.photo-view > img {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-width: min(100%, 900px);
+  border: 2px solid var(--p4);
+  object-fit: contain;
+}
+.photo-view p { margin: 0; text-align: center; }
+.photo-head, .photo-acts { flex: none; width: min(100%, 420px); display: flex; gap: 8px; }
+.photo-head { align-items: center; justify-content: space-between; }
+.photo-view button {
+  min-height: 44px;
+  border: 1px solid rgba(224, 168, 79, .4);
+  border-radius: 0;
+  background: transparent;
+  color: #e0a84f;
+  cursor: pointer;
+}
+.photo-view button.quiet, .photo-head button { border-color: var(--p4); color: var(--p6); }
+.photo-head button { width: 44px; padding: 0; font-size: 24px; line-height: 1; }
+.photo-acts button { flex: 1; }
+.photo-view button:disabled { opacity: .5; cursor: default; }

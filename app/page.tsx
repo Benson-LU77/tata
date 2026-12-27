@@ -277,7 +277,7 @@ export default function Home() {
     const client = clientRef.current;
     if (!client) return;
     try {
-      const files: Record<string, Uint8Array> = {};
+      const files: Record<string, Uint8Array | [Uint8Array, { level: 0 }]> = {};
       const names = await client.list();
       for (const name of names) {
         try {
@@ -292,6 +292,13 @@ export default function Home() {
       for (const s of await allShadows()) {
         const stamp = new Date(s.at).toISOString().replace(/[:.]/g, "-").slice(0, 19);
         files[`replaced/${s.file.replace(/\.md$/i, "")} ${stamp}.md`] = strToU8(s.content);
+      }
+      for (const name of (await client.photos?.list().catch(() => [])) ?? []) {
+        try {
+          const photo = await client.photos?.read(name);
+          // a JPEG is packed already; squeezing it again only takes time
+          if (photo) files[name] = [new Uint8Array(await photo.arrayBuffer()), { level: 0 }];
+        } catch {}
       }
       if (Object.keys(files).length === 0) return;
       const blob = new Blob([zipSync(files).slice().buffer], { type: "application/zip" });

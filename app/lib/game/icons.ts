@@ -1163,7 +1163,7 @@ export const PAGE_TO_BUILDING: string[] = [
 /** the marks above the page, drawn at the grain of the 12px type beside
  *  them. 0 is the line, 1 a lighter fill. */
 export const TOOL_PAL = ["#2a2e36", "#a4a9b2"];
-export const TOOL_PX: Record<"list" | "todo" | "pin" | "heading" | "size" | "gear", string[]> = {
+export const TOOL_PX: Record<"list" | "todo" | "pin" | "heading" | "size" | "photo" | "gear", string[]> = {
   list: [
     "............",
     "00..........",
@@ -1232,6 +1232,20 @@ export const TOOL_PX: Record<"list" | "todo" | "pin" | "heading" | "size" | "gea
     "..0...00....",
     "..0...00....",
     "..0...00....",
+    "............",
+  ],
+  photo: [
+    "............",
+    "...0000.....",
+    "..000000....",
+    "00000000000.",
+    "0.........0.",
+    "0...000...0.",
+    "0..0...0..0.",
+    "0..0...0..0.",
+    "0...000...0.",
+    "0.........0.",
+    "00000000000.",
     "............",
   ],
   gear: [

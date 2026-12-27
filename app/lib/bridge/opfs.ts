@@ -7,6 +7,7 @@
  */
 
 import type { FileStore } from "./fs-bridge";
+import { dirPhotos } from "./photo-box";
 
 type DirEntries = FileSystemDirectoryHandle & {
   entries(): AsyncIterableIterator<[string, FileSystemHandle]>;
@@ -50,6 +51,12 @@ export function opfsAvailable(): boolean {
 
 export function opfsStore(): FileStore {
   return {
+    photos: dirPhotos(async () => {
+      const base = await rootDir(true);
+      if (!base) throw new Error("opfs unavailable");
+      return base;
+    }),
+
     async list() {
       const base = await rootDir(true);
       if (!base) return [];

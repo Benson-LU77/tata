@@ -8,7 +8,7 @@
  */
 
 import type { NoteDoc, WriteResult } from "../obsidian";
-import type { VaultBridge } from "./types";
+import type { PhotoBox, VaultBridge } from "./types";
 import { saveShadow } from "./shadow";
 import { logDebug } from "../debuglog";
 
@@ -28,6 +28,8 @@ export type FileStore = {
    */
   read(name: string): Promise<{ text: string; mtime: number } | null>;
   write(name: string, text: string): Promise<void>;
+  /** photos never pass through the guard below: they are files of their own */
+  photos?: PhotoBox;
 };
 
 export function buildFsBridge(store: FileStore): VaultBridge {
@@ -40,6 +42,7 @@ export function buildFsBridge(store: FileStore): VaultBridge {
   return {
     list: () => store.list(),
     readDoc,
+    photos: store.photos,
 
     async read(name: string): Promise<string> {
       const got = await store.read(name);

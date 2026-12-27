@@ -9,7 +9,7 @@ import {
 } from "../lib/obsidian";
 import type { ObsidianConfig } from "../lib/obsidian";
 import { resolveBridge, regrantFolder } from "../lib/bridge";
-import type { VaultBridge } from "../lib/bridge/types";
+import type { PhotoBox, VaultBridge } from "../lib/bridge/types";
 import { BRIDGE_MODE_KEY, loadBridgeMode, saveBridgeMode } from "../lib/bridge/types";
 import { buildFsBridge } from "../lib/bridge/fs-bridge";
 import { opfsAvailable, opfsStore } from "../lib/bridge/opfs";
@@ -28,6 +28,7 @@ import { MarkdownEditor } from "./editor";
 import type { EditorApi } from "./editor";
 import { createDocStore, isSealed, newNoteName, todayStamp } from "../lib/notes/doc-store";
 import { PageTurn } from "./page-turn";
+import { PhotoView, usePagePhoto } from "./page-photo";
 import type { DocStore } from "../lib/notes/doc-store";
 
 type View = "setup" | "edit";
@@ -198,6 +199,7 @@ export function NotesPanel({
   const clientRef = useRef<VaultBridge | null>(null);
   /* render-safe mirror of a bridge capability — refs must not be read in JSX */
   const [canObsidian, setCanObsidian] = useState(false);
+  const [photoBox, setPhotoBox] = useState<PhotoBox | null>(null);
   /* setup card: first the three roads, then (optionally) the plugin form */
   const [setupMode, setSetupMode] = useState<"choose" | "rest">("choose");
   /* fsapi: a folder is remembered but the browser wants a click first */
@@ -301,6 +303,7 @@ export function NotesPanel({
       clientRef.current = new ObsidianClient(config);
       saveBridgeMode("rest");
       setCanObsidian(true);
+      setPhotoBox(null);
       store.setClient(clientRef.current);
       return clientRef.current;
     },
@@ -436,6 +439,7 @@ export function NotesPanel({
       if (resolved.bridge) {
         clientRef.current = resolved.bridge;
         setCanObsidian(!!resolved.bridge.openInObsidian);
+        setPhotoBox(resolved.bridge.photos ?? null);
         store.setClient(resolved.bridge);
         setConnected(true);
         void checkConnection(resolved.bridge);
@@ -467,6 +471,7 @@ export function NotesPanel({
     (bridge: VaultBridge) => {
       clientRef.current = bridge;
       setCanObsidian(!!bridge.openInObsidian);
+      setPhotoBox(bridge.photos ?? null);
       store.setClient(bridge);
       setConnected(true);
       setNeedsPermission(false);
@@ -504,6 +509,12 @@ export function NotesPanel({
           if (!doc || doc.text.trim() === "") continue;
           const res = await bridge.writeGuarded(name, doc.text, null, null);
           if (!res.ok) logDebug("move", `${name}: ${res.reason}`);
+        }
+        // their photos come along, onto free spots only
+        for (const name of (await src.photos?.list()) ?? []) {
+          if ((await dest.photos?.read(name)) !== null) continue;
+          const photo = await src.photos?.read(name);
+          if (photo) await dest.photos?.write(name, photo);
         }
       }
     } catch (err) {
@@ -599,6 +610,34 @@ export function NotesPanel({
     }
   }
   const bookOpen = bookNav.book;
+  const photo = usePagePhoto(photoBox, activeFile);
+  const pickRef = useRef<HTMLInputElement | null>(null);
+  /** the page whose photo is being looked at */
+  const [viewing, setViewing] = useState<string | null>(null);
+  const viewOpen = open && viewing !== null && viewing === activeFile && photo.here !== null && photo.here.is !== "none";
+  const closeView = useCallback(() => setViewing(null), []);
+  const pickPhoto = useCallback(() => {
+    void store.flush(); // the camera may push us out of memory: words first
+    pickRef.current?.click();
+  }, [store]);
+
+  /* a day with a photo and not one word has no page file; the archive
+     still has to be able to open it */
+  const [photoPages, setPhotoPages] = useState<string[]>([]);
+  useEffect(() => {
+    if (!archiveOpen || !photoBox) return;
+    let gone = false;
+    photoBox.list().then(
+      (names) => {
+        if (!gone) setPhotoPages(names.map((n) => n.replace(/^photos\//, "").replace(/\.jpg$/i, ".md")));
+      },
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
+  }, [archiveOpen, photoBox]);
+
   const setBookOpen = useCallback((v: boolean) => {
     setBookNav((cur) => ({ ...cur, book: v }));
   }, []);
@@ -662,11 +701,17 @@ export function NotesPanel({
   /* the page's own hour is not a word: a page nobody has touched counts none */
   const written = countWords(content);
 
-  const shownError = error ?? (snap.errorKey ? t(snap.errorKey) : null);
+  const errorKey = snap.errorKey ?? photo.trouble;
+  const shownError = error ?? (errorKey ? t(errorKey) : null);
 
   /* past days are the record, not the draft: sealed here, editable only
      in Obsidian itself */
   const sealed = Boolean(lockAll) || (notebookSkin && isSealed(activeFile, todayStamp()));
+
+  const photoDay = activeFile ? prettyName(activeFile, lang).replace(/ · .*$/, "") : "";
+  const photoTitle = /\d{4}-\d{2}-\d{2}/.test(activeFile ?? "")
+    ? t("photo.of").replace("{day}", photoDay)
+    : t("photo.ofpage");
 
   return (
     <aside
@@ -889,7 +934,7 @@ export function NotesPanel({
             // shelved by month, newest on top; pages with no date in
             // their name gather on the loose-pages shelf at the bottom
             const groups = new Map<string, string[]>();
-            for (const f of pages ?? []) {
+            for (const f of lockAll ? (pages ?? []) : new Set([...(pages ?? []), ...photoPages])) {
               const m2 = displayFile(f).match(/^(\d{4}-\d{2})/);
               const key2 = m2 ? m2[1] : "";
               groups.set(key2, [...(groups.get(key2) ?? []), f]);
@@ -1101,9 +1146,33 @@ export function NotesPanel({
             <button type="button" onClick={cycleFontSize} aria-label={t("notes.tool.size")}>
               <PixelIcon rows={TOOL_PX.size} dot={1} pal={TOOL_PAL} />
             </button>
+            {photoBox && (
+              <button
+                type="button"
+                className="tool-photo"
+                disabled={sealed || !photo.free}
+                onClick={pickPhoto}
+                aria-label={t(photo.busy ? "photo.busy" : photo.spent || photo.here?.is === "there" ? "photo.one" : "photo.add")}
+              >
+                <PixelIcon rows={TOOL_PX.photo} dot={1} pal={TOOL_PAL} />
+              </button>
+            )}
+            {photoBox && (
+              <input
+                ref={pickRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => {
+                  const picked = e.target.files?.[0];
+                  e.target.value = ""; // the same photo may be chosen twice
+                  if (picked && !sealed) void photo.put(store.claim(), picked);
+                }}
+              />
+            )}
             {/* one line does both jobs: how to begin, then what it is worth */}
             <span className="tools-hint">
-              {written <= 0
+              {photo.busy ? t("photo.busy") : written <= 0
                 ? t("notes.tool.hint")
                 : [statusLabel, sealed ? "" : `${t("notes.tonight")}${Math.floor(Math.min(105, wordWatts(written)) + 28)}W`]
                     .filter(Boolean)
@@ -1189,6 +1258,14 @@ export function NotesPanel({
             pages={pages}
             placeholder={t("notes.editor.placeholder")}
             onChange={(next) => store.edit(next)}
+            photo={
+              photo.here && photo.here.is !== "none"
+                ? photo.here.is === "there"
+                  ? { dots: photo.here.dots, label: t("photo.open") }
+                  : { dots: null, label: t("photo.bad.read") }
+                : null
+            }
+            onOpenPhoto={() => setViewing(store.getSnapshot().file)}
             onBlur={() => void store.flush()}
             onReady={(api) => {
               editorRef.current = api;
@@ -1198,6 +1275,19 @@ export function NotesPanel({
           </div>
           </div>
         </div>
+      )}
+      {viewOpen && activeFile && (
+        <PhotoView
+          photo={photo.here?.is === "there" ? photo.here.photo : null}
+          title={photoTitle}
+          fixed={sealed}
+          busy={photo.busy}
+          onReplace={pickPhoto}
+          onTakeOff={() => void photo.takeOff(activeFile).then(closeView)}
+          onRetry={photo.lookAgain}
+          onClose={closeView}
+          t={t}
+        />
       )}
     </aside>
   );

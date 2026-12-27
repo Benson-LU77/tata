@@ -24,6 +24,10 @@ public class VaultPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate,
         CAPPluginMethod(name: "list", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "write", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "listPhotos", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "readPhoto", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "writePhoto", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "removePhoto", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pickFolder", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "folderStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "forgetFolder", returnType: CAPPluginReturnPromise),
@@ -283,6 +287,123 @@ public class VaultPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate,
             return
         }
         call.resolve()
+    }
+
+    // MARK: - photos, one beside each page
+
+    /// "photos/….jpg" and nothing else: no photo call can ever reach a page
+    private func resolvePhoto(_ call: CAPPluginCall) -> URL? {
+        guard let name = call.getString("name"),
+              name.hasPrefix("photos/"), name.lowercased().hasSuffix(".jpg")
+        else { return nil }
+        return resolve(name)
+    }
+
+    @objc func listPhotos(_ call: CAPPluginCall) {
+        io.async {
+            let top = self.root.appendingPathComponent("photos", isDirectory: true)
+            let fm = FileManager.default
+            guard fm.fileExists(atPath: top.path) else {
+                call.resolve(["names": [String]()])
+                return
+            }
+            guard let paths = try? fm.subpathsOfDirectory(atPath: top.path) else {
+                call.reject("cannot read the photos folder", "READ_FAILED")
+                return
+            }
+            let names = paths
+                .filter { $0.lowercased().hasSuffix(".jpg") }
+                .map { "photos/" + $0.precomposedStringWithCanonicalMapping }
+            call.resolve(["names": names])
+        }
+    }
+
+    @objc func readPhoto(_ call: CAPPluginCall) {
+        io.async {
+            guard let url = self.resolvePhoto(call) else {
+                call.reject("bad name", "BAD_NAME")
+                return
+            }
+            // the same three answers a page gets: absent, not here yet, unreadable
+            let here = FileManager.default.fileExists(atPath: url.path)
+            if !here && !FileManager.default.fileExists(atPath: self.placeholder(for: url).path) {
+                call.resolve(["exists": false])
+                return
+            }
+            if !here || self.presence(of: url) == .notDownloaded {
+                self.beginDownload(url)
+                call.reject("still coming down from iCloud", "ICLOUD_DOWNLOADING")
+                return
+            }
+            var data: Data?
+            var coordErr: NSError?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordErr) { at in
+                data = try? Data(contentsOf: at)
+            }
+            guard coordErr == nil, let bytes = data else {
+                call.reject("unreadable photo", "READ_FAILED")
+                return
+            }
+            call.resolve(["exists": true, "data": bytes.base64EncodedString()])
+        }
+    }
+
+    @objc func writePhoto(_ call: CAPPluginCall) {
+        io.async {
+            guard let url = self.resolvePhoto(call),
+                  let raw = call.getString("data"),
+                  let bytes = Data(base64Encoded: raw), !bytes.isEmpty
+            else {
+                call.reject("bad args")
+                return
+            }
+            var failure: Error?
+            var coordErr: NSError?
+            do {
+                try FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            } catch {
+                call.reject("write failed: \(error.localizedDescription)", "WRITE_FAILED")
+                return
+            }
+            // atomic, unlike a page: nobody has a photo open in an editor, and
+            // half of a new one must never be all that is left of the old
+            NSFileCoordinator().coordinate(
+                writingItemAt: url, options: .forReplacing, error: &coordErr
+            ) { at in
+                do { try bytes.write(to: at, options: .atomic) } catch { failure = error }
+            }
+            if let err = coordErr ?? failure {
+                call.reject("write failed: \(err.localizedDescription)", "WRITE_FAILED")
+                return
+            }
+            call.resolve()
+        }
+    }
+
+    @objc func removePhoto(_ call: CAPPluginCall) {
+        io.async {
+            guard let url = self.resolvePhoto(call) else {
+                call.reject("bad name", "BAD_NAME")
+                return
+            }
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                call.resolve() // already gone is gone
+                return
+            }
+            var failure: Error?
+            var coordErr: NSError?
+            NSFileCoordinator().coordinate(
+                writingItemAt: url, options: .forDeleting, error: &coordErr
+            ) { at in
+                do { try FileManager.default.removeItem(at: at) } catch { failure = error }
+            }
+            if let err = coordErr ?? failure {
+                call.reject("remove failed: \(err.localizedDescription)", "WRITE_FAILED")
+                return
+            }
+            call.resolve()
+        }
     }
 
     // MARK: - choosing a folder of one's own

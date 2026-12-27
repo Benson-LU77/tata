@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Annotation, Compartment, EditorState, StateField, RangeSetBuilder } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, StateEffect, StateField, RangeSetBuilder } from "@codemirror/state";
 import {
   EditorView,
   keymap,
@@ -164,6 +164,59 @@ const stampField = StateField.define<DecorationSet>({
   create: buildStampDecorations,
   update(deco, tr) {
     return tr.docChanged || tr.selection ? buildStampDecorations(tr.state) : deco;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+/* ---------- the page's photo: above the first line, never in the text ---------- */
+
+export type PagePhoto = {
+  /** null = it is there but would not open */
+  dots: string | null;
+  label: string;
+};
+
+class PhotoWidget extends WidgetType {
+  constructor(
+    readonly photo: PagePhoto,
+    readonly open: () => void,
+  ) {
+    super();
+  }
+  eq(other: PhotoWidget) {
+    return other.photo.dots === this.photo.dots && other.photo.label === this.photo.label;
+  }
+  toDOM() {
+    const box = document.createElement("div");
+    box.className = "cm-photo";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("aria-label", this.photo.label);
+    if (this.photo.dots) {
+      const img = document.createElement("img");
+      img.src = this.photo.dots;
+      img.alt = "";
+      img.draggable = false;
+      button.append(img);
+    } else button.textContent = this.photo.label;
+    // looking at a photo is not a wish to type: the keyboard stays as it is
+    button.addEventListener("mousedown", (e) => e.preventDefault());
+    button.addEventListener("click", this.open);
+    box.append(button);
+    return box;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+const setPhoto = StateEffect.define<DecorationSet>();
+
+const photoField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    for (const e of tr.effects) if (e.is(setPhoto)) return e.value;
+    return deco; // always at the very top, whatever happens to the words
   },
   provide: (field) => EditorView.decorations.from(field),
 });
@@ -576,6 +629,8 @@ export function MarkdownEditor({
   lang,
   templates,
   onOpenTag,
+  photo,
+  onOpenPhoto,
 }: {
   value: string;
   /** bumps when a document is ADOPTED (open, conflict resolve, restore).
@@ -595,6 +650,9 @@ export function MarkdownEditor({
   templates?: { name: string; content: string }[];
   /** a #tag was clicked */
   onOpenTag?: (tag: string) => void;
+  /** the photo lying on top of the page, if it has one */
+  photo?: PagePhoto | null;
+  onOpenPhoto?: () => void;
   /** open another vault page (wikilink click) */
   onOpenPage?: (name: string) => void;
   onChange: (next: string) => void;
@@ -609,6 +667,7 @@ export function MarkdownEditor({
   const langRef = useRef(lang ?? "en");
   const templatesRef = useRef(templates ?? []);
   const openTagRef = useRef(onOpenTag);
+  const openPhotoRef = useRef(onOpenPhoto);
   const callbacksRef = useRef({ onChange, onBlur, onReady });
 
   useEffect(() => {
@@ -618,8 +677,9 @@ export function MarkdownEditor({
     langRef.current = lang ?? "en";
     templatesRef.current = templates ?? [];
     openTagRef.current = onOpenTag;
+    openPhotoRef.current = onOpenPhoto;
     callbacksRef.current = { onChange, onBlur, onReady };
-  }, [channelName, pages, onChange, onBlur, onReady, onOpenPage, lang, templates, onOpenTag]);
+  }, [channelName, pages, onChange, onBlur, onReady, onOpenPage, lang, templates, onOpenTag, onOpenPhoto]);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -640,6 +700,7 @@ export function MarkdownEditor({
             extensions: [{ remove: ["SetextHeading"] }],
           }),
           syntaxHighlighting(noteHighlight),
+          photoField,
           taskField,
           stampField,
           markHideField,
@@ -786,6 +847,45 @@ export function MarkdownEditor({
     };
     apply();
   }, [readOnly]);
+
+  const dots = photo?.dots;
+  const label = photo?.label;
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const put = () => {
+      const v = viewRef.current;
+      if (!v || v !== view) return;
+      if (v.composing) {
+        timer = window.setTimeout(put, 120);
+        return;
+      }
+      const deco =
+        label === undefined
+          ? Decoration.none
+          : Decoration.set([
+              Decoration.widget({
+                widget: new PhotoWidget({ dots: dots ?? null, label }, () => openPhotoRef.current?.()),
+                side: -1,
+                block: true,
+              }).range(0),
+            ]);
+      if (deco === Decoration.none && v.state.field(photoField) === Decoration.none) return;
+      // somebody already writing keeps their line in view; anybody else sees the photo
+      const writing = v.hasFocus;
+      v.dispatch({
+        effects: writing
+          ? [
+              setPhoto.of(deco),
+              EditorView.scrollIntoView(v.state.selection.main.head, { yMargin: 28 }),
+            ]
+          : setPhoto.of(deco),
+      });
+      if (!writing) v.scrollDOM.scrollTop = 0;
+    };
+    let timer = window.setTimeout(put, 0);
+    return () => window.clearTimeout(timer);
+  }, [dots, label]);
 
   return <div className="note-cm" ref={hostRef} />;
 }

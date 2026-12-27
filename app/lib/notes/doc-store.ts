@@ -594,6 +594,16 @@ export function createDocStore() {
     open,
     resume,
     newPage,
+    /** a fresh page takes its name now, before its first word, because
+     *  something is about to be laid beside it */
+    claim(): string {
+      const file = doc.file ?? newNoteName();
+      if (!doc.file) {
+        doc = { ...doc, file };
+        emit();
+      }
+      return file;
+    },
     edit,
     flush,
     resolveTheirs,

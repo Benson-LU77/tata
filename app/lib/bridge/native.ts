@@ -6,12 +6,17 @@
 
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import type { FileStore } from "./fs-bridge";
+import type { PhotoBox } from "./types";
 import { logDebug } from "../debuglog";
 
 type VaultNative = {
   list(): Promise<{ names: string[] }>;
   read(args: { name: string }): Promise<{ exists: boolean; text?: string; mtime?: number }>;
   write(args: { name: string; text: string }): Promise<void>;
+  listPhotos(): Promise<{ names: string[] }>;
+  readPhoto(args: { name: string }): Promise<{ exists: boolean; data?: string }>;
+  writePhoto(args: { name: string; data: string }): Promise<void>;
+  removePhoto(args: { name: string }): Promise<void>;
   /** open the system folder picker; rejects with PICK_CANCELLED */
   pickFolder(): Promise<{ name: string; path: string }>;
   folderStatus(): Promise<FolderStatus>;
@@ -66,8 +71,40 @@ export async function forgetVaultFolder(): Promise<void> {
   } catch {}
 }
 
+/* the shell's wire carries text only, so a photo crosses it as base64 */
+function toBase64(photo: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^[^,]*,/, ""));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(photo);
+  });
+}
+function fromBase64(data: string): Blob {
+  return new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "image/jpeg" });
+}
+
+const nativePhotos: PhotoBox = {
+  async list() {
+    return (await Vault.listPhotos()).names;
+  },
+  async read(name) {
+    const got = await Vault.readPhoto({ name });
+    if (!got.exists) return null;
+    if (!got.data) throw new Error("empty photo");
+    return fromBase64(got.data);
+  },
+  async write(name, photo) {
+    await Vault.writePhoto({ name, data: await toBase64(photo) });
+  },
+  async remove(name) {
+    await Vault.removePhoto({ name });
+  },
+};
+
 export function nativeStore(): FileStore {
   return {
+    photos: nativePhotos,
     async list() {
       return (await Vault.list()).names;
     },
