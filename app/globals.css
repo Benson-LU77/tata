@@ -2417,6 +2417,12 @@ label.panel-export {
   width: max-content;
   max-width: calc(100vw - 32px);
 }
+/* it comes in once the camera has arrived */
+.move-learn { animation: learn-in .5s ease 1.1s both; }
+@keyframes learn-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 .move-banner button {
   border: 1px solid var(--line);
   background: transparent;

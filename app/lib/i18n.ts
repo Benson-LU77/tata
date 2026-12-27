@@ -40,7 +40,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     /* signal chip */
     "signal.title.connected": "Connected to Obsidian",
     "signal.title.connect": "Connect Obsidian",
-    "signal.receiving": "receiving",
+    "signal.receiving": "connected",
     "signal.reconnecting": "reconnecting",
     "signal.connect": "connect",
 
@@ -152,6 +152,8 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "move.banner.pre": "Tap a lit day for: ",
     "move.banner.post": "",
     "move.hold": "Set it down on a lit day",
+    "move.learn.pre": "Hold to move it: ",
+    "move.learn.post": "",
     "move.blocked": "No room there. Tap a lit day.",
     "move.yield": "A landmark stepped aside for a new building.",
     "search.empty": "Nothing in the city says that.",
@@ -160,7 +162,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "board.name": "Noticeboard",
     "board.pinned": "Pinned to the city noticeboard.",
     "board.empty": "Select a sentence in your note first.",
-    "registry.rings": "Watch the year rings",
+    "registry.rings": "Watch the city grow",
     "notes.archive": "All pages",
     "id.title": "Citizen record",
     "id.subtitle": "the one who writes",
@@ -536,7 +538,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     /* signal chip */
     "signal.title.connected": "已連接 Obsidian",
     "signal.title.connect": "連接 Obsidian",
-    "signal.receiving": "接收中",
+    "signal.receiving": "已連接",
     "signal.reconnecting": "重新連接中",
     "signal.connect": "連接",
 
@@ -722,6 +724,8 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "move.banner.pre": "點亮起來的格子，放下",
     "move.banner.post": "",
     "move.hold": "放到亮起來的格子",
+    "move.learn.pre": "按住",
+    "move.learn.post": "不放，就能搬動它",
     "move.blocked": "這格放不下，請點亮起來的格子。",
     "move.yield": "地標為新的樓讓了路。",
     "search.empty": "這座城市裡還沒有這個詞。",
@@ -730,7 +734,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "board.name": "告示板",
     "board.pinned": "已釘上城市告示板。",
     "board.empty": "先在筆記裡選取一句話。",
-    "registry.rings": "看城市年輪",
+    "registry.rings": "看城市怎麼長大",
     "notes.archive": "檔案庫",
     "id.title": "市民登記證",
     "id.subtitle": "寫字的人",

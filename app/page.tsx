@@ -75,6 +75,7 @@ const ARCH_PINS: Record<string, number> = (() => {
 
 const HUM_KEY = "yeyufm.hum";
 const CHIME_KEY = "yeyufm.chime";
+const HOLD_KEY = "tata.holdknown";
 
 export default function Home() {
   const [metrics, setMetrics] = useState<NoteMetric[]>([]);
@@ -202,6 +203,25 @@ export default function Home() {
   const [touchPick, setTouchPick] = useState<string | null>(null);
   const [moveMode, setMoveMode] = useState<string | null>(null);
   const [held, setHeld] = useState(false);
+  /** a long press moves things and nothing on screen says so: the first time
+   *  you are looking at one that can move, a line does. Then never again */
+  const [learnHold, setLearnHold] = useState<string | null>(null);
+  const holdKnown = useCallback(() => {
+    setLearnHold(null);
+    try {
+      window.localStorage.setItem(HOLD_KEY, "1");
+    } catch {
+      // no storage: it may be said again next time
+    }
+  }, []);
+  const teachHold = useCallback((id: string) => {
+    try {
+      if (window.localStorage.getItem(HOLD_KEY) === "1") return;
+    } catch {
+      return; // it could never remember having said it
+    }
+    setLearnHold(id);
+  }, []);
   const [idOpen, setIdOpen] = useState(false);
   const [dexPick, setDexPick] = useState<string | null>(null);
   const [neighbourPick, setNeighbourPick] = useState<string | null>(null);
@@ -1943,6 +1963,13 @@ export default function Home() {
     return true;
   }, [cityPlan.blocks, metrics, hum, t, moveSays]);
 
+  const thingName = (id: string) =>
+    commissionDef(id)
+      ? t("comm." + id + ".name")
+      : lang === "en"
+        ? (CATALOG.find((c) => c.id === id)?.name ?? id)
+        : t("shop." + id + ".name");
+
   /** the depot's move button: the days light up, and a tap on one sets it down */
   const onPlace = useCallback((at: { x: number; z: number } | null) => {
     if (bubble) {
@@ -1952,6 +1979,7 @@ export default function Home() {
     if (!moveMode) return;
     if (at) {
       if (placeOn(moveMode, at.x, at.z)) {
+        teachHold(moveMode); // there is a shorter way
         setMoveMode(null);
         setMoveToast(null);
       }
@@ -1959,12 +1987,26 @@ export default function Home() {
     }
     hum().click();
     moveSays(t("move.blocked"), 3200);
-  }, [bubble, moveMode, placeOn, hum, t, moveSays]);
+  }, [bubble, moveMode, placeOn, hum, t, moveSays, teachHold]);
+
+  // it waits for the street: a panel, a page or a talk puts it off
+  const learnShown =
+    learnHold !== null && !held && !moveMode && !replayOn && !writeOpen && !encounterKey && !bubble &&
+    !shopOpen && !dexOpen && !mirrorOpen && !settingsOpen && !searchOpen &&
+    !(game.stashed ?? []).includes(learnHold);
+  useEffect(() => {
+    if (!learnShown) return;
+    const timer = window.setTimeout(holdKnown, 9000);
+    return () => window.clearTimeout(timer);
+  }, [learnShown, holdKnown]);
 
   const onHold = useCallback((id: string | null) => {
-    if (id) hum().click();
+    if (id) {
+      hum().click();
+      holdKnown();
+    }
     setHeld(id !== null);
-  }, [hum]);
+  }, [hum, holdKnown]);
 
   const onGroundTap = useCallback(
     (x: number, z: number) => {
@@ -2323,15 +2365,23 @@ export default function Home() {
             <span>{t("move.hold")}</span>
           </div>
         )}
+        {learnShown && (
+          <div className="move-banner move-learn" role="status">
+            <span>
+              {t("move.learn.pre")}
+              {thingName(learnHold)}
+              {t("move.learn.post")}
+            </span>
+            <button type="button" onClick={holdKnown} aria-label={t("common.close")}>
+              ×
+            </button>
+          </div>
+        )}
         {moveMode && (
           <div className="move-banner" role="status">
             <span>
               {t("move.banner.pre")}
-              {commissionDef(moveMode)
-                ? t("comm." + moveMode + ".name")
-                : lang === "en"
-                  ? (CATALOG.find((c) => c.id === moveMode)?.name ?? moveMode)
-                  : t("shop." + moveMode + ".name")}
+              {thingName(moveMode)}
               {t("move.banner.post")}
             </span>
             <button type="button" onClick={() => setMoveMode(null)} aria-label={t("common.close")}>
@@ -3407,6 +3457,7 @@ export default function Home() {
             const goSee = () => {
               setShopOpen(false);
               setVisit((v) => ({ id: cat.id, n: (v?.n ?? 0) + 1 }));
+              if (isMovable(cat) && !demoRef.current) teachHold(cat.id);
             };
             return (
               <div className={"depot-counter" + (standing ? " roomy" : "")}>
