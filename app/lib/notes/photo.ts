@@ -56,38 +56,48 @@ const lay = (w: number, h: number) => {
 };
 export type Crop = { x: number; y: number; w: number; h: number };
 
-/** the camera's picture in a window `tall` dots high whose frame starts at
- *  `band`: where the picture lies, and which part of it the frame holds */
-export function aimed(w: number, h: number, tall: number, band: number): { x: number; y: number; fw: number; fh: number; crop: Crop } {
-  const { k, fw, fh } = lay(w, h);
-  const mid = band + DOTS_H / 2 - fh / 2;
-  const x = (DOTS_W - fw) / 2;
-  const y = fh >= tall ? Math.min(0, Math.max(tall - fh, mid)) : mid;
-  return { x, y, fw, fh, crop: { x: -x / k, y: (band - y) / k, w: DOTS_W / k, h: DOTS_H / k } };
-}
+/** less than this many dots to spare is not worth a finger */
+const WORTH = 8;
 
-/** a picture from the album, `at` 0–1 of the way along it. An upright one
- *  moves the frame, a wide one slides underneath it. Whole dots only: what
- *  the frame shows is then exactly what is kept */
+/** a w×h picture in a window `tall` dots high, `at` 0–1 of the way along it.
+ *  An upright one moves the frame, a wide one slides underneath it. Whole
+ *  dots only: what the frame shows is then exactly what is kept. The lens,
+ *  the photo just taken and the album all go through here */
 export function chosen(w: number, h: number, tall: number, at: number) {
   const { k, fw, fh } = lay(w, h);
   const spareY = Math.floor(fh - DOTS_H);
   const spareX = Math.floor(fw - DOTS_W);
-  const axis = spareY >= 1 ? ("y" as const) : spareX >= 1 ? ("x" as const) : null;
+  const axis = spareY >= WORTH ? ("y" as const) : spareX >= WORTH ? ("x" as const) : null;
   const seen = Math.min(fh, tall);
   const travel = axis === "y" ? Math.min(spareY, Math.floor(seen - DOTS_H)) : -spareX;
   const rest = Math.floor((tall - seen) / 2);
-  const gone = Math.round(at * (axis === "y" ? spareY : spareX));
+  const goneX = Math.round((axis === "x" ? at : 0.5) * spareX);
+  const goneY = Math.round((axis === "y" ? at : 0.5) * spareY);
   const band = axis === "y" ? rest + Math.round(at * travel) : rest;
   return {
     axis,
-    /** dots the finger covers from one end to the other */
+    /** dots the finger covers from one end to the other, */
     travel,
     band,
-    x: axis === "x" ? -gone : 0,
-    y: axis === "y" ? band - gone : rest,
-    crop: { x: axis === "x" ? gone / k : 0, y: axis === "y" ? gone / k : 0, w: DOTS_W / k, h: DOTS_H / k },
+    x: -goneX,
+    y: band - goneY,
+    crop: { x: goneX / k, y: goneY / k, w: DOTS_W / k, h: DOTS_H / k },
   };
+}
+
+/** a whole picture as dots, 156 of them across (or 84 down, a wide one) */
+export function dotMap(from: CanvasImageSource, sw: number, sh: number): { light: Float32Array; w: number; h: number } {
+  const { fw, fh } = lay(sw, sh);
+  const w = Math.max(DOTS_W, Math.round(fw));
+  const h = Math.max(DOTS_H, Math.round(fh));
+  const fine = w * h > 300_000 ? 1 : 4;
+  const { canvas, ctx } = sheet(w * fine, h * fine);
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(from, 0, 0, canvas.width, canvas.height);
+  const light = lightOf(ctx, w, h, fine);
+  canvas.width = 0;
+  return { light, w, h };
 }
 
 export async function decode(photo: Blob): Promise<HTMLImageElement> {
@@ -135,15 +145,11 @@ export async function keepsake(photo: Blob): Promise<Blob> {
 }
 
 /** one part of a picture, as large as it was taken (2048 at most) */
-export async function clip(from: CanvasImageSource, crop: Crop, mirrored = false): Promise<Blob> {
+export async function clip(from: CanvasImageSource, crop: Crop): Promise<Blob> {
   const k = Math.min(1, LONGEST / crop.w);
   const { canvas, ctx } = sheet(Math.max(1, Math.round(crop.w * k)), Math.max(1, Math.round(crop.h * k)));
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (mirrored) {
-    ctx.translate(canvas.width, 0);
-    ctx.scale(-1, 1);
-  }
   ctx.drawImage(from, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
   const out = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.95));
   canvas.width = 0;

@@ -20,10 +20,11 @@ import {
   albumLive,
   albumSpots,
   albumStill,
-  bandAt,
   bubble,
   CLOSE,
   closeKey,
+  fitLive,
+  fitSpots,
   layOut,
   LEAST,
   shotLive,
@@ -33,12 +34,14 @@ import {
   type Room,
   type Spot,
 } from "../lib/notes/camera-art";
-import { aimed, chosen, clip, decode, DOTS_H, DOTS_W, drawnDots, greyDots, inked, lightOf, sheet, toneOf, type Tone } from "../lib/notes/photo";
+import { chosen, clip, decode, DOTS_H, DOTS_W, dotMap, greyDots, inked, lightOf, sheet, toneOf, type Tone } from "../lib/notes/photo";
 
-type Step =
-  | { at: "aim" }
-  | { at: "shot"; blob: Blob; dots: HTMLCanvasElement; born: number }
-  | { at: "choose"; img: HTMLImageElement; light: Float32Array; w: number; h: number };
+/** a whole picture, of which the page gets a part */
+type Taken = { from: HTMLCanvasElement | HTMLImageElement; sw: number; sh: number; light: Float32Array; w: number; h: number };
+type Step = { at: "aim" } | ({ at: "fit" } & Taken) | ({ at: "shot"; born: number } & Taken) | ({ at: "choose" } & Taken);
+
+/** faces are above the middle of an upright photo, and in the middle of a wide one */
+const startOf = (axis: "x" | "y" | null) => (axis === "x" ? 0.5 : 0.42);
 
 /** what stands between us and a picture */
 type Eye = "opening" | "open" | "refused" | "none";
@@ -103,7 +106,7 @@ export function PageCamera({
   const [axis, setAxis] = useState<"x" | "y" | null>("y");
 
   const scene = step.at;
-  const l = useMemo(() => (room ? layOut(scene, room) : null), [scene, room]);
+  const l = useMemo(() => (room ? layOut(scene === "fit" ? "aim" : scene, room) : null), [scene, room]);
 
   /* ── the screen, in dots ── */
   useLayoutEffect(() => {
@@ -162,7 +165,9 @@ export function PageCamera({
         got.getVideoTracks()[0]?.addEventListener("ended", reopen);
         video.srcObject = got;
         await video.play();
-        if (!gone) setEye("open");
+        if (gone) return;
+        setAxis(chosen(video.videoWidth, video.videoHeight, DOTS_H, 0).axis);
+        setEye("open");
       } catch (err) {
         if (gone) return;
         logDebug("camera", String(err).slice(0, 80));
@@ -197,7 +202,7 @@ export function PageCamera({
     return { awake, shut: closeEyes(awake) };
   }, [look]);
   const tags = useMemo(() => [t("cam.album"), t("cam.flip")] as const, [t]);
-  const says = woe ? t(woe) : t(scene === "shot" ? "cam.done" : eye === "refused" || eye === "none" ? "cam.instead" : "cam.aim");
+  const says = woe ? t(woe) : t(scene === "shot" ? "cam.done" : scene === "fit" ? `cam.fit.${axis ?? "y"}` : eye === "refused" || eye === "none" ? "cam.instead" : "cam.aim");
   const mirrored = facing === "user";
 
   useEffect(() => {
@@ -213,7 +218,7 @@ export function PageCamera({
     const still = sheet(room.w, room.h);
     snow(still.ctx, room.w, room.h);
     still.ctx.translate(l.ox, l.oy);
-    if (scene === "aim") aimStill(still.ctx, l);
+    if (scene === "aim" || scene === "fit") aimStill(still.ctx, l);
     if (scene === "choose") albumStill(still.ctx, l);
 
     const FINE = 2;
@@ -223,29 +228,36 @@ export function PageCamera({
     const throughLens = () => {
       const video = videoRef.current;
       if (!video || video.readyState < 2 || !video.videoWidth || !video.srcObject) return seen;
-      const band = bandAt(l.tall);
-      const a = aimed(video.videoWidth, video.videoHeight, l.tall, band);
+      const { videoWidth: sw, videoHeight: sh } = video;
+      const { band, x, y } = chosen(sw, sh, l.tall, alongRef.current);
+      const k = Math.max(DOTS_W / sw, DOTS_H / sh) * FINE;
       const p = pane.ctx;
       p.setTransform(1, 0, 0, 1, 0, 0);
       p.fillStyle = "#000";
       p.fillRect(0, 0, pane.canvas.width, pane.canvas.height);
-      if (mirrored) p.setTransform(-1, 0, 0, 1, pane.canvas.width, 0);
-      p.drawImage(video, a.x * FINE, a.y * FINE, a.fw * FINE, a.fh * FINE);
+      // over the picture's own width, so that `x` means the same in a mirror
+      if (mirrored) p.setTransform(-1, 0, 0, 1, 2 * x * FINE + sw * k, 0);
+      p.drawImage(video, x * FINE, y * FINE, sw * k, sh * k);
       const light = lightOf(p, DOTS_W, l.tall, FINE);
       const now = toneOf(light.subarray(band * DOTS_W, (band + DOTS_H) * DOTS_W));
       // the light is followed, not jumped to: a flicker would run through every dot
       tone = tone
         ? { lo: tone.lo + (now.lo - tone.lo) * 0.25, span: tone.span + (now.span - tone.span) * 0.25 }
         : now;
-      seen = inked(greyDots(light, DOTS_W, tone), DOTS_W, (y) => (y >= band && y < band + DOTS_H ? 1 : DIM));
+      seen = inked(greyDots(light, DOTS_W, tone), DOTS_W, (row) => (row >= band && row < band + DOTS_H ? 1 : DIM));
       return seen;
+    };
+    const lensWay = () => {
+      const video = videoRef.current;
+      return video?.videoWidth ? chosen(video.videoWidth, video.videoHeight, l.tall, alongRef.current) : { axis: null, band: 0 };
     };
 
     let cut: { key: string; art: HTMLCanvasElement } | null = null;
-    const fromAlbum = (s: Extract<Step, { at: "choose" }>) => {
-      const where = chosen(s.img.naturalWidth, s.img.naturalHeight, l.tall, alongRef.current);
-      const key = `${where.x},${where.y}`;
-      if (cut?.key !== key + where.band) {
+    /** the part that is kept; in the album with what lies around it, dimmed */
+    const partOf = (s: Taken, around: boolean) => {
+      const where = chosen(s.sw, s.sh, l.tall, alongRef.current);
+      const key = `${where.x},${where.y},${where.band}`;
+      if (cut?.key !== key) {
         const part = (rows: number, top: number) => {
           const light = new Float32Array(DOTS_W * rows);
           for (let y = 0; y < rows; y += 1) {
@@ -255,11 +267,13 @@ export function PageCamera({
           }
           return light;
         };
-        const mine = toneOf(part(DOTS_H, where.band));
-        const all = part(l.tall, 0);
+        const kept = part(DOTS_H, where.band);
+        const mine = toneOf(kept);
         cut = {
-          key: key + where.band,
-          art: inked(greyDots(all, DOTS_W, mine), DOTS_W, (y) => (y >= where.band && y < where.band + DOTS_H ? 1 : DIM)),
+          key,
+          art: around
+            ? inked(greyDots(part(l.tall, 0), DOTS_W, mine), DOTS_W, (y) => (y >= where.band && y < where.band + DOTS_H ? 1 : DIM))
+            : inked(greyDots(kept, DOTS_W, mine), DOTS_W),
         };
       }
       return { ...where, art: cut.art };
@@ -281,14 +295,20 @@ export function PageCamera({
       c.drawImage(still.canvas, 0, 0);
       c.translate(l.ox, l.oy);
       const speech = Math.ceil(units(says)) + 20;
+      const at = alongRef.current;
+      const bob = !quiet && now % 1000 > 500 ? 1 : 0;
       if (step.at === "aim") {
-        aimLive(c, l, { picture: throughLens(), mood, down, tags: [units(tags[0]), units(tags[1])], still: eye !== "open" });
+        aimLive(c, l, { picture: throughLens(), axis: lensWay().axis, band: lensWay().band, at, bob, mood, down, tags: [units(tags[0]), units(tags[1])], still: eye !== "open" });
+        bubble(c, 114 - speech, 0, speech, "right");
+      } else if (step.at === "fit") {
+        const p = partOf(step, true);
+        fitLive(c, l, { picture: p.art, band: p.band, axis: p.axis, at, bob, mood, down });
         bubble(c, 114 - speech, 0, speech, "right");
       } else if (step.at === "shot") {
         // it comes out in small pushes, like something with a motor in it
         const part = quiet ? 1 : Math.min(1, Math.max(0, Math.floor(((now - step.born) / PRINT_MS) * 18)) / 18);
         shotLive(c, l, {
-          photo: step.dots,
+          photo: partOf(step, false).art,
           out: part,
           you: !quiet && beat > 1900 && beat < 2040 ? you.shut : you.awake,
           mood,
@@ -301,8 +321,8 @@ export function PageCamera({
           else if (!told) setOut((told = true));
         }
       } else {
-        const p = fromAlbum(step);
-        albumLive(c, l, { picture: p.art, band: p.band, axis: p.axis, at: alongRef.current, mood, down, bob: !quiet && now % 1000 > 500 ? 1 : 0 });
+        const p = partOf(step, true);
+        albumLive(c, l, { picture: p.art, band: p.band, axis: p.axis, at, mood, down, bob });
       }
       closeKey(c, CLOSE, down === "close");
       const since = now - flashRef.current;
@@ -317,7 +337,7 @@ export function PageCamera({
     dirtyRef.current = true;
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [scene, step, room, l, you, says, tags, day, mirrored, eye]);
+  }, [scene, step, room, l, you, says, tags, day, mirrored, eye, axis]);
 
   /* ── what the buttons do ── */
   const workingRef = useRef(false);
@@ -338,47 +358,46 @@ export function PageCamera({
     }
   }, []);
 
+  /** the keys come up right where the shutter was: a finger that tapped it
+   *  twice has not answered them yet */
+  const settled = () => performance.now() - flashRef.current > 400;
+  const print = (taken: Taken) => {
+    setOut(false);
+    setStep({ ...taken, at: "shot", born: performance.now() });
+  };
+
   const shoot = () =>
     alone(async () => {
       const video = videoRef.current;
       if (!video || !l || eye !== "open" || !video.videoWidth) throw new Error("nothing to see yet");
-      const { crop } = aimed(video.videoWidth, video.videoHeight, l.tall, bandAt(l.tall));
+      const { videoWidth: sw, videoHeight: sh } = video;
+      // all of it, so that the frame can still be moved afterwards
+      const { canvas, ctx } = sheet(sw, sh);
       // as it was seen: the front lens shows a mirror, so a mirror is kept
-      const kept = clip(video, mirrored ? { ...crop, x: video.videoWidth - crop.x - crop.w } : crop, mirrored);
+      if (mirrored) ctx.setTransform(-1, 0, 0, 1, sw, 0);
+      ctx.drawImage(video, 0, 0, sw, sh);
       flashRef.current = performance.now();
-      const blob = await kept;
-      const dots = await drawnDots(blob);
-      setOut(false);
-      setStep({ at: "shot", blob, dots, born: performance.now() });
+      const taken: Taken = { from: canvas, sw, sh, ...dotMap(canvas, sw, sh) };
+      // it waits to be framed; one that fits as it is goes straight to print
+      if (chosen(sw, sh, l.tall, 0).axis) setStep({ at: "fit", ...taken });
+      else print(taken);
     }, "cam.bad.shot");
 
   const open = (file: File) =>
     alone(async () => {
       const img = await decode(file);
-      const k = Math.max(DOTS_W / img.naturalWidth, DOTS_H / img.naturalHeight);
-      const w = Math.max(DOTS_W, Math.round(img.naturalWidth * k));
-      const h = Math.max(DOTS_H, Math.round(img.naturalHeight * k));
-      const FINE = w * h > 300_000 ? 1 : 4;
-      const big = sheet(w * FINE, h * FINE);
-      big.ctx.fillStyle = "#fff";
-      big.ctx.fillRect(0, 0, w * FINE, h * FINE);
-      big.ctx.drawImage(img, 0, 0, w * FINE, h * FINE);
-      const light = lightOf(big.ctx, w, h, FINE);
-      big.canvas.width = 0;
-      const first = chosen(img.naturalWidth, img.naturalHeight, 208, 0);
-      // faces are above the middle of an upright photo, and in the middle of a wide one
-      alongRef.current = first.axis === "x" ? 0.5 : 0.42;
-      setAxis(first.axis);
-      setStep({ at: "choose", img, light, w, h });
+      const { naturalWidth: sw, naturalHeight: sh } = img;
+      const way = chosen(sw, sh, DOTS_H, 0).axis;
+      const map = dotMap(img, sw, sh);
+      alongRef.current = startOf(way);
+      setAxis(way);
+      setStep({ at: "choose", from: img, sw, sh, ...map });
     }, "cam.bad.open");
 
   const use = () =>
     alone(async () => {
-      if (!l || step.at === "aim") return;
-      const blob =
-        step.at === "shot"
-          ? step.blob
-          : await clip(step.img, chosen(step.img.naturalWidth, step.img.naturalHeight, l.tall, alongRef.current).crop);
+      if (!l || step.at === "aim" || (step.at === "shot" && !out)) return;
+      const blob = await clip(step.from, chosen(step.sw, step.sh, l.tall, alongRef.current).crop);
       if (!(await onUse(blob))) throw new Error("did not land");
       onClose();
     }, "cam.bad.save");
@@ -399,7 +418,12 @@ export function PageCamera({
     pickingRef.current = true;
     pickRef.current?.click();
   };
-  const along = () => (step.at === "choose" && l ? chosen(step.img.naturalWidth, step.img.naturalHeight, l.tall, alongRef.current) : null);
+  const along = () => {
+    if (!l) return null;
+    const video = videoRef.current;
+    const [w, h] = step.at === "aim" ? [video?.videoWidth, video?.videoHeight] : [step.sw, step.sh];
+    return w && h ? chosen(w, h, l.tall, alongRef.current) : null;
+  };
   const onDrag = {
     onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
       if (busy || dragRef.current) return; // the second finger does not count
@@ -429,7 +453,9 @@ export function PageCamera({
     dirtyRef.current = true;
   };
   const speech = room ? Math.ceil(lineWidth(says) / room.u) + 20 : 0;
-  const pane = l && (scene === "choose" ? albumSpots(l).window : aimSpots(l).window);
+  const pairAt = l && (scene === "choose" ? albumSpots : scene === "shot" ? shotSpots : fitSpots)(l);
+  const pane = l && (scene === "choose" ? albumSpots : aimSpots)(l).window;
+  const movable = scene === "choose" || scene === "fit" || (scene === "aim" && axis !== null && eye === "open");
 
   return createPortal(
     <div
@@ -451,11 +477,34 @@ export function PageCamera({
       {room && l && pane && (
         <>
           <button type="button" style={place(CLOSE)} onClick={onClose} aria-label={t("common.close")} data-key="close" />
+          {movable && (
+            <div
+              ref={sliderRef}
+              className={"cam-drag" + (axis ? ` ${axis}` : "")}
+              style={place(pane)}
+              role="slider"
+              tabIndex={axis ? 0 : -1}
+              aria-label={t("cam.part")}
+              aria-orientation={axis === "x" ? "horizontal" : "vertical"}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={42}
+              onKeyDown={(e) => {
+                const by = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
+                if (!by) return;
+                e.preventDefault();
+                slide(alongRef.current + by * 0.05);
+              }}
+              {...onDrag}
+            />
+          )}
+          {(scene === "aim" || scene === "fit") && (
+            <p role="status" className="cam-line" style={place({ x: 114 - speech, y: 0, w: speech, h: 19 })}>
+              {says}
+            </p>
+          )}
           {scene === "aim" && (
             <>
-              <p role="status" className="cam-line" style={place({ x: 114 - speech, y: 0, w: speech, h: 19 })}>
-                {says}
-              </p>
               {eye !== "open" && (
                 <p className="cam-dark" style={place(pane)}>
                   {t(eye === "opening" ? "cam.opening" : eye === "refused" ? "cam.refused" : "cam.none")}
@@ -488,45 +537,24 @@ export function PageCamera({
             </>
           )}
           {scene === "choose" && (
-            <>
-              <div
-                ref={sliderRef}
-                className={"cam-drag" + (axis ? ` ${axis}` : "")}
-                style={place(pane)}
-                role="slider"
-                tabIndex={axis ? 0 : -1}
-                aria-label={t("cam.part")}
-                aria-orientation={axis === "x" ? "horizontal" : "vertical"}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={42}
-                onKeyDown={(e) => {
-                  const by = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
-                  if (!by) return;
-                  e.preventDefault();
-                  slide(alongRef.current + by * 0.05);
-                }}
-                {...onDrag}
-              />
-              <p role="status" className="cam-line" style={place(albumSpots(l).say)}>
-                {woe ? t(woe) : t(axis === "y" ? "cam.drag.y" : axis === "x" ? "cam.drag.x" : "cam.drag.none")}
-              </p>
-            </>
+            <p role="status" className="cam-line" style={place(albumSpots(l).say)}>
+              {woe ? t(woe) : t(axis === "y" ? "cam.drag.y" : axis === "x" ? "cam.drag.x" : "cam.drag.none")}
+            </p>
           )}
-          {scene !== "aim" && (
+          {scene !== "aim" && pairAt && (
             <>
-              <button type="button" className="cam-key" style={place((scene === "shot" ? shotSpots(l) : albumSpots(l)).yes)} disabled={busy} onClick={() => void use()} data-key="yes">
-                {t(busy ? "photo.busy" : scene === "shot" ? "cam.use" : "cam.use.part")}
+              <button type="button" className="cam-key" style={place(pairAt.yes)} disabled={busy} onClick={step.at === "fit" ? () => settled() && print(step) : () => void use()} data-key="yes">
+                {t(busy ? "photo.busy" : scene === "shot" ? "cam.use" : scene === "fit" ? "cam.print" : "cam.use.part")}
               </button>
               <button
                 type="button"
                 className="cam-key"
-                style={place((scene === "shot" ? shotSpots(l) : albumSpots(l)).no)}
+                style={place(pairAt.no)}
                 disabled={busy}
-                onClick={scene === "shot" ? retake : toAlbum}
+                onClick={scene === "choose" ? toAlbum : () => settled() && retake()}
                 data-key="no"
               >
-                {t(scene === "shot" ? "cam.again" : "photo.replace")}
+                {t(scene === "choose" ? "photo.replace" : "cam.again")}
               </button>
             </>
           )}

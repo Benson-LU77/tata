@@ -1,7 +1,7 @@
 /** What the frame shows is what is kept: the promise of the camera, in numbers. */
 import { describe, expect, it } from "vitest";
-import { albumSpots, aimSpots, bandAt, CLOSE, layOut, LEAST, shotSpots, type Room, type Scene, type Spot } from "../camera-art";
-import { aimed, chosen, DOTS_H, DOTS_W } from "../photo";
+import { albumSpots, aimSpots, CLOSE, layOut, LEAST, shotSpots, type Room, type Scene, type Spot } from "../camera-art";
+import { chosen, DOTS_H, DOTS_W } from "../photo";
 
 const SHAPE = DOTS_W / DOTS_H;
 const inside = (c: { x: number; y: number; w: number; h: number }, w: number, h: number) => {
@@ -13,19 +13,24 @@ const inside = (c: { x: number; y: number; w: number; h: number }, w: number, h:
 };
 
 describe("the camera's frame", () => {
-  it("always holds a whole piece of what the lens sees, in the page's shape", () => {
-    for (const [w, h] of [[1440, 1920], [1080, 1920], [1920, 1080], [640, 480], [2000, 900], [1000, 1000]])
-      for (const tall of [208, 150, 100]) {
-        const band = bandAt(tall);
-        const a = aimed(w, h, tall, band);
-        inside(a.crop, w, h);
-        // the piece kept is the piece drawn inside the frame
-        expect(a.y + (a.crop.y * a.fh) / h).toBeCloseTo(band, 6);
-        expect(a.x + (a.crop.x * a.fw) / w).toBeCloseTo(0, 6);
-      }
+  it("asks for no finger where there is next to nothing to choose", () => {
+    for (const [w, h] of [[1920, 1080], [1560, 840], [1000, 540]]) {
+      const p = chosen(w, h, 208, 0);
+      expect(p.axis).toBe(null);
+      inside(p.crop, w, h);
+      // the little that is lost is lost evenly
+      expect(Math.abs(p.crop.y - (h - p.crop.y - p.crop.h))).toBeLessThan((2 * h) / DOTS_H);
+      expect(p).toEqual(chosen(w, h, 208, 1));
+    }
   });
 
-  it("goes over an album picture from one end to the other", () => {
+  it("keeps the same part whichever window it is looked at through", () => {
+    // a small phone aims through a lower window than it shows the photo in
+    for (const at of [0, 0.3, 0.42, 1])
+      expect(chosen(1440, 1920, 208, at).crop).toEqual(chosen(1440, 1920, 100, at).crop);
+  });
+
+  it("goes over a picture from one end to the other", () => {
     for (const [w, h, axis] of [[3024, 4032, "y"], [1179, 2556, "y"], [4032, 3024, "y"], [6000, 1500, "x"], [1560, 840, null]] as const)
       for (const tall of [208, 100]) {
         for (const at of [0, 0.42, 1]) {

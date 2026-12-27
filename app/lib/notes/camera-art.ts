@@ -50,9 +50,6 @@ export function layOut(scene: Scene, room: Room): Layout {
   };
 }
 
-/** the frame's place in the window while aiming */
-export const bandAt = (tall: number) => Math.floor((tall - DOTS_H) * 0.42);
-
 /** what can be pressed, and where words go */
 export const CLOSE: Spot = { x: 166, y: 0, w: 22, h: 25 };
 export const aimSpots = ({ less }: Layout) => {
@@ -65,6 +62,8 @@ export const aimSpots = ({ less }: Layout) => {
   };
 };
 const pair = (y: number) => ({ yes: { x: 18, y, w: 81, h: 25 }, no: { x: 103, y, w: 76, h: 25 } });
+/** the same camera, holding still what it has just seen */
+export const fitSpots = (l: Layout) => ({ window: aimSpots(l).window, ...pair(293 - l.less) });
 export const shotSpots = ({ less }: Layout) => ({
   date: { x: 14, y: 171 - headroom(less), w: 160, h: 9 },
   said: 40 - headroom(less),
@@ -199,6 +198,29 @@ function flashLamp(c: Ctx, x: number, y: number) {
   for (let i = 0; i < 3; i += 1) R(c, PALE, x + 5, y + 5 + i * 3, 22, 1);
 }
 
+function point(c: Ctx, px: number, py: number, dir: 1 | -1, flat: boolean) {
+  for (const [ink, extra] of [[NIGHT, 1], [AMBER, 0]] as const)
+    for (let i = 0; i < 6; i += 1) {
+      const half = i + 1 + extra;
+      const a = dir > 0 ? i : 5 - i;
+      if (flat) R(c, ink, px + a - extra, py - half, 1 + 2 * extra, 2 * half);
+      else R(c, ink, px - half, py + a - extra, 2 * half, 1 + 2 * extra);
+    }
+}
+
+export type Way = { axis: "x" | "y" | null; at: number; band: number; bob: number };
+
+/** which ways the frame can still go; none where there is nothing further */
+function arrows(c: Ctx, l: Layout, x: number, top: number, o: Way) {
+  if (o.axis === "y") {
+    if (o.at > 0 && o.band >= 20) point(c, x + 78, top - 16 - o.bob, 1, false);
+    if (o.at < 1 && o.band <= l.tall - DOTS_H - 20) point(c, x + 78, top + DOTS_H + 10 + o.bob, -1, false);
+  } else if (o.axis === "x") {
+    if (o.at > 0) point(c, x + 5 - o.bob, top + 42, 1, true);
+    if (o.at < 1) point(c, x + 145 + o.bob, top + 42, -1, true);
+  }
+}
+
 function frame(c: Ctx, x: number, y: number) {
   R(c, PAPER, x - 1, y - 1, DOTS_W + 2, 1);
   R(c, PAPER, x - 1, y + DOTS_H, DOTS_W + 2, 1);
@@ -275,12 +297,13 @@ export function aimStill(c: Ctx, { less }: Layout) {
 export function aimLive(
   c: Ctx,
   l: Layout,
-  o: { picture: CanvasImageSource | null; mood: Mood; down: string | null; tags: [number, number]; still: boolean },
+  o: Way & { picture: CanvasImageSource | null; mood: Mood; down: string | null; tags: [number, number]; still: boolean },
 ) {
   const s = aimSpots(l);
   if (o.picture) {
     c.drawImage(o.picture, s.window.x, s.window.y);
-    frame(c, s.window.x, s.window.y + bandAt(l.tall));
+    frame(c, s.window.x, s.window.y + o.band);
+    arrows(c, l, s.window.x, s.window.y + o.band, o);
   }
   const x = 98;
   const y = s.shutter.y + 32;
@@ -301,6 +324,16 @@ export function aimLive(
 
 /* ── 2 · out it comes ── */
 const CARD_H = 126;
+/** just taken, not printed yet: the frame picks the part */
+export function fitLive(c: Ctx, l: Layout, o: Way & { picture: CanvasImageSource; mood: Mood; down: string | null }) {
+  const s = fitSpots(l);
+  c.drawImage(o.picture, s.window.x, s.window.y);
+  frame(c, s.window.x, s.window.y + o.band);
+  arrows(c, l, s.window.x, s.window.y + o.band, o);
+  twoKeys(c, s, o.down);
+  catSits(c, 120, 37, o.mood, true);
+}
+
 export function shotLive(
   c: Ctx,
   l: Layout,
@@ -408,7 +441,7 @@ export function albumStill(c: Ctx, { less }: Layout) {
 export function albumLive(
   c: Ctx,
   l: Layout,
-  o: { picture: CanvasImageSource; band: number; axis: "x" | "y" | null; at: number; mood: Mood; down: string | null; bob: number },
+  o: Way & { picture: CanvasImageSource; mood: Mood; down: string | null },
 ) {
   const s = albumSpots(l);
   const { x, y } = s.window;
@@ -425,23 +458,7 @@ export function albumLive(
     }
   const top = y + o.band;
   frame(c, x, top);
-  const point = (px: number, py: number, dir: 1 | -1, flat: boolean) => {
-    for (const [ink, extra] of [[NIGHT, 1], [AMBER, 0]] as const)
-      for (let i = 0; i < 6; i += 1) {
-        const half = i + 1 + extra;
-        const a = dir > 0 ? i : 5 - i;
-        if (flat) R(c, ink, px + a - extra, py - half, 1 + 2 * extra, 2 * half);
-        else R(c, ink, px - half, py + a - extra, 2 * half, 1 + 2 * extra);
-      }
-  };
-  if (o.axis === "y") {
-    // no arrow where there is nothing further to see
-    if (o.at > 0 && o.band >= 20) point(98, top - 16 - o.bob, 1, false);
-    if (o.at < 1 && o.band <= l.tall - DOTS_H - 20) point(98, top + DOTS_H + 10 + o.bob, -1, false);
-  } else if (o.axis === "x") {
-    if (o.at > 0) point(x + 5 - o.bob, top + 42, 1, true);
-    if (o.at < 1) point(x + 145 + o.bob, top + 42, -1, true);
-  }
+  arrows(c, l, x, top, o);
   catHangs(c, 124, top, o.mood);
   twoKeys(c, s, o.down);
 }
