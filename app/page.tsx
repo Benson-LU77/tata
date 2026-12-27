@@ -3143,6 +3143,9 @@ export default function Home() {
             </section>
           );
         })()}
+        <div className="panel-heading dex-sub">
+          <span>{t("depot.always")}</span>
+        </div>
         <div className="depot-items">
           {CATALOG.filter((i) => !i.daily).map((item) => {
             const owned = game.owned.includes(item.id);

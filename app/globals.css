@@ -3748,6 +3748,18 @@ label.panel-export {
   font-variant-numeric: tabular-nums;
 }
 .depot-today-head span:first-child { color: var(--v6); }
+/* every other shelf is named the same way: bright, and close above its own
+   goods rather than halfway to the shelf before (the column's gap, less 8px) */
+.depot-scroll .dex-sub {
+  margin: 8px 0 calc(8px - clamp(18px, 2.6vh, 26px));
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.depot-scroll .dex-sub span {
+  font: 400 12px/1.25 var(--pixel);
+  letter-spacing: 0;
+  color: var(--v6);
+}
 .depot-today-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .depot-today-row .depot-item,
 .depot-items--street .depot-item { grid-template-rows: 68px auto auto; }
