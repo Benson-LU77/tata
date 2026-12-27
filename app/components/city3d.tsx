@@ -21,6 +21,7 @@ import {
 import {
   type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, letDown, headHome, inked, outingFrames, overhead, setOut,
 } from "../lib/city/outing";
+import { type Ground, cellMap, nearestCell, openCells } from "../lib/city/moving";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
@@ -728,6 +729,8 @@ const GROUND_FRAG = `
 precision highp float;
 varying vec3 vWorld;
 uniform sampler2D uMap;
+uniform sampler2D uOpen; // one texel a day, while you carry something
+uniform vec4 uOpenAt;    // its first day, and how many it holds; none: nothing carried
 uniform vec2 uMin;
 uniform vec2 uInv;
 uniform float uWx;   // 0 clear, 1 rain, 2 snow, 3 fog
@@ -868,6 +871,17 @@ void main() {
     else if (min(min(idAt(p + vec2(0.45, 0.0)), idAt(p - vec2(0.45, 0.0))),
                  min(idAt(p + vec2(0.0, 0.45)), idAt(p - vec2(0.0, 0.45)))) < 3.5) L = 2.0;
   }
+  if (uOpenAt.z > 0.5 && id < 3.5) {
+    // something is in your hand: the days with room for it light up
+    vec2 c = floor(p / 3.0) - uOpenAt.xy;
+    float room = c.x < 0.0 || c.y < 0.0 || c.x >= uOpenAt.z || c.y >= uOpenAt.w
+      ? 0.0 : texture2D(uOpen, (c + 0.5) / uOpenAt.zw).r;
+    vec2 f = abs(fract(p / 3.0) - 0.5);
+    float edge = max(f.x, f.y);
+    if (room > 0.75) L = edge > 0.41 ? 9.0 : 8.0;
+    else if (room > 0.25) L = edge > 0.46 ? 3.0 : edge > 0.41 ? 8.0 : 6.0;
+    else L = clamp(L - 1.0, 0.0, 4.0); // snow lies as pale as the light does
+  }
   if (lo < 0.5) L = 3.0; // the island's own edge, against open space
   if (rain && id < 3.5) L = max(0.0, L - 0.6);
   gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + clamp(floor(L + 0.5), 0.0, 9.0) + 0.5) / 32.0);
@@ -892,8 +906,9 @@ type Handles = {
   quantMat: THREE.ShaderMaterial;
   mesh: THREE.InstancedMesh | null;
   buildingMat: THREE.ShaderMaterial | null;
-  lotOfInstance: Lot[];
-  boxesPerInstance: { lot: Lot; box: VoxBox; leaf?: boolean; lampHead?: boolean }[];
+  boxesPerInstance: { lot: Lot; box: VoxBox; leaf?: boolean; lampHead?: boolean; goods?: string }[];
+  /** the big things you may pick up, and the spot each one stands on */
+  movables: { id: string; x: number; z: number }[];
   /** drawn things that stand still: groves (which sway in gusts), benches,
    *  planters, streak lamps */
   trees: { x: number; z: number; name: string; mirror: number }[];
@@ -929,6 +944,13 @@ type Handles = {
 };
 
 const WEATHER_N = 480;
+
+const FOUNTAIN_FRAMES = ["fountain_a", "fountain_b", "fountain_c"];
+
+/** how long a finger rests on something before it comes up, and how far it
+ *  may slip meanwhile (CSS pixels) */
+const HOLD_MS = 450;
+const HOLD_SLIP = 10;
 
 /** rain and snow: one flat stone ink each, so a drop is a clean line and a
  *  flake a clean dot instead of a shaded crumb */
@@ -1060,6 +1082,8 @@ export function City3D({
   onOpen,
   onCreatureTap,
   onGroundTap,
+  onHold,
+  onMove,
   onOutingTap,
   encounterKey,
   encounterApproach,
@@ -1108,6 +1132,10 @@ export function City3D({
   onCreatureTap: (hit: { key: string; kind: string; seed: number; x: number; y: number }, later?: boolean) => void;
   /** tapped the island itself — world coords, for the calendar inverse */
   onGroundTap?: (x: number, z: number) => void;
+  /** a long press picked something up, or it is out of your hand again */
+  onHold?: (id: string | null) => void;
+  /** it was set down on an open day. Without this nothing can be picked up */
+  onMove?: (id: string, x: number, z: number) => void;
   /** something you can go to was tapped: true if you may set out for it */
   onOutingTap?: (id: OutingId) => boolean;
   /** resident to walk to and meet (encounter); null ends the meeting */
@@ -1164,6 +1192,8 @@ export function City3D({
   const knownFilesRef = useRef<Set<string> | null>(null);
   const growLastRef = useRef(0);
   const buildingsDirtyRef = useRef(true);
+  const ornamentsRef = useRef<{ id: string; x: number; z: number }[]>([]);
+  ornamentsRef.current = ornaments ?? [];
   const weatherSeedsRef = useRef<Float32Array | null>(null);
   /** where the camera is looking, on the ground — weather falls around it */
   const viewCenterRef = useRef({ x: 0, z: 0 });
@@ -1241,6 +1271,7 @@ export function City3D({
     if (!h || !h.mesh) return false;
     if (!buildingsDirtyRef.current) return false; // still city: skip 3000 matrices
     const { focus: fc, matches: mt } = stateRef.current;
+    const held = heldRef.current;
     let animating = false;
 
     let introP = 1;
@@ -1309,7 +1340,8 @@ export function City3D({
           ? targetH
           : Math.min(targetH, Math.max(FLOOR_H * 0.5, Math.round((targetH * rise) / FLOOR_H) * FLOOR_H));
       m.makeScale(box.w, currentH, box.d);
-      m.setPosition(box.x, box.y * rise, box.z);
+      const off = held && h.boxesPerInstance[i].goods === held.id ? held.off : null;
+      m.setPosition(box.x + (off?.x ?? 0), box.y * rise + (off?.y ?? 0), box.z + (off?.z ?? 0));
       h.mesh.setMatrixAt(i, m);
 
       // tint: amber for focus, ghost for search misses
@@ -1389,6 +1421,120 @@ export function City3D({
       z: at.z - Math.cos(yawRef.current) * lift - centerRef.current.z,
     };
   }, []);
+
+  const groundPoint = useCallback((clientX: number, clientY: number): { x: number; z: number } | null => {
+    const h = hRef.current;
+    const canvas = canvasRef.current;
+    if (!h || !h.ground || !canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    const caster = new THREE.Raycaster();
+    caster.setFromCamera(ndc, h.camera);
+    const hit = caster.intersectObject(h.ground, false)[0];
+    return hit ? { x: hit.point.x, z: hit.point.z } : null;
+  }, []);
+  /** something in your hand. `off` is how far it is drawn from where it stands
+   *  in the plan, so when the plan catches up with you nothing jumps */
+  const heldRef = useRef<{
+    id: string;
+    /** from the ground under your finger to the foot of the thing */
+    grab: Ground;
+    finger: { x: number; y: number };
+    /** the edge of the screen pulls only once you have moved */
+    from: { x: number; y: number };
+    cells: Ground[];
+    home: Ground;
+    at: Ground;
+    goal: Ground;
+    cell: Ground | null;
+    lift: number;
+    off: { x: number; y: number; z: number };
+    /** let go: when */
+    since: number | null;
+    last: number;
+  } | null>(null);
+
+  /** the foot of something you may pick up */
+  const footOf = useCallback((id: string): Ground | null => {
+    const found = ornamentsRef.current.find((o) => o.id === id) ?? hRef.current?.movables.find((o) => o.id === id);
+    return found ? { x: found.x, z: found.z } : null;
+  }, []);
+
+  /** which days are lit on the ground, and which one you are over */
+  const lightCells = useCallback((cells: Ground[] | null, over: Ground | null) => {
+    const u = hRef.current?.groundMat?.uniforms;
+    if (!u) return;
+    (u.uOpen.value as THREE.DataTexture | null)?.dispose();
+    u.uOpen.value = null;
+    u.uOpenAt.value.set(0, 0, 0, 0);
+    if (!cells) return;
+    const map = cellMap(cells);
+    if (over) map.data[(Math.floor(over.z / CELL) - map.minZ) * map.w + Math.floor(over.x / CELL) - map.minX] = 255;
+    const tex = new THREE.DataTexture(map.data, map.w, map.h, THREE.RedFormat, THREE.UnsignedByteType);
+    tex.unpackAlignment = 1;
+    tex.needsUpdate = true;
+    u.uOpen.value = tex;
+    u.uOpenAt.value.set(map.minX, map.minZ, map.w, map.h);
+  }, []);
+
+  /** where it would land if you let go now: an open day, or back where it was */
+  const aimHeld = useCallback(() => {
+    const held = heldRef.current;
+    const g = held && groundPoint(held.finger.x, held.finger.y);
+    if (!held || !g) return;
+    const p = { x: g.x + held.grab.x, z: g.z + held.grab.z };
+    const cell = nearestCell([...held.cells, held.home], p);
+    held.goal = cell ?? p;
+    const over = cell === held.home ? null : cell;
+    if (over?.x === held.cell?.x && over?.z === held.cell?.z) return;
+    held.cell = over;
+    lightCells(held.cells, over);
+  }, [groundPoint, lightCells]);
+
+  const stepHeld = useCallback((now: number) => {
+    const held = heldRef.current;
+    const canvas = canvasRef.current;
+    if (!held || !canvas) return false;
+    const foot = footOf(held.id);
+    const dt = Math.min(0.1, Math.max(0, (now - held.last) / 1000));
+    held.last = now;
+    buildingsDirtyRef.current = true;
+    if (held.since === null) {
+      // at the edge of the screen the city slides along under it
+      const EDGE = 56;
+      const r = canvas.getBoundingClientRect();
+      const pull = (v: number, len: number) => (v < EDGE ? v / EDGE - 1 : v > len - EDGE ? 1 - (len - v) / EDGE : 0);
+      const px = Math.max(-1, Math.min(1, pull(held.finger.x - r.left, r.width)));
+      const py = Math.max(-1, Math.min(1, pull(held.finger.y - r.top, r.height)));
+      if ((px || py) && Math.hypot(held.finger.x - held.from.x, held.finger.y - held.from.y) > 12) {
+        const yaw = yawRef.current;
+        const pace = viewRef.current * 0.6 * dt;
+        const b = stateRef.current.plan.bounds;
+        const x = panRef.current.x + (px * Math.cos(yaw) + py * Math.sin(yaw)) * pace;
+        const z = panRef.current.z + (py * Math.cos(yaw) - px * Math.sin(yaw)) * pace;
+        // never off into open space
+        panRef.current.x = Math.min(b.maxX - centerRef.current.x + 6, Math.max(b.minX - centerRef.current.x - 6, x));
+        panRef.current.z = Math.min(b.maxZ - centerRef.current.z + 6, Math.max(b.minZ - centerRef.current.z - 6, z));
+      }
+      aimHeld();
+    }
+    const k = 1 - Math.exp(-dt * 16);
+    held.at.x += (held.goal.x - held.at.x) * k;
+    held.at.z += (held.goal.z - held.at.z) * k;
+    held.lift += ((held.since === null ? 0.7 : 0) - held.lift) * k;
+    const landed = held.since !== null && (now - held.since > 1200
+      || (held.lift < 0.02 && foot !== null && Math.hypot(held.goal.x - foot.x, held.goal.z - foot.z) < 0.01 && Math.hypot(held.at.x - foot.x, held.at.z - foot.z) < 0.03));
+    if (!foot || landed) {
+      if (held.since === null) lightCells(null, null);
+      heldRef.current = null;
+      return true;
+    }
+    held.off = { x: held.at.x - foot.x, y: held.lift, z: held.at.z - foot.z };
+    return true;
+  }, [aimHeld, footOf, lightCells]);
 
   /** where something from the depot is right now, and how high it reaches. Of
    *  several, the one nearest to where the camera is looking */
@@ -1888,9 +2034,12 @@ export function City3D({
         name.startsWith("hero_") ? 1 : 0,
       );
     };
+    // what you are carrying is drawn where your finger has it, before the roofs
+    const inHand = (id?: string) => (id !== undefined && heldRef.current?.id === id ? heldRef.current.off : null);
     // street ornaments: bought once, standing every night
     for (const orn of ornamentsRef.current) {
-      place(`orn_${orn.id}`, orn.x, 0, orn.z, spriteHeight(`orn_${orn.id}`), 0, 0);
+      const off = inHand(orn.id);
+      place(`orn_${orn.id}`, orn.x + (off?.x ?? 0), off?.y ?? 0, orn.z + (off?.z ?? 0), spriteHeight(`orn_${orn.id}`), 0, off ? 2 : 0);
     }
     for (let i = 0; i < h.creatures.length; i += 1) {
       const c = h.creatures[i];
@@ -2044,7 +2193,10 @@ export function City3D({
     for (const sp of h.animSpots) {
       const fi = sp.pick(t);
       if (fi < 0) continue;
-      const d = sp.drift?.(t);
+      const own = sp.drift?.(t);
+      const off = inHand(sp.goods ?? sp.id);
+      const d = off ? { x: off.x + (own?.x ?? 0), y: off.y + (own?.y ?? 0), z: off.z + (own?.z ?? 0) } : own;
+      const front = off ? 2 : 0;
       if (sp.seen) {
         // set towards the camera until its last row meets the ground there
         const v = sp.seen(camYaw, t);
@@ -2054,11 +2206,11 @@ export function City3D({
           sp.x + (d?.x ?? 0) + Math.sin(yawRef.current) * near,
           sp.y + (d?.y ?? 0) + ((v.lift ?? 0) * TEXEL) / Math.cos(ELEVATION),
           sp.z + (d?.z ?? 0) + Math.cos(yawRef.current) * near,
-          spriteHeight(v.name), v.mirror, 0,
+          spriteHeight(v.name), v.mirror, front,
         );
         continue;
       }
-      place(sp.frames[fi] ?? sp.frames[0], sp.x + (d?.x ?? 0), sp.y + (d?.y ?? 0), sp.z + (d?.z ?? 0), spriteHeight(sp.frames[0]), 0, 0);
+      place(sp.frames[fi] ?? sp.frames[0], sp.x + (d?.x ?? 0), sp.y + (d?.y ?? 0), sp.z + (d?.z ?? 0), spriteHeight(sp.frames[0]), 0, front);
     }
     for (; si < h.spriteMesh.count; si += 1) rect.setXYZW(si, 0, 0, 0, 0);
     h.spriteMesh.instanceMatrix.needsUpdate = true;
@@ -2199,6 +2351,7 @@ export function City3D({
         }
       }
 
+      if (stepHeld(now)) animating = true;
       if (applyInstances(now)) animating = true;
       // the city lives: creatures keep the loop breathing unless reduced motion
       if (!prefersReducedMotion()) {
@@ -2462,7 +2615,7 @@ export function City3D({
       h.renderer.render(h.lensScene, h.quantCam);
       return animating;
     },
-    [applyInstances, applyCreatures, applyWeather, turnTo],
+    [applyInstances, applyCreatures, applyWeather, turnTo, stepHeld],
   );
 
   const loop = useCallback(() => {
@@ -2528,8 +2681,6 @@ export function City3D({
      steps in close, and your frozen spot is where the guide finds you */
   const wonderRef = useRef(false);
   wonderRef.current = Boolean(wonder);
-  const ornamentsRef = useRef<{ id: string; x: number; z: number }[]>([]);
-  ornamentsRef.current = ornaments ?? [];
   const wonderT0Ref = useRef(0);
   const wonderPosRef = useRef<{ x: number; z: number } | null>(null);
   const wonderPrevRef = useRef(false);
@@ -2745,8 +2896,8 @@ export function City3D({
       quantCam,
       quantMat,
       mesh: null,
-      lotOfInstance: [],
       boxesPerInstance: [],
+      movables: [],
       spriteMesh: null,
       spriteMat: null,
       spriteFrames: {},
@@ -2762,6 +2913,8 @@ export function City3D({
           uYaw: { value: 0 },
           uTime: { value: 0 },
           uAurora: { value: 0 },
+          uOpen: { value: null },
+          uOpenAt: { value: new THREE.Vector4() },
         },
         vertexShader: GROUND_VERT,
         fragmentShader: GROUND_FRAG,
@@ -2859,6 +3012,13 @@ export function City3D({
       h.mesh.geometry.dispose(); // material is shared and lives on
     }
     const entries: Handles["boxesPerInstance"] = [];
+    const movables: Handles["movables"] = [];
+    // where a thing you moved would stand by itself. The rest still make way
+    // for it there, so carrying one off never sets the others shuffling
+    const homes = new Map<string, Ground>();
+    const chosen = Object.entries(placements ?? {});
+    const claimed = (c: Ground, by?: string) =>
+      chosen.some(([id, p]) => id !== by && Math.max(Math.abs(p.x - c.x), Math.abs(p.z - c.z)) < CELL / 2);
     const spots: Handles["animSpots"] = [];
     // anything small and drawn that simply stands there: benches, planters,
     // streak lamps, trees (boxes this size never read as what they are)
@@ -2941,6 +3101,7 @@ export function City3D({
         ox2 = forcedO.x;
         oz2 = forcedO.z;
       } else plots.push({ x0: ox2 - 1, x1: ox2 + 1, z0: oz2 - 1, z1: oz2 + 1, doorX: ox2, roadZ: oz2 + 1 });
+      movables.push({ id: "observatory", x: ox2, z: oz2 });
       spots.push({
         id: "observatory", x: ox2, y: 0, z: oz2,
         frames: DOME_FRAMES, pick: () => 0,
@@ -2995,13 +3156,11 @@ export function City3D({
       let bi = Math.min(cm.block, plan.blocks.length - 1);
       if (!plan.blocks[bi]) continue;
       const forcedW = placements?.[cm.id];
-      if (!forcedW) {
-        for (let hop = 0; hop < plan.blocks.length && (meadowUsed.get(bi) ?? 0) >= MEADOW.length; hop += 1) {
-          bi = (bi - 1 + plan.blocks.length) % plan.blocks.length;
-        }
+      for (let hop = 0; hop < plan.blocks.length && (meadowUsed.get(bi) ?? 0) >= MEADOW.length; hop += 1) {
+        bi = (bi - 1 + plan.blocks.length) % plan.blocks.length;
       }
       const slot = meadowUsed.get(bi) ?? 0;
-      if (!forcedW) meadowUsed.set(bi, slot + 1);
+      meadowUsed.set(bi, slot + 1); // kept for it, wherever it stands now
       const blk = plan.blocks[bi];
       const wx = forcedW?.x ?? blk.x + MEADOW[slot % MEADOW.length] * CELL;
       // with a month to the north the meadow is a strait: stand mid-water,
@@ -3010,6 +3169,8 @@ export function City3D({
       const wz = forcedW?.z ?? blk.z - CELL * (strait ? 1.5 : 2.1);
       if (!forcedW) plots.push({ x0: wx - 2.1, x1: wx + 2.1, z0: wz - 1.2, z1: wz + 1.6, doorX: wx, roadZ: blk.z - 0.85 * CELL });
       const cLot = (seed: number): Lot => ({ ...decorLot(wx, wz), seed });
+      const fromBox = entries.length;
+      const fromSpot = spots.length;
       if (cm.progress < 1) {
         // scaffold: four posts, platforms stacked with progress, a crane arm
         const hFull = 3.2;
@@ -3084,6 +3245,11 @@ export function City3D({
         entries.push({ lot: cLot(2), box: { x: wx, y: 1.0, z: wz, w: 2.0, h: 0.6, d: 1.7 } });
         entries.push({ lot: cLot(2), box: { x: wx, y: 1.6, z: wz, w: 1.3, h: 0.5, d: 1.1 } });
         entries.push({ lot: cLot(3), box: { x: wx, y: 2.1, z: wz, w: 0.14, h: 0.4, d: 0.5 } });
+      }
+      if (cm.progress >= 1) {
+        movables.push({ id: cm.id, x: wx, z: wz });
+        for (const e of entries.slice(fromBox)) e.goods = cm.id;
+        for (const s of spots.slice(fromSpot)) s.goods = cm.id;
       }
     }
 
@@ -3178,12 +3344,14 @@ export function City3D({
         const free = freeOf(bi);
         for (let t = 0; t < 6 && free.length > 0; t += 1) {
           const cell = free.splice(Math.floor(rand() * free.length), 1)[0];
-          standing.push({
+          const tree = {
             x: cell.cx + (rand() - 0.5) * 1.2,
             z: cell.cz + (rand() - 0.5) * 1.2,
             name: species[Math.floor(rand() * species.length)],
             mirror: rand() < 0.5 ? 1 : 0,
-          });
+          };
+          // it gives up its day to whatever you set down there
+          if (!claimed({ x: cell.cx, z: cell.cz })) standing.push(tree);
         }
       });
     }
@@ -3203,6 +3371,7 @@ export function City3D({
         let best = 0;
         let bd = Infinity;
         free.forEach((c, i) => {
+          if (claimed({ x: c.cx, z: c.cz }, "fountain")) return;
           const d2 = (c.cx - cx0) * (c.cx - cx0) + (c.cz - cz0) * (c.cz - cz0);
           if (d2 < bd) { bd = d2; best = i; }
         });
@@ -3211,35 +3380,51 @@ export function City3D({
         fz = cell.cz;
       }
       const forcedF = placements?.["fountain"];
+      homes.set("fountain", { x: fx, z: fz + 0.7 });
       if (forcedF) {
         fx = forcedF.x;
         fz = forcedF.z;
       }
+      movables.push({ id: "fountain", x: fx, z: fz });
       spots.push({
-        goods: "fountain", x: fx, y: 0, z: fz + 0.7, // drawn from the basin's front lip
-        frames: ["fountain_a", "fountain_b", "fountain_c"],
-        pick: (t) => Math.floor(t * 5) % 3,
+        goods: "fountain", x: fx, y: 0, z: fz,
+        frames: FOUNTAIN_FRAMES,
+        pick: () => 0,
+        // drawn from the basin's front lip, whichever side you see it from
+        seen: (_, t) => ({ name: FOUNTAIN_FRAMES[Math.floor(t * 5) % 3], mirror: 0, foot: 6 }),
       });
     }
 
     // the wheel and the mill take a free day each; a month with none left
     // gives them the meadow to its north
-    const standOn = (id: string, bi: number, meadowX: number, roomy = false): { x: number; z: number } => {
+    const standOn = (id: string, bi: number, meadowX: number, roomy = false): Ground => {
+      const at = ownSpot(id, bi, meadowX, roomy);
       const forced = placements?.[id];
-      if (forced) return forced;
+      if (forced) homes.set(id, at);
+      movables.push({ id, ...(forced ?? at) });
+      return forced ?? at;
+    };
+    const ownSpot = (id: string, bi: number, meadowX: number, roomy: boolean): Ground => {
       const blk = plan.blocks[bi];
       const free = freeOf(bi);
-      if (free.length === 0) return { x: blk.x + meadowX * CELL, z: blk.z - CELL * 1.2 };
       // the emptiest corner: farthest from the buildings already there
       const lots = plan.lots.filter((l) => Math.abs(l.x - blk.x) < 9 * CELL && Math.abs(l.z - blk.z) < 8 * CELL);
-      let best = 0;
+      let best = -1;
       let bd = -1;
       free.forEach((c, i) => {
+        if (claimed({ x: c.cx, z: c.cz }, id)) return;
         // the newer ones keep clear of the big things already standing, too
-        const others = roomy ? [...lots, ...spots.filter((s) => s.y === 0 && s.id !== "tram" && s.id !== "observatory"), ...(plan.tonight ? [plan.tonight] : [])] : lots;
+        const others: Ground[] = roomy
+          ? [
+              ...lots,
+              ...spots.filter((s) => s.y === 0 && s.id !== "tram" && s.id !== "observatory").map((s) => homes.get(s.goods ?? s.id ?? "") ?? s),
+              ...(plan.tonight ? [plan.tonight] : []),
+            ]
+          : lots;
         const d = others.reduce((lo, l) => Math.min(lo, Math.hypot(l.x - c.cx, l.z - c.cz)), 99);
         if (d > bd) { bd = d; best = i; }
       });
+      if (best < 0) return { x: blk.x + meadowX * CELL, z: blk.z - CELL * 1.2 };
       const cell = free.splice(best, 1)[0];
       return { x: cell.cx, z: cell.cz };
     };
@@ -3272,7 +3457,7 @@ export function City3D({
     if (decor.rocket && plan.blocks.length > 0) {
       const at = standOn("rocket", plan.blocks.length - 1, 1.6, true);
       // the pad, a paler square to land on, and the tower to its west
-      const pad = (box: VoxBox, seed = 2) => entries.push({ lot: { ...decorLot(at.x, at.z), seed }, box });
+      const pad = (box: VoxBox, seed = 2) => entries.push({ lot: { ...decorLot(at.x, at.z), seed }, box, goods: "rocket" });
       const rx = at.x + 0.35;
       pad({ x: at.x, y: 0, z: at.z, w: 2.9, h: 0.1, d: 2.7 });
       pad({ x: rx, y: 0.1, z: at.z, w: 1.7, h: 0.05, d: 1.7 }, 3);
@@ -3289,7 +3474,7 @@ export function City3D({
         pick: () => 0,
         seen: (yaw, t) => gantrySeen(yaw, t, flightRef.current),
       }, {
-        x: rx, y: 0, z: at.z,
+        goods: "rocket", x: rx, y: 0, z: at.z,
         frames: STEAM_FRAMES,
         pick: (t) => flight(t).steam,
         seen: (_, t) => ({ name: STEAM_FRAMES[Math.max(0, flight(t).steam)], mirror: 0, foot: 15 }),
@@ -3436,7 +3621,7 @@ export function City3D({
     h.scene.add(mesh);
     h.mesh = mesh;
     h.boxesPerInstance = entries;
-    h.lotOfInstance = entries.map((e) => e.lot);
+    h.movables = movables;
 
     // new files since last build rise from the ground (the settle ceremony)
     const files = new Set(plan.lots.map((l) => l.file));
@@ -3669,7 +3854,7 @@ export function City3D({
 
   /* ---------- interaction ---------- */
 
-  const raycast = useCallback((clientX: number, clientY: number): string | null => {
+  const boxUnder = useCallback((clientX: number, clientY: number): Handles["boxesPerInstance"][number] | null => {
     const h = hRef.current;
     const canvas = canvasRef.current;
     if (!h || !h.mesh || !canvas) return null;
@@ -3681,11 +3866,13 @@ export function City3D({
     const caster = new THREE.Raycaster();
     caster.setFromCamera(ndc, h.camera);
     const hit = caster.intersectObject(h.mesh, false)[0];
-    if (hit?.instanceId === undefined) return null;
-    const file = h.lotOfInstance[hit.instanceId]?.file ?? null;
+    return hit?.instanceId === undefined ? null : (h.boxesPerInstance[hit.instanceId] ?? null);
+  }, []);
+  const raycast = useCallback((clientX: number, clientY: number): string | null => {
+    const file = boxUnder(clientX, clientY)?.lot.file ?? null;
     if (file === "__billboard__") return file;
     return file && file.startsWith("__") ? null : file;
-  }, []);
+  }, [boxUnder]);
 
   /** clamp a view height to [closest stop, whole-city overview] */
   const clampView = useCallback((v: number) => {
@@ -3711,6 +3898,237 @@ export function City3D({
     }, 240);
   }, [loop]);
 
+  /** nearest resident within tap radius, in screen space — sprite quads
+   *  are sized in the vertex shader, so CPU raycasts can't see them */
+  const pickCreature = useCallback(
+    (clientX: number, clientY: number) => {
+      const h = hRef.current;
+      const canvas = canvasRef.current;
+      if (!h || !canvas) return null;
+      const rect = canvas.getBoundingClientRect();
+      const px = clientX - rect.left;
+      const py = clientY - rect.top;
+      const radius = window.matchMedia("(pointer: coarse)").matches ? 30 : 22;
+      let best: { key: string; kind: string; seed: number; x: number; y: number } | null = null;
+      let bestD = radius;
+      for (const c of h.creatures) {
+        if (c.kind === "bird") continue; // you can't greet a courier ship
+        // aboard something you are not standing where your feet are
+        if (c.kind === "you" && outingRef.current && aboard(outingRef.current)) continue;
+        const pos = projectCreature(c.key, lastDrawRef.current);
+        if (!pos) continue;
+        const d = Math.hypot(pos.x - px, pos.y - py + 8); // aim at the body
+        if (d < bestD) {
+          bestD = d;
+          best = { key: c.key, kind: c.kind, seed: c.seed, x: pos.x, y: pos.y };
+        }
+      }
+      return best;
+    },
+    [projectCreature],
+  );
+
+  /** how the drawn things lie under a finger, and whether a building hides them */
+  const underFinger = useCallback((clientX: number, clientY: number, building: string | null) => {
+    const h = hRef.current;
+    const canvas = canvasRef.current;
+    if (!h || !canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    const t = lastDrawRef.current / 1000;
+    const yaw = settledYawRef.current;
+    // CSS pixels to a drawn one
+    const grain = (canvas.clientHeight / (h.camera.top - h.camera.bottom)) * TEXEL;
+    const toward = (p: Ground) => p.x * Math.sin(yaw) + p.z * Math.cos(yaw);
+    const lot = building ? stateRef.current.plan.lots.find((l) => l.file === building) : undefined;
+    const hidden = (at: Ground) => lot !== undefined && toward(lot) > toward(at);
+    /** drawn pixels right of and above the foot of a drawing */
+    const from = (x: number, y: number, z: number) => {
+      const p = new THREE.Vector3(x, y, z).project(h.camera);
+      return {
+        right: (px - (p.x * 0.5 + 0.5) * canvas.clientWidth) / grain,
+        up: ((-p.y * 0.5 + 0.5) * canvas.clientHeight - py) / grain,
+      };
+    };
+    /** a drawing that moves: its foot, when the finger is on its ink */
+    const onSpot = (sp: Handles["animSpots"][number]): Ground | null => {
+      const fi = sp.pick(t);
+      if (fi < 0) return null;
+      const d = sp.drift?.(t);
+      const at = { x: sp.x + (d?.x ?? 0), z: sp.z + (d?.z ?? 0) };
+      const y = sp.y + (d?.y ?? 0);
+      const v = sp.seen?.(yaw, t);
+      if (!v && sp.id === "fireworks") {
+        // sparks are mostly gaps: anywhere in the flower will do
+        const q = from(at.x, y, at.z);
+        return !building && Math.hypot(q.right, q.up - BURST_SIZE / 2) < BURST_SIZE / 2 ? at : null;
+      }
+      const near = ((v?.foot ?? 0) * TEXEL) / Math.sin(ELEVATION);
+      const q = from(at.x + Math.sin(yaw) * near, y + ((v?.lift ?? 0) * TEXEL) / Math.cos(ELEVATION), at.z + Math.cos(yaw) * near);
+      if (hidden(at)) return null;
+      const name = v?.name ?? sp.frames[fi] ?? sp.frames[0];
+      const f = h.spriteFrames[name];
+      const reach = [0, -2, 2];
+      return f && reach.some((a) => reach.some((b) => inked(name, Math.floor(q.right + f.w / 2) + a, Math.floor(f.h - q.up) + b, v?.mirror ?? 0))) ? at : null;
+    };
+    /** something low and small: a finger may land a little above it */
+    const onSmall = (name: string, at: Ground): boolean => {
+      const q = from(at.x, 0, at.z);
+      const f = h.spriteFrames[name];
+      return !hidden(at) && f !== undefined && Math.abs(q.right) < f.w / 2 + 3 && q.up > -4 && q.up < f.h + 6;
+    };
+    return { py, toward, onSpot, onSmall };
+  }, []);
+
+  /** the cinema, the tram or a bursting shell under the finger, and whether
+   *  a building hides it */
+  const pickOuting = useCallback((clientX: number, clientY: number, building: string | null): { id: OutingId; bench?: Ground } | null => {
+    const h = hRef.current;
+    const canvas = canvasRef.current;
+    const under = underFinger(clientX, clientY, building);
+    if (!h || !canvas || !under) return null;
+    const { py } = under;
+    for (const sp of h.animSpots) if (sp.id && under.onSpot(sp)) return { id: sp.id };
+    for (const b of benchesOf(h.trees, ornamentsRef.current)) if (under.onSmall(b.name, b)) return { id: "bench", bench: { x: b.x, z: b.z } };
+    if (h.ground && h.groundMat!.uniforms.uAurora.value > 0 && !building) {
+      // open sky, where the curtains hang: nothing of the island under here
+      const g = groundPoint(clientX, clientY);
+      const u = h.groundMat!.uniforms;
+      const img = (u.uMap.value as THREE.DataTexture).image;
+      const col = g ? Math.floor((g.x - u.uMin.value.x) * u.uInv.value.x * img.width) : -1;
+      const row = g ? Math.floor((g.z - u.uMin.value.y) * u.uInv.value.y * img.height) : -1;
+      const land = col >= 0 && row >= 0 && col < img.width && row < img.height && (img.data as Uint8Array)[row * img.width + col] > 0;
+      if (!land && py < canvas.clientHeight * 0.42) return { id: "aurora" };
+    }
+    return null;
+  }, [groundPoint, underFinger]);
+
+  /** something of yours that may be picked up: the nearest one the finger is on */
+  const pickMovable = useCallback((clientX: number, clientY: number): string | null => {
+    const h = hRef.current;
+    const box = boxUnder(clientX, clientY);
+    const building = box && !box.lot.file.startsWith("__") ? box.lot.file : null;
+    const under = underFinger(clientX, clientY, building);
+    if (!h || !under) return null;
+    let best: { id: string; near: number } | null = null;
+    const take = (id: string, at: Ground) => {
+      const near = under.toward(at);
+      if (!best || near > best.near) best = { id, near };
+    };
+    for (const o of ornamentsRef.current) if (under.onSmall(`orn_${o.id}`, o)) take(o.id, o);
+    for (const sp of h.animSpots) {
+      const id = sp.goods ?? sp.id;
+      if (!id || !h.movables.some((m) => m.id === id)) continue;
+      const at = under.onSpot(sp);
+      if (at) take(id, at);
+    }
+    const id = (best as { id: string } | null)?.id ?? box?.goods ?? null;
+    // not from under you
+    const out = outingRef.current;
+    const foot = id && footOf(id);
+    if (!foot) return null;
+    const on = out && aboard(out) && (out.bench ? Math.hypot(out.bench.x - foot.x, out.bench.z - foot.z) < 0.1 : out.id === id);
+    return on ? null : id;
+  }, [boxUnder, underFinger, footOf]);
+
+  /** a finger that has not moved yet, on something you could pick up */
+  const pressRef = useRef<{ id: string; x: number; y: number; timer: number } | null>(null);
+  const endPress = useCallback(() => {
+    if (pressRef.current) window.clearTimeout(pressRef.current.timer);
+    pressRef.current = null;
+  }, []);
+  useEffect(() => endPress, [endPress]);
+
+  const pickUp = useCallback(() => {
+    const press = pressRef.current;
+    const h = hRef.current;
+    pressRef.current = null;
+    const foot = press && footOf(press.id);
+    const g = press && groundPoint(press.x, press.y);
+    if (!press || !h || !foot || !g) return;
+    dragRef.current = null;
+    // the camera is yours while you carry something
+    panTargetRef.current = null;
+    alongRef.current = false;
+    visitRef.current = null;
+    const others = [...ornamentsRef.current, ...h.movables].filter((o) => o.id !== press.id);
+    const cells = openCells(stateRef.current.plan, [...others, foot]);
+    heldRef.current = {
+      id: press.id,
+      grab: { x: foot.x - g.x, z: foot.z - g.z },
+      finger: { x: press.x, y: press.y },
+      from: { x: press.x, y: press.y },
+      cells, home: foot, at: { ...foot }, goal: foot, cell: null,
+      lift: 0, off: { x: 0, y: 0, z: 0 }, since: null, last: performance.now(),
+    };
+    lightCells(cells, null);
+    onHold?.(press.id);
+    loopRef.current?.();
+  }, [footOf, groundPoint, lightCells, onHold]);
+
+  /** out of your hand: onto the day it is over, or back where it came from */
+  const letGo = useCallback((drop: boolean) => {
+    const held = heldRef.current;
+    if (!held || held.since !== null) return;
+    if (drop) aimHeld();
+    const to = drop ? held.cell : null;
+    held.goal = to ?? held.home;
+    held.since = performance.now();
+    lightCells(null, null);
+    onHold?.(null);
+    if (to) onMove?.(held.id, to.x, to.z);
+    loopRef.current?.();
+  }, [aimHeld, lightCells, onHold, onMove]);
+
+  /** off you go: from wherever you are standing, if you are free to */
+  const startOuting = useCallback((id: OutingId, bench?: { x: number; z: number }) => {
+    const h = hRef.current;
+    const you = h?.creatures.find((c) => c.kind === "you");
+    const spot = bench ?? (id === "balloon" ? h?.landing : h?.animSpots.find((s) => s.id === id));
+    if (!h || !you || (!spot && id !== "aurora")) return;
+    const { plan: pl } = stateRef.current;
+    const t = lastDrawRef.current / 1000;
+    const off = offsetRef.current.get(you.key);
+    const p = poseAt(you, pl, t + (shiftRef.current.get(you.key) ?? 0));
+    const from = you.stand ? { ...you.stand } : { x: p.x + (off?.x ?? 0), z: p.z + (off?.z ?? 0) };
+    const seat = cinemaSeat(settledYawRef.current);
+    const yaw = settledYawRef.current;
+    const goal = !spot
+      ? { x: from.x - Math.sin(yaw) * 9, z: from.z - Math.cos(yaw) * 9 } // up the screen: that is where it hangs
+      : id === "cinema" ? { x: spot.x + seat.x, z: spot.z + 1.6 }
+      : id === "carousel" ? { x: spot.x + Math.sin(yaw) * 1.4, z: spot.z + Math.cos(yaw) * 1.4 }
+      : id === "rocket" ? { x: spot.x + Math.sin(yaw) * 1.1, z: spot.z + Math.cos(yaw) * 1.1 }
+      : id === "ferris" || id === "balloon" ? { x: spot.x + Math.sin(yaw) * 1.3, z: spot.z + Math.cos(yaw) * 1.3 }
+      : id === "observatory" ? { x: spot.x - 0.4, z: spot.z + 1.7 }
+      : id === "bench" ? { x: spot.x, z: spot.z - 0.7 } // from the pavement
+      : { x: spot.x, z: spot.z };
+    const things = [...h.trees, ...h.animSpots, ...ornamentsRef.current];
+    const o: Outing = { ...setOut(id, pl, things, from, goal, t), ...(bench && { bench }) };
+    outingRef.current = o;
+    you.stand = from;
+    setOffRef.current = true;
+    leaveAtRef.current = null;
+    offsetRef.current.delete(you.key);
+    alongRef.current = true;
+    if (!overhead(id)) {
+      // the camera waits for you there
+      const to = o.path[o.path.length - 1] ?? goal;
+      const look = id === "tram" || !spot ? to : spot;
+      // the stars are up: leave room for them over the dome
+      const lift = id === "observatory" ? 4.5 : 0;
+      panTargetRef.current = {
+        x: look.x - Math.sin(yaw) * lift - centerRef.current.x,
+        z: look.z - Math.cos(yaw) * lift - centerRef.current.z,
+      };
+      if (viewRef.current > VIEW_DEFAULT * 1.05) {
+        viewGoalRef.current = null;
+        overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 1100 };
+      }
+    }
+    loopRef.current?.();
+  }, []);
+
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
     if (event.isPrimary) {
       // the first finger down: whatever an earlier touch left behind is stale
@@ -3719,6 +4137,12 @@ export function City3D({
       gestureRef.current = false;
     }
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (heldRef.current && heldRef.current.since === null) {
+      letGo(false); // a second finger: never mind
+      gestureRef.current = true;
+      return;
+    }
+    endPress();
     if (pointersRef.current.size === 2) {
       // second finger: switch from drag to pinch-zoom
       if (encRef.current) encRef.current.viewBack = null;
@@ -3747,10 +4171,14 @@ export function City3D({
       px: panRef.current.x,
       pz: panRef.current.z,
     };
+    if (onMove && event.button === 0 && !event.shiftKey && !heldRef.current && !overtureStopRef.current && !overtureHoldRef.current && !wonderRef.current && !encRef.current) {
+      const id = pickMovable(event.clientX, event.clientY);
+      if (id) pressRef.current = { id, x: event.clientX, y: event.clientY, timer: window.setTimeout(pickUp, HOLD_MS) };
+    }
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {}
-  }, []);
+  }, [endPress, letGo, onMove, pickMovable, pickUp]);
 
   const onPointerMove = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -3758,6 +4186,18 @@ export function City3D({
       if (tracked) {
         tracked.x = event.clientX;
         tracked.y = event.clientY;
+      }
+      if (heldRef.current && heldRef.current.since === null) {
+        if (event.isPrimary) heldRef.current.finger = { x: event.clientX, y: event.clientY };
+        loop();
+        return;
+      }
+      const press = pressRef.current;
+      if (press && event.isPrimary) {
+        // a resting finger is never quite still
+        if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= HOLD_SLIP) return;
+        endPress();
+        if (dragRef.current) Object.assign(dragRef.current, { x: event.clientX, y: event.clientY, moved: true });
       }
       if (pinchRef.current && pointersRef.current.size >= 2) {
         const [a, b] = [...pointersRef.current.values()];
@@ -3835,164 +4275,18 @@ export function City3D({
         onHover(hit, event.clientX, event.clientY);
       }
     },
-    [loop, onHover, raycast, clampView, turnTo],
+    [loop, onHover, raycast, clampView, turnTo, endPress],
   );
-
-  /** nearest resident within tap radius, in screen space — sprite quads
-   *  are sized in the vertex shader, so CPU raycasts can't see them */
-  const pickCreature = useCallback(
-    (clientX: number, clientY: number) => {
-      const h = hRef.current;
-      const canvas = canvasRef.current;
-      if (!h || !canvas) return null;
-      const rect = canvas.getBoundingClientRect();
-      const px = clientX - rect.left;
-      const py = clientY - rect.top;
-      const radius = window.matchMedia("(pointer: coarse)").matches ? 30 : 22;
-      let best: { key: string; kind: string; seed: number; x: number; y: number } | null = null;
-      let bestD = radius;
-      for (const c of h.creatures) {
-        if (c.kind === "bird") continue; // you can't greet a courier ship
-        // aboard something you are not standing where your feet are
-        if (c.kind === "you" && outingRef.current && aboard(outingRef.current)) continue;
-        const pos = projectCreature(c.key, lastDrawRef.current);
-        if (!pos) continue;
-        const d = Math.hypot(pos.x - px, pos.y - py + 8); // aim at the body
-        if (d < bestD) {
-          bestD = d;
-          best = { key: c.key, kind: c.kind, seed: c.seed, x: pos.x, y: pos.y };
-        }
-      }
-      return best;
-    },
-    [projectCreature],
-  );
-
-  const groundPoint = useCallback((clientX: number, clientY: number): { x: number; z: number } | null => {
-    const h = hRef.current;
-    const canvas = canvasRef.current;
-    if (!h || !h.ground || !canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    const ndc = new THREE.Vector2(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    const caster = new THREE.Raycaster();
-    caster.setFromCamera(ndc, h.camera);
-    const hit = caster.intersectObject(h.ground, false)[0];
-    return hit ? { x: hit.point.x, z: hit.point.z } : null;
-  }, []);
-
-  /** the cinema, the tram or a bursting shell under the finger, and whether
-   *  a building hides it */
-  const pickOuting = useCallback((clientX: number, clientY: number, building: string | null): { id: OutingId; bench?: { x: number; z: number } } | null => {
-    const h = hRef.current;
-    const canvas = canvasRef.current;
-    if (!h || !canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    const px = clientX - rect.left;
-    const py = clientY - rect.top;
-    const t = lastDrawRef.current / 1000;
-    const yaw = settledYawRef.current;
-    // CSS pixels to a drawn one
-    const grain = (canvas.clientHeight / (h.camera.top - h.camera.bottom)) * TEXEL;
-    const toward = (p: { x: number; z: number }) => p.x * Math.sin(yaw) + p.z * Math.cos(yaw);
-    const lot = building ? stateRef.current.plan.lots.find((l) => l.file === building) : undefined;
-    for (const sp of h.animSpots) {
-      if (!sp.id) continue;
-      const fi = sp.pick(t);
-      if (fi < 0) continue;
-      const d = sp.drift?.(t);
-      const at = { x: sp.x + (d?.x ?? 0), z: sp.z + (d?.z ?? 0) };
-      const v = sp.seen?.(yaw, t);
-      const near = ((v?.foot ?? 0) * TEXEL) / Math.sin(ELEVATION);
-      const p = new THREE.Vector3(at.x + Math.sin(yaw) * near, sp.y + (d?.y ?? 0) + ((v?.lift ?? 0) * TEXEL) / Math.cos(ELEVATION), at.z + Math.cos(yaw) * near).project(h.camera);
-      const right = (px - (p.x * 0.5 + 0.5) * canvas.clientWidth) / grain;
-      const up = ((-p.y * 0.5 + 0.5) * canvas.clientHeight - py) / grain;
-      if (!v) {
-        // sparks are mostly gaps: anywhere in the flower will do
-        if (!building && Math.hypot(right, up - BURST_SIZE / 2) < BURST_SIZE / 2) return { id: sp.id };
-        continue;
-      }
-      if (lot && toward(lot) > toward(at)) continue;
-      const f = h.spriteFrames[v.name];
-      const reach = [0, -2, 2];
-      if (f && reach.some((a) => reach.some((b) => inked(v.name, Math.floor(right + f.w / 2) + a, Math.floor(f.h - up) + b, v.mirror))))
-        return { id: sp.id };
-    }
-    for (const b of benchesOf(h.trees, ornamentsRef.current)) {
-      const p = new THREE.Vector3(b.x, 0, b.z).project(h.camera);
-      const right = (px - (p.x * 0.5 + 0.5) * canvas.clientWidth) / grain;
-      const up = ((-p.y * 0.5 + 0.5) * canvas.clientHeight - py) / grain;
-      if (lot && toward(lot) > toward(b)) continue;
-      const f = h.spriteFrames[b.name];
-      // low and small: a finger may land a little above it
-      if (f && Math.abs(right) < f.w / 2 + 3 && up > -4 && up < f.h + 6) return { id: "bench", bench: { x: b.x, z: b.z } };
-    }
-    if (h.ground && h.groundMat!.uniforms.uAurora.value > 0 && !building) {
-      // open sky, where the curtains hang: nothing of the island under here
-      const g = groundPoint(clientX, clientY);
-      const u = h.groundMat!.uniforms;
-      const img = (u.uMap.value as THREE.DataTexture).image;
-      const col = g ? Math.floor((g.x - u.uMin.value.x) * u.uInv.value.x * img.width) : -1;
-      const row = g ? Math.floor((g.z - u.uMin.value.y) * u.uInv.value.y * img.height) : -1;
-      const land = col >= 0 && row >= 0 && col < img.width && row < img.height && (img.data as Uint8Array)[row * img.width + col] > 0;
-      if (!land && py < canvas.clientHeight * 0.42) return { id: "aurora" };
-    }
-    return null;
-  }, [groundPoint]);
-
-  /** off you go: from wherever you are standing, if you are free to */
-  const startOuting = useCallback((id: OutingId, bench?: { x: number; z: number }) => {
-    const h = hRef.current;
-    const you = h?.creatures.find((c) => c.kind === "you");
-    const spot = bench ?? (id === "balloon" ? h?.landing : h?.animSpots.find((s) => s.id === id));
-    if (!h || !you || (!spot && id !== "aurora")) return;
-    const { plan: pl } = stateRef.current;
-    const t = lastDrawRef.current / 1000;
-    const off = offsetRef.current.get(you.key);
-    const p = poseAt(you, pl, t + (shiftRef.current.get(you.key) ?? 0));
-    const from = you.stand ? { ...you.stand } : { x: p.x + (off?.x ?? 0), z: p.z + (off?.z ?? 0) };
-    const seat = cinemaSeat(settledYawRef.current);
-    const yaw = settledYawRef.current;
-    const goal = !spot
-      ? { x: from.x - Math.sin(yaw) * 9, z: from.z - Math.cos(yaw) * 9 } // up the screen: that is where it hangs
-      : id === "cinema" ? { x: spot.x + seat.x, z: spot.z + 1.6 }
-      : id === "carousel" ? { x: spot.x + Math.sin(yaw) * 1.4, z: spot.z + Math.cos(yaw) * 1.4 }
-      : id === "rocket" ? { x: spot.x + Math.sin(yaw) * 1.1, z: spot.z + Math.cos(yaw) * 1.1 }
-      : id === "ferris" || id === "balloon" ? { x: spot.x + Math.sin(yaw) * 1.3, z: spot.z + Math.cos(yaw) * 1.3 }
-      : id === "observatory" ? { x: spot.x - 0.4, z: spot.z + 1.7 }
-      : id === "bench" ? { x: spot.x, z: spot.z - 0.7 } // from the pavement
-      : { x: spot.x, z: spot.z };
-    const things = [...h.trees, ...h.animSpots, ...ornamentsRef.current];
-    const o: Outing = { ...setOut(id, pl, things, from, goal, t), ...(bench && { bench }) };
-    outingRef.current = o;
-    you.stand = from;
-    setOffRef.current = true;
-    leaveAtRef.current = null;
-    offsetRef.current.delete(you.key);
-    alongRef.current = true;
-    if (!overhead(id)) {
-      // the camera waits for you there
-      const to = o.path[o.path.length - 1] ?? goal;
-      const look = id === "tram" || !spot ? to : spot;
-      // the stars are up: leave room for them over the dome
-      const lift = id === "observatory" ? 4.5 : 0;
-      panTargetRef.current = {
-        x: look.x - Math.sin(yaw) * lift - centerRef.current.x,
-        z: look.z - Math.cos(yaw) * lift - centerRef.current.z,
-      };
-      if (viewRef.current > VIEW_DEFAULT * 1.05) {
-        viewGoalRef.current = null;
-        overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 1100 };
-      }
-    }
-    loopRef.current?.();
-  }, []);
 
   const onPointerUp = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
       pointersRef.current.delete(event.pointerId);
+      endPress();
+      if (heldRef.current && heldRef.current.since === null) {
+        heldRef.current.finger = { x: event.clientX, y: event.clientY };
+        letGo(true);
+        return;
+      }
       if (pointersRef.current.size < 2 && pinchRef.current) {
         pinchRef.current = null;
         scheduleViewSnap();
@@ -4082,7 +4376,7 @@ export function City3D({
         if (g) onGroundTap(g.x, g.z);
       }
     },
-    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, onBillboardTap, pickOuting, startOuting, onOutingTap],
+    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, onBillboardTap, pickOuting, startOuting, onOutingTap, endPress, letGo],
   );
 
   /** pan in camera-relative screen axes → world */
@@ -4151,6 +4445,8 @@ export function City3D({
      counted as a tap on the ground, and called off the walk to a neighbour */
   const onPointerLeave = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
     pointersRef.current.delete(event.pointerId);
+    endPress();
+    letGo(false);
     if (pointersRef.current.size < 2 && pinchRef.current) {
       pinchRef.current = null;
       scheduleViewSnap();
@@ -4163,7 +4459,7 @@ export function City3D({
       hoverRef.current = null;
       onHover(null, 0, 0);
     }
-  }, [onHover, scheduleViewSnap]);
+  }, [onHover, scheduleViewSnap, endPress, letGo]);
 
   return (
     <canvas
@@ -4179,6 +4475,10 @@ export function City3D({
       onPointerCancel={onPointerLeave}
       onPointerLeave={onPointerLeave}
       onWheel={onWheel}
+      onContextMenu={(event) => {
+        // a long press is ours, not the browser's
+        if (pressRef.current || heldRef.current) event.preventDefault();
+      }}
       aria-label={ariaLabel ?? "Your city of notes"}
       role="img"
     />

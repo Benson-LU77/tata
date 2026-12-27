@@ -201,6 +201,7 @@ export default function Home() {
   const [swApply, setSwApply] = useState<(() => void) | null>(null);
   const [touchPick, setTouchPick] = useState<string | null>(null);
   const [moveMode, setMoveMode] = useState<string | null>(null);
+  const [held, setHeld] = useState(false);
   const [idOpen, setIdOpen] = useState(false);
   const [dexPick, setDexPick] = useState<string | null>(null);
   const [neighbourPick, setNeighbourPick] = useState<string | null>(null);
@@ -1847,19 +1848,20 @@ export default function Home() {
   const ornaments = useMemo(() => {
     const out: { id: string; x: number; z: number }[] = [];
     if (cityPlan.blocks.length === 0) return out;
+    // everyone's own stretch of kerb, kept even while the thing stands
+    // elsewhere: moving one must not set the rest sliding along
+    const homes: { x: number; z: number }[] = [];
     for (const item of CATALOG) {
       if (!item.daily || !game.owned.includes(item.id)) continue;
       if ((game.stashed ?? []).includes(item.id)) continue;
       const forced = placements[item.id];
-      if (forced) {
-        out.push({ id: item.id, ...forced });
-        continue;
-      }
       // the sample city dresses the street its opening is staged on
       const staged = isDemoCity ? DEMO_STREET[item.id] : undefined;
       if (staged !== undefined) {
         const front = cityPlan.blocks[cityPlan.blocks.length - 1];
-        out.push({ id: item.id, x: front.x + staged, z: front.z + 18 + 1.6 });
+        const own = { x: front.x + staged, z: front.z + 18 + 1.6 };
+        homes.push(own);
+        out.push({ id: item.id, ...(forced ?? own) });
         continue;
       }
       const h = hash32("orn:" + item.id);
@@ -1870,12 +1872,13 @@ export default function Home() {
       let spot = { x: b.x + 2 + home, z: b.z + 18 + 1.6 };
       for (let i = 0; i < 34; i += 1) {
         const at = { x: b.x + 2 + ((home + i) % 17), z: i < 17 ? b.z + 18 + 1.6 : b.z - 1.6 };
-        if (out.every((o) => Math.abs(o.z - at.z) > 1 || Math.abs(o.x - at.x) >= 2.4)) {
+        if (homes.every((o) => Math.abs(o.z - at.z) > 1 || Math.abs(o.x - at.x) >= 2.4)) {
           spot = at;
           break;
         }
       }
-      out.push({ id: item.id, ...spot });
+      homes.push(spot);
+      out.push({ id: item.id, ...(forced ?? spot) });
     }
     return out;
   }, [game.owned, game.stashed, placements, cityPlan.blocks, isDemoCity]);
@@ -1914,6 +1917,39 @@ export default function Home() {
     return () => window.clearTimeout(timer);
   }, [game.placedAt, metrics, t]);
 
+  /** set one of your things down on a day; a written one says no */
+  const placeOn = useCallback((id: string, x: number, z: number): boolean => {
+    const CELL = 3;
+    const block = cityPlan.blocks.find(
+      (b) => x >= b.x && x < b.x + 7 * CELL && z >= b.z && z < b.z + 6 * CELL,
+    );
+    if (!block) return false;
+    const col = Math.floor((x - block.x) / CELL);
+    const row = Math.floor((z - block.z) / CELL);
+    const date = dateAtCell(block.month, col, row);
+    if (date !== null && metrics.some((m) => m.date === date)) {
+      setMoveToast(t("move.blocked"));
+      window.setTimeout(() => setMoveToast(null), 3200);
+      return false;
+    }
+    hum().settle();
+    setGame((prev) => {
+      const next: GameState = {
+        ...prev,
+        placedAt: { ...(prev.placedAt ?? {}), [id]: { month: block.month, col, row } },
+        updatedAt: Date.now(),
+      };
+      if (!demoRef.current) void saveGameState(next, clientRef.current);
+      return next;
+    });
+    return true;
+  }, [cityPlan.blocks, metrics, hum, t]);
+
+  const onHold = useCallback((id: string | null) => {
+    if (id) hum().click();
+    setHeld(id !== null);
+  }, [hum]);
+
   const onGroundTap = useCallback(
     (x: number, z: number) => {
       // a notice — or the guide's tour — goes away at a touch of the
@@ -1949,23 +1985,7 @@ export default function Home() {
       const row = Math.floor((z - block.z) / CELL);
       const date = dateAtCell(block.month, col, row);
       if (moveMode) {
-        if (date !== null && metrics.some((m) => m.date === date)) {
-          setMoveToast(t("move.blocked"));
-          window.setTimeout(() => setMoveToast(null), 3200);
-          return;
-        }
-        const id2 = moveMode;
-        hum().settle();
-        setMoveMode(null);
-        setGame((prev) => {
-          const next: GameState = {
-            ...prev,
-            placedAt: { ...(prev.placedAt ?? {}), [id2]: { month: block.month, col, row } },
-            updatedAt: Date.now(),
-          };
-          if (!demoRef.current) void saveGameState(next, clientRef.current);
-          return next;
-        });
+        if (placeOn(moveMode, x, z)) setMoveMode(null);
         return;
       }
       if (!date || !today || date > today) return; // the future stays empty
@@ -1987,7 +2007,7 @@ export default function Home() {
       hum().click();
       openWrite(file);
     },
-    [cityPlan.blocks, metrics, today, openWrite, hum, encounterKey, clearEncounterTimers, advanceEncounter, bubble, moveMode, touchPick, t],
+    [cityPlan.blocks, metrics, today, openWrite, hum, encounterKey, clearEncounterTimers, advanceEncounter, bubble, moveMode, touchPick, placeOn],
   );
 
 
@@ -2246,6 +2266,9 @@ export default function Home() {
             }}
             onCreatureTap={onCreatureTap}
             onGroundTap={onGroundTap}
+            onHold={onHold}
+            // the sample city keeps nothing, and a talk or a page has your hands
+            onMove={isDemoCity || encounterKey || writeOpen || moveMode || replayOn ? undefined : placeOn}
             onOutingTap={() => {
               // the page, a talk, a notice or a move in progress comes first
               if (writeOpenRef.current || encounterKey || bubble || moveMode) return false;
@@ -2279,6 +2302,11 @@ export default function Home() {
         {worksToast && (
           <div className="levelup-toast" role="status">
             {t("works.done.toast")}
+          </div>
+        )}
+        {held && (
+          <div className="move-banner" role="status">
+            <span>{t("move.hold")}</span>
           </div>
         )}
         {moveMode && (

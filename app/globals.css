@@ -115,6 +115,8 @@ html, body {
   height: 100%;
   display: block;
   touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
   image-rendering: pixelated;
 }
 
