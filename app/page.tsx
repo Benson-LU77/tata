@@ -93,6 +93,9 @@ export default function Home() {
   const [canFullscreen, setCanFullscreen] = useState(true);
   const [humOn, setHumOn] = useState(false);
   const [chimeOn, setChimeOn] = useState(true);
+  /* the first look into the vault is back: from here on, no pages means no
+     pages, not "still reading" */
+  const [looked, setLooked] = useState(false);
   const [synced, setSynced] = useState<"live" | "cached" | "local">("local");
   const [gl3d, setGl3d] = useState(true);
   const [shopOpen, setShopOpen] = useState(false);
@@ -118,7 +121,7 @@ export default function Home() {
   const [goMonth, setGoMonth] = useState<{ x: number; z: number; n: number } | null>(null);
   const [requestSetup, setRequestSetup] = useState(0);
   const [zen, setZen] = useState(false);
-  const [ceremony, setCeremony] = useState<{ file: string; n: number } | null>(null);
+  const [ceremony, setCeremony] = useState<{ file: string; n: number; from?: number } | null>(null);
   const [dexOpen, setDexOpen] = useState(false);
   const [mirrorOpen, setMirrorOpen] = useState(false);
   const [monthListOpen, setMonthListOpen] = useState(false);
@@ -406,8 +409,10 @@ export default function Home() {
       void loadCityMetrics(client, (fresh) => {
         setMetrics(fresh);
         setSynced("live");
+        setLooked(true);
       }).then((quick) => {
         setMetrics((prev) => (prev.length > 0 ? prev : quick));
+        if (!client) setLooked(true);
         setSynced(client ? "cached" : "local");
       });
       // game state heals from the vault copy when connected
@@ -423,14 +428,22 @@ export default function Home() {
     const d = new Date(nowTs);
     return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   }, [nowTs]);
+  const today = useMemo(() => {
+    if (!nowTs) return "";
+    const d = new Date(nowTs);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }, [nowTs]);
   const cityPlan = useMemo(
     () =>
       planCity(
         replayDate ? metrics.filter((m) => m.date <= replayDate) : metrics,
         dayTs,
         ARCH_PINS,
+        // the sample city has no tonight of its own, and nor does a replay
+        looked && !isDemoCity && !replayDate ? today || undefined : undefined,
       ),
-    [metrics, dayTs, replayDate],
+    [metrics, dayTs, replayDate, looked, isDemoCity, today],
   );
   useEffect(() => {
     const pins = ARCH_PINS;
@@ -452,12 +465,6 @@ export default function Home() {
 
   /* ---------- watts & the depot ---------- */
 
-  const today = useMemo(() => {
-    if (!nowTs) return "";
-    const d = new Date(nowTs);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  }, [nowTs]);
   useEffect(() => {
     metricsRef.current = metrics;
   }, [metrics]);
@@ -1521,6 +1528,7 @@ export default function Home() {
 
   /** how long each page is — the archive says so beside its date */
   const wordsByFile = useMemo(() => new Map(metrics.map((m) => [m.file, m.words])), [metrics]);
+  const leadsByFile = useMemo(() => new Map(metrics.map((m) => [m.file, m.lead ?? ""])), [metrics]);
 
   /* the star was tapped: the compass takes centre stage and the guide
      names each of its points in turn — the show runs itself, and only
@@ -1764,7 +1772,8 @@ export default function Home() {
     if (!introDone) return;
     if (window.localStorage.getItem("tata.firstpage") !== "1") return;
     window.localStorage.removeItem("tata.firstpage");
-    const id = window.setTimeout(() => openWrite(), 500);
+    // long enough to see whose land this is
+    const id = window.setTimeout(() => openWrite(), 2200);
     return () => window.clearTimeout(id);
   }, [introDone, openWrite]);
 
@@ -1918,7 +1927,7 @@ export default function Home() {
             : `${date}.md`; // backfill: a page for a day that stayed dark
       // on touch, nothing bursts open from a graze — a chip names the
       // page first, and only a second, meant tap unfolds the notebook
-      if (window.matchMedia("(pointer: coarse)").matches && touchPick !== file) {
+      if (metrics.length > 0 && window.matchMedia("(pointer: coarse)").matches && touchPick !== file) {
         hum().click();
         setTouchPick(file);
         return;
@@ -1938,9 +1947,21 @@ export default function Home() {
     setRequestOpen(null);
   }, []);
 
+  /** what each page came to by its last keystroke: the city redraws only when
+   *  a storey changes, so the exact count and first line wait here */
+  const latestRef = useRef(new Map<string, { words: number; lead: string }>());
+  /** how tall each page stood when the book was opened on it */
+  const openedAtRef = useRef(new Map<string, number>());
+  const firstPageRef = useRef(false);
+
   /** live growth: the building breathes while you type */
-  const onWords = useCallback((file: string, words: number) => {
+  const onWords = useCallback((file: string, words: number, lead: string) => {
     const now = Date.now();
+    latestRef.current.set(file, { words, lead });
+    if (!openedAtRef.current.has(file)) {
+      const before = metricsRef.current.find((m) => m.file === file);
+      openedAtRef.current.set(file, before ? floorsOf(before.words) : 0);
+    }
     if (now - wordsThrottleRef.current < 300) return;
     wordsThrottleRef.current = now;
     setMetrics((prev) => {
@@ -1951,7 +1972,7 @@ export default function Home() {
         next[index] = { ...next[index], words, mtime: now };
         return next;
       }
-      return [...prev, { file, date: dateOf(file, now), words, mtime: now }];
+      return [...prev, { file, date: dateOf(file, now), words, mtime: now, lead }];
     });
     setFocusFile(file);
   }, []);
@@ -1960,6 +1981,28 @@ export default function Home() {
      amber — once per day, so the ritual stays a ritual */
   const putAwayDayRef = useRef("");
   const onPutAway = useCallback((file: string | null) => {
+    const latest = new Map(latestRef.current);
+    const from = file ? openedAtRef.current.get(file) : undefined;
+    latestRef.current.clear();
+    openedAtRef.current.clear();
+    if (latest.size > 0) {
+      setMetrics((prev) => prev.map((m) => (latest.has(m.file) ? { ...m, ...latest.get(m.file) } : m)));
+    }
+    const first = firstPageRef.current;
+    firstPageRef.current = false;
+    if (first) {
+      setFoundToast(true);
+      window.setTimeout(() => setFoundToast(false), 7000);
+    }
+    // on a phone the book covers the street, so nobody saw it go up: it
+    // rises now. Where the city was in view all along, only the first does
+    const covered = window.matchMedia("(max-width: 900px)").matches;
+    if (file && from !== undefined && (covered || first) && floorsOf(latest.get(file)?.words ?? 0) > from) {
+      putAwayDayRef.current = new Date().toISOString().slice(0, 10);
+      hum().settle();
+      setCeremony({ file, n: Date.now(), from });
+      return;
+    }
     const day = new Date().toISOString().slice(0, 10);
     if (putAwayDayRef.current === day) return;
     putAwayDayRef.current = day;
@@ -1975,15 +2018,17 @@ export default function Home() {
         setCeremony({ file, n: Date.now() });
         setMetrics((prev) => {
           if (prev.filter((m) => !m.file.startsWith("__")).length === 1) {
-            setFoundToast(true);
-            window.setTimeout(() => setFoundToast(false), 7000);
+            firstPageRef.current = true; // said when the book closes, not behind it
           }
           return prev;
         });
       }
       setMetrics((prev) => {
         const m = prev.find((x) => x.file === file);
-        if (m) void cityCache.put({ file: m.file, date: m.date, words: m.words, mtime: Date.now() });
+        if (m) {
+          const { words, lead } = { ...m, ...latestRef.current.get(file) };
+          void cityCache.put({ file: m.file, date: m.date, words, lead, mtime: Date.now() });
+        }
         return prev;
       });
     },
@@ -2240,8 +2285,9 @@ export default function Home() {
           </div>
         )}
         {foundToast && (
-          <div className="levelup-toast" role="status">
+          <div className="levelup-toast found-toast" role="status">
             {t("found.toast")}
+            <small>{t("found.next")}</small>
           </div>
         )}
         {swApply && !writeOpen && (
@@ -2290,10 +2336,10 @@ export default function Home() {
             {hover.file === "__billboard__" ? t("board.name") : displayFile(hover.file).replace(/\.md$/, "")}
           </div>
         )}
-        {empty && introDone && !welcomeOpen && (
+        {empty && looked && introDone && !welcomeOpen && !writeOpen && (
           <button type="button" className="city-first" onClick={() => openWrite()}>
-            <span className="first-foundation" aria-hidden="true" />
-            {t("city.first")}
+            <span>{t("city.first")}</span>
+            <b>{t("welcome.write")}</b>
           </button>
         )}
 
@@ -2793,6 +2839,7 @@ export default function Home() {
         onConnected={onConnected}
         cityLive={synced === "live"}
         onWords={onWords}
+        leads={leadsByFile}
         onSaved={onSaved}
         onActiveFile={setFocusFile}
         t={t}

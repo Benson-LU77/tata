@@ -20,6 +20,7 @@ import { loadConfig } from "../lib/obsidian";
 import { migrateLegacyDraft } from "../lib/drafts";
 import { countWords, displayFile } from "../lib/city/metrics";
 import { ARCHIVE_PX, STAR_PAL } from "../lib/game/star";
+import { TOOL_PAL, TOOL_PX } from "../lib/game/icons";
 import { PixelIcon } from "./pixel-icon";
 import { floorsOf } from "../lib/city/plan";
 import { wordWatts } from "../lib/game/watts";
@@ -118,6 +119,7 @@ export function NotesPanel({
   onPutAway,
   requestArchive,
   words,
+  leads,
   t,
 }: {
   open: boolean;
@@ -148,7 +150,7 @@ export function NotesPanel({
   /** the page-level sync state — when the city reconnects, so do we */
   cityLive?: boolean;
   /** live word count while typing — feeds the city */
-  onWords: (file: string, words: number) => void;
+  onWords: (file: string, words: number, lead: string) => void;
   /** a save landed in the vault; isNew = the structure just settled */
   onSaved: (file: string, isNew: boolean) => void;
   onActiveFile: (file: string | null) => void;
@@ -158,6 +160,8 @@ export function NotesPanel({
   requestArchive?: number;
   /** words per page, by vault path */
   words?: ReadonlyMap<string, number>;
+  /** the opening words of each page, by vault path */
+  leads?: ReadonlyMap<string, string>;
   t: (key: string) => string;
 }) {
   const [view, setView] = useState<View>("edit");
@@ -652,6 +656,9 @@ export function NotesPanel({
             ? t("notes.status.loading")
             : "";
 
+  /* the page's own hour is not a word: a page nobody has touched counts none */
+  const written = countWords(content);
+
   const shownError = error ?? (snap.errorKey ? t(snap.errorKey) : null);
 
   /* past days are the record, not the draft: sealed here, editable only
@@ -906,8 +913,11 @@ export function NotesPanel({
                           void openNote(f);
                         }}
                       >
-                        <span>{prettyName(f, lang)}</span>
-                        {(words?.get(f) ?? 0) > 0 && <small>{words?.get(f)}{t("archive.words")}</small>}
+                        <span className="archive-day">
+                          <span>{prettyName(f, lang)}</span>
+                          {(words?.get(f) ?? 0) > 0 && <small>{words?.get(f)}{t("archive.words")}</small>}
+                        </span>
+                        {leads?.get(f) && <span className="archive-lead">{leads.get(f)}</span>}
                       </button>
                     ))}
                 </div>
@@ -1013,8 +1023,8 @@ export function NotesPanel({
             <span className="bar-side">
               <em>
                 {(() => {
-                  const w = countWords(content);
-                  if (w <= 0) return statusLabel;
+                  if (written <= 0) return t("notes.blank");
+                  const w = written;
                   // the exact price of the next floor, spelled out
                   const f = floorsOf(w);
                   let need = 0;
@@ -1024,12 +1034,9 @@ export function NotesPanel({
                       break;
                     }
                   }
-                  const tonight = Math.floor(Math.min(105, wordWatts(w)) + 28);
                   return [
                     `${w}${t("notes.wordunit")}`,
-                    need > 0 ? `${t("notes.floor.pre")}${need}${t("notes.floor.post")}` : "",
-                    `${t("notes.tonight")}${tonight}W`,
-                    statusLabel,
+                    need > 0 && !sealed ? `${t("notes.floor.pre")}${need}${t("notes.floor.post")}` : "",
                   ]
                     .filter(Boolean)
                     .join(" · ");
@@ -1062,14 +1069,14 @@ export function NotesPanel({
               onClick={() => editorRef.current?.toggle("list")}
               aria-label={t("notes.tool.list")}
             >
-              •–
+              <PixelIcon rows={TOOL_PX.list} dot={1} pal={TOOL_PAL} />
             </button>
             <button
               type="button"
               onClick={() => editorRef.current?.toggle("todo")}
               aria-label={t("notes.tool.todo")}
             >
-              ☑
+              <PixelIcon rows={TOOL_PX.todo} dot={1} pal={TOOL_PAL} />
             </button>
             {onPin && (
               <button
@@ -1078,7 +1085,7 @@ export function NotesPanel({
                 aria-label={t("notes.tool.pin")}
                 title={t("notes.tool.pin")}
               >
-                {t("notes.tool.pin.icon")}
+                <PixelIcon rows={TOOL_PX.pin} dot={1} pal={TOOL_PAL} />
               </button>
             )}
             <button
@@ -1086,13 +1093,34 @@ export function NotesPanel({
               onClick={() => editorRef.current?.toggle("heading")}
               aria-label={t("notes.tool.heading")}
             >
-              H
+              <PixelIcon rows={TOOL_PX.heading} dot={1} pal={TOOL_PAL} />
             </button>
-            <span className="tools-hint">{t("notes.tool.hint")}</span>
-            <span className="tools-gap" />
             <button type="button" onClick={cycleFontSize} aria-label={t("notes.tool.size")}>
-              aA
+              <PixelIcon rows={TOOL_PX.size} dot={1} pal={TOOL_PAL} />
             </button>
+            {/* one line does both jobs: how to begin, then what it is worth */}
+            <span className="tools-hint">
+              {written <= 0
+                ? t("notes.tool.hint")
+                : [statusLabel, sealed ? "" : `${t("notes.tonight")}${Math.floor(Math.min(105, wordWatts(written)) + 28)}W`]
+                    .filter(Boolean)
+                    .join(" · ")}
+            </span>
+            {/* in the shell there is exactly one place pages can live, so the
+                vault button only appears where there is a choice to make —
+                or a folder grant to repair */}
+            {notebookSkin && (!nativeAvailable() || FOLDER_PICKING_SHIPPED || needsPermission) && (
+              <button
+                type="button"
+                className="page-gear"
+                disabled={lockAll}
+                onClick={() => setView("setup")}
+                aria-label={t("notes.settings.aria")}
+                title={t("notes.vault.title")}
+              >
+                <PixelIcon rows={TOOL_PX.gear} dot={1} pal={TOOL_PAL} />
+              </button>
+            )}
           </div>
           {backlinks && backlinks.length > 0 && (
             <div className="notes-backlinks">
@@ -1115,21 +1143,6 @@ export function NotesPanel({
             </em>
           )}
           {shownError && view === "edit" && <p className="notes-error">{shownError}</p>}
-          {/* in the shell there is exactly one place pages can live, so the
-              vault button only appears where there is a choice to make —
-              or a folder grant to repair */}
-          {notebookSkin &&
-            (!nativeAvailable() || FOLDER_PICKING_SHIPPED || needsPermission) && (
-            <button
-              type="button"
-              className="page-gear"
-              disabled={lockAll}
-              onClick={() => setView("setup")}
-              aria-label={t("notes.settings.aria")}
-            >
-              ⚙ {t("notes.vault.title")}
-            </button>
-          )}
           {!connected && (
             <button
               type="button"

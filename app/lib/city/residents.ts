@@ -27,6 +27,8 @@ export type Creature = {
   block: number;
   /** which way round the block, where that isn't left to the seed */
   clockwise?: boolean;
+  /** stands here, looking at something, and does not walk the round */
+  stand?: { x: number; z: number };
 };
 
 export type Pose = {
@@ -64,7 +66,13 @@ export function creaturesFor(
   noteCount: number,
   extras: CreatureExtras = { cats: 0, birds: 0, dogs: 0 },
 ): Creature[] {
-  if (plan.blocks.length === 0 || noteCount === 0) return [];
+  if (plan.blocks.length === 0) return [];
+  // your first evening: you stand by the plot, and watch what you built on it
+  // go up. The scene then walks you out to the road, and your rounds begin
+  const first = noteCount <= 1 ? (plan.lots[0] ?? plan.tonight) : undefined;
+  const you: Creature = { id: 0, key: "you:0", kind: "you", seed: 0xa11ce, block: plan.blocks.length - 1 };
+  if (first) you.stand = { x: first.x - 1.05, z: first.z + 2.15 };
+  if (noteCount === 0) return first ? [you] : [];
   const people = Math.min(60, Math.max(2, Math.round(3 * Math.log(1 + noteCount))));
   const cats = Math.min(12, Math.floor(noteCount / 8)) + extras.cats;
   const birds = Math.min(8, Math.floor(noteCount / 15)) + extras.birds;
@@ -92,7 +100,7 @@ export function creaturesFor(
     dog.clockwise = roundOf(cat).clockwise;
   });
   // and you — one amber figure, living in the newest month
-  out.push({ id, key: "you:0", kind: "you", seed: 0xa11ce, block: plan.blocks.length - 1 });
+  out.push({ ...you, id });
   return out;
 }
 
@@ -219,6 +227,11 @@ export function poseAt(c: Creature, plan: CityPlan, tSec: number): Pose {
     return { ...p, y: 0, phase: gait(c.kind, t * pace) };
   }
 
+  if (c.stand) {
+    // half turned to the plot, half to us
+    return { x: c.stand.x, y: 0, z: c.stand.z, facing: Math.PI * 0.6, moving: false, phase: 0 };
+  }
+
   if (c.kind === "you") {
     // you walk the newest block, unhurried, pausing often
     const p = loopPose(
@@ -246,4 +259,40 @@ export function poseAt(c: Creature, plan: CityPlan, tSec: number): Pose {
     clockwise,
   );
   return { ...p, y: 0, phase: gait(c.kind, t * pace) };
+}
+
+/** where somebody standing in the month steps out onto its ring road: straight
+ *  along the plots, never behind the building they were looking at */
+export function roadFrom(plan: CityPlan, block: number, at: { x: number; z: number }): { x: number; z: number } {
+  const b = plan.blocks[block] ?? plan.blocks[0];
+  const x0 = b.x - MARGIN;
+  const x1 = b.x + BLOCK_SPAN_X + MARGIN;
+  const z0 = b.z - MARGIN;
+  const z1 = b.z + BLOCK_SPAN_Z + MARGIN;
+  const x = Math.min(x1, Math.max(x0, at.x));
+  const z = Math.min(z1, Math.max(z0, at.z));
+  const north = Math.abs(at.z - z0);
+  const ways = [
+    { x, z: z1, d: Math.abs(z1 - at.z) },
+    { x: x0, z, d: Math.abs(at.x - x0) },
+    { x: x1, z, d: Math.abs(x1 - at.x) },
+    { x, z: z0, d: north < CELL / 2 ? north : Infinity },
+  ];
+  const best = ways.reduce((a, w) => (w.d < a.d ? w : a));
+  return { x: best.x, z: best.z };
+}
+
+/** how far to move a walker's clock for their round to pass this spot now */
+export function clockAt(c: Creature, plan: CityPlan, tSec: number, at: { x: number; z: number }): number {
+  const miss = (s: number) => {
+    const p = poseAt(c, plan, tSec + s);
+    return Math.hypot(p.x - at.x, p.z - at.z) + (p.moving ? 0 : 0.5);
+  };
+  const search = (from: number, to: number, by: number) => {
+    let best = from;
+    for (let s = from; s <= to; s += by) if (miss(s) < miss(best)) best = s;
+    return best;
+  };
+  const near = search(0, 180, 0.25); // your slowest lap is some 140 s
+  return search(near - 0.25, near + 0.25, 0.005);
 }

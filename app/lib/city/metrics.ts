@@ -13,7 +13,9 @@ import type { NoteMetric } from "./layout";
 
 export type { NoteMetric };
 
-/** CJK-aware word count — plain split() undercounts Chinese by ~everything. */
+/** the hour a page puts on itself, "###### 22:10" — nobody wrote that */
+const STAMP = /^#{1,6}[ \t]+\d{1,2}:\d{2}[ \t]*$/gm;
+
 /** outgoing wikilink targets, names only */
 export function linksOf(text: string): string[] {
   const out = new Set<string>();
@@ -28,7 +30,25 @@ export function tagsOf(text: string): string[] {
   return [...out];
 }
 
-export function countWords(text: string): number {
+/** the first line somebody wrote, bare of markdown: how a day is recognised */
+export function leadOf(text: string): string {
+  const body = text.replace(/^---\n[\s\S]*?\n---(\n|$)/, "").replace(STAMP, "");
+  for (const raw of body.split("\n")) {
+    if (raw.includes("[!")) continue; // a callout's label is not a sentence
+    const line = raw
+      .replace(/^[\s>]*(#{1,6}\s+|[-*+]\s+(\[.\]\s*)?|\d+[.)]\s+)?/, "")
+      .replace(/!?\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/(\*\*|__|~~|==|`)/g, "")
+      .trim();
+    if (/[\p{L}\p{N}]/u.test(line)) return Array.from(line).slice(0, 60).join("");
+  }
+  return "";
+}
+
+/** CJK-aware word count — plain split() undercounts Chinese by ~everything. */
+export function countWords(page: string): number {
+  const text = page.replace(STAMP, "");
   const cjk = text.match(/[぀-ヿ一-鿿]/g)?.length ?? 0;
   const latin = text.match(/[A-Za-z0-9]+/g)?.length ?? 0;
   return cjk + latin;
@@ -75,6 +95,7 @@ async function fromDrafts(): Promise<NoteMetric[]> {
       date: dateOf(d.file, d.updatedAt),
       words: countWords(d.content),
       mtime: d.updatedAt,
+      lead: leadOf(d.content),
     }));
 }
 
@@ -186,6 +207,7 @@ export async function loadCityMetrics(
             mtime: doc.mtime ?? Date.now(),
             links: linksOf(doc.content),
             tags: tagsOf(doc.content),
+            lead: leadOf(doc.content),
           } satisfies NoteMetric;
         });
         let fresh = metas.filter((m): m is NoteMetric => m !== null);

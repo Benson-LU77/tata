@@ -195,6 +195,20 @@ export function terrainFor(plan: CityPlan, plots: Plot[] = []): TerrainMap {
     const rx1 = block.x + 7.85 * CELL;
     const rz0 = block.z - CELL * 0.85;
     const rz1 = block.z + 6.85 * CELL;
+    // a day nobody wrote keeps its grass: the month starts as a garden, and
+    // every page paves one more plot of it
+    const built = new Set<string>();
+    for (const l of [...plan.lots, ...(plan.tonight ? [plan.tonight] : [])]) {
+      built.add(`${Math.floor((l.x - block.x) / CELL)},${Math.floor((l.z - block.z) / CELL)}`);
+    }
+    for (let row = 0; row < 6; row += 1) {
+      for (let col = 0; col < 7; col += 1) {
+        if (built.has(`${col},${row}`)) continue;
+        const gx = block.x + col * CELL;
+        const gz = block.z + row * CELL;
+        stamp(gx + 0.5, gz + 0.5, gx + CELL - 0.5, gz + CELL - 0.5, T_GRASS);
+      }
+    }
     stamp(rx0, rz0, rx1, block.z - CELL * 0.15, T_PATH); // north
     stamp(rx0, block.z + 6.15 * CELL, rx1, rz1, T_PATH); // south
     stamp(rx0, rz0, block.x - CELL * 0.15, rz1, T_PATH); // west

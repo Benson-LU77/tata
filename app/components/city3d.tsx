@@ -13,10 +13,10 @@ import { SPRITE_WORLD_H, spriteHeight } from "../lib/city/sprites/data";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
-import { approachFocus, approachWalk, FOCUS_VIEW, OVERTURE_MS, MEET_GAP, PHASE_PER_UNIT, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
+import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, PHASE_PER_UNIT, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
 import { chaseStep, idleChase } from "../lib/city/chase";
 import type { ChaseState } from "../lib/city/chase";
-import { creaturesFor, poseAt, walkFrame } from "../lib/city/residents";
+import { clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
 import type { Creature, CreatureExtras } from "../lib/city/residents";
 import { CELL } from "../lib/city/plan";
 import { rng } from "../lib/city/layout";
@@ -63,6 +63,10 @@ const YAW_DETENT = Math.PI / 4;
  */
 const VIEW_STOPS = [64, 42.9, 28.6, 21.4, 14.3, 10.7, 7.1];
 const VIEW_DEFAULT = VIEW_STOPS[2];
+/** a young city is looked at from closer: one house in a wide shot is a dot */
+const homeView = (pages: number) => (pages === 0 ? VIEW_STOPS[4] : pages <= 5 ? VIEW_STOPS[3] : VIEW_DEFAULT);
+/** how near the camera stands while you write (and where it leaves from) */
+const WRITE_VIEW = 15;
 /** where the opening sets you down, from the newest month's corner: on its
  *  south kerb, between the phone booth and the food cart */
 const OVERTURE_STREET = { x: 12.6, z: 20.4 };
@@ -669,6 +673,7 @@ void main() {
         if (q.y == -1.0 && q.x > -1.5 && q.x < 2.5) L = snow ? 5.0 : 0.0;
       }
     }
+    if (hi > 2.5 && hi < 3.5) L = snow ? 7.0 : 4.0; // a lawn's kerb
     if (hi > 3.5) L = snow ? 6.0 : 4.0; // sand where the water stops
   } else if (id < 2.5) {
     // street: running-bond paving inside a pale kerb
@@ -906,8 +911,9 @@ export function City3D({
   /** writing mode: frame a close-up of the focus lot, not the whole city */
   writeMode: boolean;
   goMonth: { x: number; z: number; n: number } | null;
-  /** a new structure just settled — beam of amber light + camera glide */
-  ceremony: { file: string; n: number } | null;
+  /** a new structure just settled — beam of amber light + camera glide.
+   *  `from` replays the storeys written since the book was opened */
+  ceremony: { file: string; n: number; from?: number } | null;
   /** skyline height limit in floors — levelling up lets the city grow */
   levelCap: number;
   level: number;
@@ -987,6 +993,12 @@ export function City3D({
   /* a settling is a moment, not a state: replaying it every time the plan
      changes would relight a building you finished with days ago */
   const ceremonySeenRef = useRef(0);
+  /** the building waits for the book to be out of the way before it rises */
+  const riseHoldRef = useRef<{ file: string; until: number; pace: number } | null>(null);
+  const homedRef = useRef(false);
+  /** your first evening ends: you have seen it go up, and you walk on */
+  const setOffRef = useRef(false);
+  const leaveAtRef = useRef<number | null>(null);
   const waveRef = useRef<{ x: number; z: number; start: number; oldCap: number } | null>(null);
   const prevCapRef = useRef<number | null>(null);
   const hoverRef = useRef<string | null>(null);
@@ -1078,7 +1090,16 @@ export function City3D({
           df = target;
           growRef.current.set(lot.file, df);
         }
-        if (Math.abs(target - df) > 0.02) {
+        const hold = riseHoldRef.current;
+        if (hold && hold.file === lot.file && now < hold.until) {
+          animating = true;
+        } else if (hold && hold.file === lot.file) {
+          // a storey at a time, slow enough to count
+          df = Math.min(target, df + (hold.pace * gdt) / 1000);
+          growRef.current.set(lot.file, df);
+          if (df >= target) riseHoldRef.current = null;
+          animating = true;
+        } else if (Math.abs(target - df) > 0.02) {
           df += (target - df) * gk;
           growRef.current.set(lot.file, df);
           animating = true;
@@ -1105,6 +1126,10 @@ export function City3D({
       }
       if (lot.file === "__street__") {
         tintAttr.setXYZ(i, 0.56, 0.56, 0.58);
+        continue;
+      }
+      if (lot.file === "__plot__") {
+        tintAttr.setXYZ(i, 2.0, 2.0, 2.0);
         continue;
       }
       if (lot.file === "__decor__" || lot.file === "__billboard__") {
@@ -1149,7 +1174,33 @@ export function City3D({
     // re-anchored to the meeting spot, so they walk ON from where they
     // stood instead of hurrying back to where time says they should be.
     const shifts = shiftRef.current;
-    const poses = h.creatures.map((c) => poseAt(c, pl, t + (shifts.get(c.key) ?? 0)));
+    const you1 = h.creatures.find((c) => c.stand);
+    let leaving: ReturnType<typeof poseAt> | null = null;
+    if (you1?.stand) {
+      const from = you1.stand;
+      if (encRef.current) {
+        you1.stand = { ...encRef.current.you }; // carry on from wherever the talk was
+      } else if (setOffRef.current) {
+        const to = roadFrom(pl, you1.block, from);
+        const d = Math.hypot(to.x - from.x, to.z - from.z);
+        const go = HERO_SPEED * Math.max(0, Math.min(0.1, t - offsetPrevTRef.current));
+        if (d <= go) {
+          // on the road: your round goes by here, so step into it
+          you1.stand = undefined;
+          shifts.set(you1.key, clockAt(you1, pl, t, to));
+          offsetRef.current.delete(you1.key);
+        } else {
+          you1.stand = { x: from.x + ((to.x - from.x) / d) * go, z: from.z + ((to.z - from.z) / d) * go };
+          leaving = { ...you1.stand, y: 0, facing: Math.atan2(to.x - from.x, to.z - from.z), moving: true, phase: phaseToGo(d - go) };
+        }
+      } else if (pl.lots.length === 0 || stateRef.current.writeMode || riseHoldRef.current || overtureTweenRef.current) {
+        leaveAtRef.current = null;
+      } else {
+        leaveAtRef.current ??= t + 1.6; // one more look at it
+        if (t > leaveAtRef.current) setOffRef.current = true;
+      }
+    }
+    const poses = h.creatures.map((c) => (leaving && c === you1 ? leaving : poseAt(c, pl, t + (shifts.get(c.key) ?? 0))));
     // the opening: you are on the newest month's front street — the camera
     // looks from the south-east, so there is only sea before you and no tower
     // can stand in the way. You stroll into frame on cue; once the camera
@@ -1691,7 +1742,7 @@ export function City3D({
             ceremonyRef.current = null;
             h.beam.visible = false;
           } else {
-            const width = 0.9 * (1 - cp) + 0.12;
+            const width = 0.22 * (1 - cp) + 0.05;
             h.beam.visible = true;
             h.beam.position.set(cer.x, 0, cer.z);
             h.beam.scale.set(width, 26 * (0.3 + 0.7 * Math.min(1, cp * 3)), width);
@@ -1766,7 +1817,7 @@ export function City3D({
       }
       const zooming = Math.abs(viewRef.current - viewBefore) > 1e-4;
       // writing is a close-up of one building, never a city-wide letterbox
-      const view = writing ? 15 : viewRef.current;
+      const view = writing ? WRITE_VIEW : viewRef.current;
       const aspect = dw / dh;
       // a scripted zoom is drawn once, at the finer end's density, and the
       // lens does the moving; a free zoom redraws, as before
@@ -2370,6 +2421,21 @@ export function City3D({
       seed: 2,
       lit: 0,
     });
+    if (plan.tonight) {
+      // tonight's plot, staked out: a dashed line on the ground and four pegs
+      const { x: tx, z: tz } = plan.tonight;
+      const R = 1.2;
+      const lot: Lot = { ...decorLot(tx, tz), file: "__plot__" };
+      for (const side of [-R, R]) {
+        for (const along of [-0.72, -0.24, 0.24, 0.72]) {
+          entries.push({ lot, box: { x: tx + along, y: 0, z: tz + side, w: 0.28, h: 0.05, d: 0.1 } });
+          entries.push({ lot, box: { x: tx + side, y: 0, z: tz + along, w: 0.1, h: 0.05, d: 0.28 } });
+        }
+        for (const other of [-R, R]) {
+          entries.push({ lot, box: { x: tx + side, y: 0, z: tz + other, w: 0.14, h: 0.42, d: 0.14 } });
+        }
+      }
+    }
     if (decor.harbor && plan.blocks.length > 0) {
       // a dock off the west edge of the first block
       const fb = plan.blocks[0];
@@ -2713,6 +2779,30 @@ export function City3D({
       });
     }
 
+    // every night written lets two more of its month's open days grow
+    // something. Which days, and what, is the calendar's own doing, so a
+    // plant stays where it is until somebody builds there
+    {
+      const kinds = ["plant_shrub", "plant_flowers", "plant_sapling", "plant_low", "plant_pine", "plant_sapling", "plant_flowers", "plant_stones"];
+      const taken = [...standing, ...spots, ...Object.values(placements ?? {})];
+      plan.blocks.forEach((block) => {
+        const inside = plan.lots.filter((l) => l.x > block.x && l.x < block.x + 7 * CELL && l.z > block.z && l.z < block.z + 6 * CELL);
+        const cells = Array.from({ length: 42 }, (_, i) => {
+          const rand = rng(hashBlock(`${block.month}:${i}`));
+          return { order: rand(), cx: block.x + ((i % 7) + 0.5) * CELL, cz: block.z + (Math.floor(i / 7) + 0.5) * CELL, rand };
+        }).sort((a, b) => a.order - b.order);
+        for (const { cx, cz, rand } of cells.slice(0, new Set(inside.map((l) => l.date)).size * 2)) {
+          const near = (o: { x: number; z: number }) => Math.max(Math.abs(o.x - cx), Math.abs(o.z - cz)) < CELL / 2;
+          if (inside.some(near) || taken.some(near) || (plan.tonight && near(plan.tonight))) continue;
+          const plant = (dx: number, dz: number) =>
+            standing.push({ x: cx + dx, z: cz + dz, name: kinds[Math.floor(rand() * kinds.length)], mirror: rand() < 0.5 ? 1 : 0 });
+          const side = rand() < 0.5 ? -1 : 1;
+          plant(side * 0.45, (rand() - 0.5) * 0.7);
+          if (rand() < 0.5) plant(-side * 0.5, side * 0.45);
+        }
+      });
+    }
+
     // the island itself: a terrain-mapped plane with an organic coastline
     {
       const terr = terrainFor(plan, plots);
@@ -2784,6 +2874,12 @@ export function City3D({
       h.spriteMesh.geometry.dispose(); // material and atlas live on
     }
     const creatures = creaturesFor(plan, plan.lots.length, extras);
+    const was = h.creatures.find((c) => c.kind === "you");
+    for (const c of creatures) {
+      if (!c.stand || !setOffRef.current) continue;
+      // the city was rebuilt while you were on your way, or after
+      c.stand = was ? was.stand : undefined;
+    }
     const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 48; // umbrellas, emotes, groves, spot animations, street ornaments
     if (slots > 0 && h.spriteMat) {
       const g = new THREE.PlaneGeometry(1, 1);
@@ -2811,6 +2907,18 @@ export function City3D({
 
     const b = plan.bounds;
     centerRef.current.set((b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2);
+    if (!homedRef.current && plan.blocks.length > 0) {
+      homedRef.current = true;
+      setOffRef.current = plan.lots.length > 0; // that evening is behind you
+      if (!overture) {
+        viewRef.current = homeView(plan.lots.length);
+        // the first weeks open on the plot that is waiting, and what stands by it
+        if (plan.tonight && plan.lots.length <= 14) {
+          panRef.current.x = (plan.tonight.x - centerRef.current.x) * 0.45;
+          panRef.current.z = (plan.tonight.z - centerRef.current.z) * 0.45;
+        }
+      }
+    }
     loop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
     h.quantMat!.uniforms.uLevel.value = level;
@@ -2879,6 +2987,16 @@ export function City3D({
       x: lot.x - centerRef.current.x,
       z: lot.z - centerRef.current.z,
     };
+    if (ceremony.from !== undefined) {
+      // the book is away: what tonight's words came to goes up before you,
+      // close by, and only then does the camera step back
+      const t0 = performance.now();
+      growRef.current.set(lot.file, ceremony.from);
+      riseHoldRef.current = { file: lot.file, until: t0 + 500, pace: Math.max(1.6, (lot.floors - ceremony.from) / 2.2) };
+      viewRef.current = WRITE_VIEW;
+      viewGoalRef.current = null;
+      overtureTweenRef.current = { t0: t0 + 3400, from: WRITE_VIEW, to: homeView(plan.lots.length), dur: 1500 };
+    }
     loop();
   }, [ceremony, plan, loop]);
 
@@ -2968,6 +3086,7 @@ export function City3D({
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointersRef.current.size === 2) {
       // second finger: switch from drag to pinch-zoom
+      if (!overtureTweenRef.current?.sweep) overtureTweenRef.current = null; // your hand outranks the shot
       gestureRef.current = true;
       const [a, b] = [...pointersRef.current.values()];
       pinchRef.current = {
@@ -3182,6 +3301,7 @@ export function City3D({
         return;
       }
       viewGoalRef.current = null;
+      if (!overtureTweenRef.current?.sweep) overtureTweenRef.current = null;
       viewRef.current = clampView(viewRef.current * (event.deltaY > 0 ? 1.09 : 0.92));
       scheduleViewSnap();
       loop();

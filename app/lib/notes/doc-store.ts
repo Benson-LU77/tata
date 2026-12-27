@@ -13,7 +13,7 @@
 
 import { logDebug } from "../debuglog";
 import { drafts, metaCache } from "../drafts";
-import { countWords } from "../city/metrics";
+import { countWords, leadOf } from "../city/metrics";
 
 export type DocStatus = "idle" | "loading" | "saving" | "saved" | "offline" | "error";
 export type DocConflict = { remote: string; mtime: number | null };
@@ -50,7 +50,7 @@ export type VaultDocClient = {
 
 export type DocCallbacks = {
   onSaved?: (file: string, isNew: boolean) => void;
-  onWords?: (file: string, words: number) => void;
+  onWords?: (file: string, words: number, lead: string) => void;
 };
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -443,7 +443,7 @@ export function createDocStore() {
     dirty = true;
     if (status === "saved") status = "idle";
     emit();
-    callbacks.onWords?.(file, countWords(next));
+    callbacks.onWords?.(file, countWords(next), leadOf(next));
     const parked = {
       file,
       content: next,
