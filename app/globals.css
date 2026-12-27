@@ -2568,6 +2568,15 @@ label.panel-export {
   /* the drawings run to 76px at their own 2x grain */
   grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
   gap: 6px;
+  /* a caption takes a whole row; the tiles after it fill the row before */
+  grid-auto-flow: row dense;
+}
+.dex-grid .dex-caption { grid-column: 1 / -1; padding: 4px 4px 10px; }
+.dex-ask {
+  font: 400 12px/1.5 var(--mono);
+  color: var(--dim);
+  letter-spacing: 0;
+  padding: 0 2px;
 }
 .dex-tile {
   aspect-ratio: 1;

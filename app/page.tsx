@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { City3D } from "./components/city3d";
 import { OVERTURE_MS, RISE_SEEN_MS } from "./lib/city/overture";
 import { NotesPanel, prettyName } from "./components/notes";
@@ -36,6 +36,7 @@ import {
   progressOf,
   resolveCommissions,
 } from "./lib/game/commissions";
+import { fill, hintFor } from "./lib/game/registry";
 import { PET_ACTIONS, QUEST_LINES } from "./lib/game/bonds-lines";
 import { repliesFor, closerFor, type ReplyDef } from "./lib/game/replies";
 import { nativeAvailable } from "./lib/bridge/native";
@@ -2939,29 +2940,44 @@ export default function Home() {
           </button>
         </div>
         <div className="dex-items">
+          {dex.some((d) => d.n === 0) && <p className="dex-ask">{t("registry.ask")}</p>}
           <div className="dex-grid">
             {dex.map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                className={"dex-tile" + (d.n > 0 ? " found" : "") + (dexPick === d.id ? " picked" : "")}
-                onClick={() => setDexPick((v) => (v === d.id ? null : d.id))}
-                aria-label={d.n > 0 ? d.name : t("registry.unknown")}
-              >
-                {d.n > 0 && d.icon ? <PixelIcon rows={d.icon} dot={2} /> : <i>{d.n > 0 ? "◆" : "?"}</i>}
-              </button>
+              <Fragment key={d.id}>
+                <button
+                  type="button"
+                  className={"dex-tile" + (d.n > 0 ? " found" : "") + (dexPick === d.id ? " picked" : "")}
+                  onClick={() => setDexPick((v) => (v === d.id ? null : d.id))}
+                  aria-label={d.n > 0 ? d.name : t("registry.unknown")}
+                  aria-expanded={dexPick === d.id}
+                >
+                  {d.n > 0 && d.icon ? <PixelIcon rows={d.icon} dot={2} /> : <i>{d.n > 0 ? "◆" : "?"}</i>}
+                </button>
+                {/* the answer opens under the row that was asked: at the foot
+                    of the grid it scrolled the asked tile out of sight */}
+                {dexPick === d.id && (
+                  <p className="dex-caption" ref={revealRef}>
+                    {d.n > 0 ? (
+                      <>
+                        <strong>{d.name}</strong>
+                        {` — ${d.line} · ${t("registry.standing")}${d.n}`}
+                      </>
+                    ) : (
+                      (() => {
+                        const hint = hintFor(d.id, { level, commissions: game.commissions ?? [], ms: nowTs || 0 });
+                        return (
+                          <>
+                            <strong>{hint?.named ? d.name : t("registry.unknown")}</strong>
+                            {` — ${hint ? fill(t(hint.key), hint.vars) : t("registry.notbuilt")}`}
+                          </>
+                        );
+                      })()
+                    )}
+                  </p>
+                )}
+              </Fragment>
             ))}
           </div>
-          {(() => {
-            const d = dex.find((x) => x.id === dexPick);
-            if (!d) return null;
-            return (
-              <p key={d.id} className="dex-caption" ref={revealRef}>
-                <strong>{d.n > 0 ? d.name : t("registry.unknown")}</strong>
-                {d.n > 0 ? ` — ${d.line} · ${t("registry.standing")}${d.n}` : ` — ${t("registry.notbuilt")}`}
-              </p>
-            );
-          })()}
         </div>
         {knownResidents.length > 0 && (
           <>
