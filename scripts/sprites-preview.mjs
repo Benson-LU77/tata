@@ -21,8 +21,9 @@ const PAL = {
   5: [139, 144, 153],
   6: [201, 204, 210],
   7: [242, 243, 245],
+  8: [105, 110, 120], // between 4 and 5
+  9: [170, 174, 182], // between 5 and 6
 };
-const AMBER = { 8: [138, 108, 60], 9: [190, 144, 80], 10: [232, 180, 100], 11: [255, 205, 130] };
 
 const filter = process.argv[2] ?? "";
 for (const [name, rows] of Object.entries(SPRITES)) {
@@ -36,7 +37,7 @@ for (const [name, rows] of Object.entries(SPRITES)) {
       if (ch === ".") {
         line += "\x1b[48;2;20;24;40m  \x1b[0m"; // night-blue = transparent
       } else {
-        const c = PAL[ch] ?? AMBER[ch] ?? [255, 0, 255];
+        const c = PAL[ch] ?? [255, 0, 255];
         line += `\x1b[48;2;${c[0]};${c[1]};${c[2]}m  \x1b[0m`;
       }
     }

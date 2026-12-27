@@ -12,53 +12,77 @@ export type ShopItem = {
   kind: "creature" | "decor" | "skin" | "weather";
   /** hidden until the skyline reaches this level */
   minLevel?: number;
-  /** on the daily shelf only — one per day, 24h, then it rotates */
+  /** on the daily shelf only — three a day, 24h, then they rotate */
   daily?: boolean;
+  /** can be re-homed to a free day of the calendar */
+  movable?: boolean;
 };
 
 export const CATALOG: ShopItem[] = [
-  { id: "cats", name: "Alley cats", line: "Four more cats take the kerbs.", cost: 80, kind: "creature" },
-  { id: "birds", name: "Courier ships", line: "Six more ships take the sky lanes.", cost: 90, kind: "creature" },
-  { id: "dog", name: "A dog", line: "One good dog. It patrols.", cost: 140, kind: "creature" },
-  { id: "lamps", name: "Street lamps", line: "Cold light at every corner.", cost: 120, kind: "decor" },
-  { id: "trees", name: "Pocket groves", line: "Grey trees between the towers.", cost: 100, kind: "decor" },
-  { id: "fountain", name: "Old fountain", line: "A plaza in your first month.", cost: 200, kind: "decor" },
-  { id: "chalk", name: "Chalk district", line: "The city, one shade lighter.", cost: 250, kind: "skin" },
-  { id: "ink", name: "Ink district", line: "The city, one shade deeper.", cost: 250, kind: "skin" },
-  { id: "harbor", name: "The harbor", line: "A dock on the island's edge.", cost: 350, kind: "decor", minLevel: 3 },
-  { id: "viaduct", name: "The viaduct", line: "A high road between months.", cost: 650, kind: "decor", minLevel: 6 },
-  { id: "observatory", name: "The observatory", line: "A dome watching the galaxy.", cost: 1000, kind: "decor", minLevel: 10 },
-  { id: "sister", name: "Sister planet", line: "A pale neighbour, far out.", cost: 300, kind: "decor" },
-  { id: "comet", name: "Periodic comet", line: "It keeps its appointments.", cost: 250, kind: "decor" },
-  { id: "rain", name: "Night rain", line: "Thin rain over the rooftops.", cost: 150, kind: "weather" },
-  { id: "snow", name: "First snow", line: "Slow flakes, soft streets.", cost: 150, kind: "weather" },
-  { id: "fog", name: "Sea fog", line: "The far blocks half-dissolve.", cost: 120, kind: "weather" },
-  // ---- the daily shelf: street ornaments, one in stock per day ----
-  { id: "bench", name: "The bench", line: "It exists now. The spot was always yours.", cost: 50, kind: "decor", daily: true },
-  { id: "postbox", name: "A postbox", line: "An amber slot for slow letters.", cost: 40, kind: "decor", daily: true },
-  { id: "flowerbed", name: "A flowerbed", line: "Amber specks along the kerb.", cost: 35, kind: "decor", daily: true },
-  { id: "catstatue", name: "A cat statue", line: "The meetings have a chaircat now.", cost: 45, kind: "decor", daily: true },
-  { id: "signpost", name: "A crooked signpost", line: "It points somewhere that isn't.", cost: 30, kind: "decor", daily: true },
-  { id: "telescope", name: "A coin telescope", line: "Aimed at the galaxy band.", cost: 55, kind: "decor", daily: true },
-  { id: "stonelantern", name: "A stone lantern", line: "Low, warm, patient.", cost: 40, kind: "decor", daily: true },
-  { id: "waterpump", name: "An old water pump", line: "Still works. Probably.", cost: 35, kind: "decor", daily: true },
-  { id: "bicycle", name: "A leaning bicycle", line: "Nobody knows whose. Everybody's.", cost: 40, kind: "decor", daily: true },
-  { id: "milkbox", name: "A milk box", line: "Old-fashioned kindness at the door.", cost: 30, kind: "decor", daily: true },
-  { id: "umbrellastand", name: "An umbrella stand", line: "One amber umbrella, always spare.", cost: 30, kind: "decor", daily: true },
-  { id: "newsbox", name: "A newspaper box", line: "The headline is always tonight.", cost: 45, kind: "decor", daily: true },
-  { id: "pigeonperch", name: "A pigeon perch", line: "The couriers' rest stop.", cost: 35, kind: "decor", daily: true },
-  { id: "weathervane", name: "A weathervane", line: "A small bird, pointing at the wind.", cost: 45, kind: "decor", daily: true },
-  { id: "hydrant", name: "A fire hydrant", line: "Short, stout, dependable.", cost: 30, kind: "decor", daily: true },
-  { id: "gramophone", name: "A street gramophone", line: "Playing a song nobody hears.", cost: 55, kind: "decor", daily: true },
+  { id: "cats", name: "Cats", line: "Four more cats on the streets.", cost: 80, kind: "creature" },
+  { id: "birds", name: "Little ships", line: "Six more little ships in the sky.", cost: 100, kind: "creature" },
+  { id: "dog", name: "Dog", line: "A dog that walks the streets.", cost: 120, kind: "creature" },
+  { id: "lamps", name: "Street lamps", line: "A lamp on every corner.", cost: 120, kind: "decor" },
+  { id: "trees", name: "Trees", line: "A few trees between the buildings.", cost: 100, kind: "decor" },
+  { id: "fountain", name: "Fountain", line: "A small plaza with running water.", cost: 180, kind: "decor", movable: true },
+  { id: "chalk", name: "Lighter city", line: "Makes every building a little lighter.", cost: 200, kind: "skin" },
+  { id: "ink", name: "Darker city", line: "Makes every building a little darker.", cost: 200, kind: "skin" },
+  { id: "harbor", name: "Harbor", line: "A dock at the edge of the island.", cost: 340, kind: "decor", minLevel: 3 },
+  { id: "viaduct", name: "Elevated road", line: "A high road with cars on it.", cost: 600, kind: "decor", minLevel: 6 },
+  { id: "observatory", name: "Observatory", line: "A dome with a big telescope inside.", cost: 1100, kind: "decor", minLevel: 10, movable: true },
+  { id: "sister", name: "Distant planet", line: "Another planet in the night sky.", cost: 260, kind: "decor" },
+  { id: "comet", name: "Comet", line: "It crosses the sky every few minutes.", cost: 240, kind: "decor" },
+  { id: "rain", name: "Rain", line: "Light rain over the city.", cost: 120, kind: "weather" },
+  { id: "snow", name: "Snow", line: "Snow falls and settles on the roofs.", cost: 150, kind: "weather" },
+  { id: "fog", name: "Fog", line: "The far buildings fade into the fog.", cost: 120, kind: "weather" },
+  { id: "balloon", name: "Hot-air balloon", line: "It drifts slowly over the city.", cost: 300, kind: "decor", minLevel: 2 },
+  { id: "windmill", name: "Windmill", line: "A big mill with turning sails.", cost: 420, kind: "decor", minLevel: 4, movable: true },
+  { id: "ferris", name: "Ferris wheel", line: "It turns, and it lights up at night.", cost: 900, kind: "decor", minLevel: 8, movable: true },
+  // ---- the daily shelf: street ornaments, three in stock per day ----
+  { id: "bench", name: "Bench", line: "A place to sit down.", cost: 30, kind: "decor", daily: true },
+  { id: "postbox", name: "Postbox", line: "For sending letters.", cost: 35, kind: "decor", daily: true },
+  { id: "flowerbed", name: "Flowerbed", line: "A row of small flowers.", cost: 30, kind: "decor", daily: true },
+  { id: "catstatue", name: "Cat statue", line: "A cat made of stone.", cost: 45, kind: "decor", daily: true },
+  { id: "signpost", name: "Signpost", line: "Two wooden signs that point the way.", cost: 25, kind: "decor", daily: true },
+  { id: "telescope", name: "Telescope", line: "For looking at the stars.", cost: 60, kind: "decor", daily: true },
+  { id: "stonelantern", name: "Stone lantern", line: "A small lantern made of stone.", cost: 45, kind: "decor", daily: true },
+  { id: "waterpump", name: "Hand pump", line: "Push the handle and water comes out.", cost: 40, kind: "decor", daily: true },
+  { id: "bicycle", name: "Bicycle", line: "A bicycle with a basket.", cost: 45, kind: "decor", daily: true },
+  { id: "milkbox", name: "Milk box", line: "Three bottles of milk.", cost: 25, kind: "decor", daily: true },
+  { id: "umbrellastand", name: "Umbrella stand", line: "Take one when it rains.", cost: 30, kind: "decor", daily: true },
+  { id: "newsbox", name: "Newspaper box", line: "It sells the daily paper.", cost: 40, kind: "decor", daily: true },
+  { id: "pigeonperch", name: "Bird feeder", line: "Leave some seed and birds will come.", cost: 40, kind: "decor", daily: true },
+  { id: "weathervane", name: "Weathervane", line: "It points where the wind blows.", cost: 45, kind: "decor", daily: true },
+  { id: "hydrant", name: "Fire hydrant", line: "A fire hydrant by the road.", cost: 30, kind: "decor", daily: true },
+  { id: "gramophone", name: "Gramophone", line: "An old machine that plays records.", cost: 60, kind: "decor", daily: true },
+  { id: "phonebooth", name: "Phone booth", line: "You can make a call here.", cost: 55, kind: "decor", daily: true },
+  { id: "vending", name: "Drinks machine", line: "Cold drinks at any hour.", cost: 55, kind: "decor", daily: true },
+  { id: "busstop", name: "Bus stop", line: "With a seat for the wait.", cost: 40, kind: "decor", daily: true },
+  { id: "swing", name: "Swings", line: "A swing set with two seats.", cost: 65, kind: "decor", daily: true },
+  { id: "slide", name: "Slide", line: "A slide from a small park.", cost: 65, kind: "decor", daily: true },
+  { id: "snowman", name: "Snowman", line: "He wears a hat and never melts.", cost: 35, kind: "decor", daily: true },
+  { id: "tent", name: "Tent", line: "A camping tent with a small fire.", cost: 60, kind: "decor", daily: true },
+  { id: "bookbox", name: "Street library", line: "Take a book, leave a book.", cost: 45, kind: "decor", daily: true },
+  { id: "well", name: "Well", line: "With a roof and a bucket.", cost: 55, kind: "decor", daily: true },
+  { id: "foodcart", name: "Food cart", line: "A street stall with an awning.", cost: 80, kind: "decor", daily: true },
+  { id: "streetclock", name: "Street clock", line: "A tall clock by the road.", cost: 50, kind: "decor", daily: true },
+  { id: "piano", name: "Piano", line: "Out on the street, for anyone to play.", cost: 80, kind: "decor", daily: true },
 ];
 
-/** today's shelf item — rotates at local midnight, repeats every 16 days */
-export function dailyOrnament(now: number): ShopItem {
+export const DAILY_STOCK = 3;
+
+/** today's shelf — three pieces, turning over at local midnight. Walking the
+ *  pool three at a time shows every piece within ten days. */
+export function dailyOrnaments(now: number): ShopItem[] {
   const d = new Date(now);
-  const key = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+  const day = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
   const pool = CATALOG.filter((i) => i.daily);
-  return pool[((key % pool.length) + pool.length) % pool.length];
+  const start = (((day * DAILY_STOCK) % pool.length) + pool.length) % pool.length;
+  return Array.from({ length: Math.min(DAILY_STOCK, pool.length) }, (_, i) => pool[(start + i) % pool.length]);
 }
+
+/** street pieces and the big standing things can be carried to a new spot */
+export const isMovable = (item: ShopItem): boolean => Boolean(item.daily || item.movable);
 
 export type Weather = "none" | "rain" | "snow" | "fog";
 
@@ -122,6 +146,12 @@ export const EMPTY_STATE: GameState = {
  * It exists in memory only and is NEVER persisted: the demo may spend,
  * greet and redecorate freely without touching a real save.
  */
+/** where the sample city sets its street pieces: metres along the newest
+ *  month's south kerb. The gap in the middle is where you and the guide meet. */
+export const DEMO_STREET: Record<string, number> = {
+  swing: 2.5, bookbox: 6, phonebooth: 9.4, foodcart: 15.4, streetclock: 18.2,
+};
+
 export function demoGameState(now: number): GameState {
   const DAY = 86400000;
   const d = (n: number) => {
@@ -137,13 +167,13 @@ export function demoGameState(now: number): GameState {
   bonds["dog:0"] = { n: 4, met: d(8), last: d(2) };
   return {
     ...EMPTY_STATE,
-    owned: ["cats", "birds", "dog", "lamps", "trees", "fountain", "harbor", "viaduct", "observatory", "sister", "comet"],
+    owned: ["cats", "birds", "dog", "lamps", "trees", "fountain", "harbor", "viaduct", "observatory", "sister", "comet", "balloon", "windmill", "ferris", "bookbox", "swing", "phonebooth", "foodcart", "streetclock", "bench", "catstatue", "bicycle", "gramophone", "snowman", "tent", "waterpump", "slide"],
     look: { hat: "hat.tophat", hair: "hair.short", acc: "acc.none", tone: 2 },
     bonds,
     commissions: ["library", "greenhouse", "teahouse", "belltower", "skybridge", "planetarium"].map(
       (id, i) => ({
         id,
-        block: i % 2,
+        block: [0, 2, 5, 7, 8, 10][i], // one to an island
         placedAt: now - (30 - i * 2) * DAY,
         completedAt: now - (20 - i * 2) * DAY,
         rewardClaimed: true,

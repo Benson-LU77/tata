@@ -4,11 +4,13 @@ import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
 import type { CityPlan, Lot } from "../lib/city/plan";
 import { FLOOR_H } from "../lib/city/plan";
-import { massing } from "../lib/city/voxel";
+import { massing, partOf } from "../lib/city/voxel";
+import type { VoxBox } from "../lib/city/voxel";
 import { PALETTE } from "../lib/city/palette";
-import { terrainFor } from "../lib/city/terrain";
+import { terrainFor, type Plot } from "../lib/city/terrain";
 import { buildAtlas } from "../lib/city/sprites/atlas";
-import { SPRITE_WORLD_H } from "../lib/city/sprites/data";
+import { SPRITE_WORLD_H, spriteHeight } from "../lib/city/sprites/data";
+import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
 import { creaturesFor, poseAt } from "../lib/city/residents";
@@ -44,18 +46,24 @@ function prefersReducedMotion(): boolean {
   }
   return reducedMotionCache;
 }
-const VIRTUAL_H = 324;
+const VIRTUAL_H = 432;
+/** the sky was composed on a screen this many virtual pixels tall; its
+ *  discs and trails keep that size however fine the grid becomes */
+const SKY_H = 350;
 const INTRO_MS = 1600;
 const YAW_DETENT = Math.PI / 4;
 
 /**
- * Zoom detents defined by the resident's on-screen pixel height
- * (view = personWorld · cos(elevation) · VIRTUAL_H / px ≈ 342.9 / px).
- * Every stop lands sprites on an exact integer texel scale; the default
- * frames one month block with residents 12 px tall.
+ * Zoom detents. The default frames one month block, and there one drawn
+ * pixel (TEXEL world units) is one virtual pixel: residents stand on a
+ * 24 px canvas. Closer stops land sprites on whole multiples of that.
  */
 const VIEW_STOPS = [64, 42.9, 28.6, 21.4, 14.3, 10.7, 7.1];
 const VIEW_DEFAULT = VIEW_STOPS[2];
+/** where the opening sets you down, from the newest month's corner: on its
+ *  south kerb. You stroll west while the crane comes down (about `walk`),
+ *  and meet the guide at `x`, between the phone booth and the food cart */
+const OVERTURE_STREET = { x: 12.6, z: 20.4, walk: 6.2 };
 const VIEW_MIN = VIEW_STOPS[VIEW_STOPS.length - 1];
 
 const QUANT_FRAG = `
@@ -68,6 +76,9 @@ const int STEPS = 8;
 uniform vec3 uPal[STEPS];
 uniform vec3 uAmber;
 uniform vec3 uAmberDim;
+uniform vec3 uInk[20]; // hand-drawn inks: 0-9 greys, 10-19 amber
+uniform vec3 uStone[10]; // what buildings are made of
+uniform float uSkyH;
 uniform float uFog;
 uniform float uTime;
 uniform float uMoon;  // real lunar phase 0..1 (0 = new, 0.5 = full)
@@ -96,16 +107,24 @@ void main() {
   vec4 src = texture2D(uScene, vUv);
   vec3 c = src.rgb;
   // alpha-tag channel: hand-drawn pixels carry their palette index in
-  // alpha ((i+0.5)/16, i 0..7 grey, 8..11 amber ramp) and skip the whole
-  // tone pipeline — no pow remap, no dither, colours land exactly
+  // alpha ((i+0.5)/32, i 0..9 grey, 10..19 the amber ramp) and skip the
+  // whole tone pipeline — no pow remap, no dither, colours land exactly
   if (src.a < 0.94) {
-    int ti = int(src.a * 16.0);
-    vec3 outc = uPal[0];
-    for (int i = 0; i < STEPS; i++) { if (i == ti) outc = uPal[i]; }
-    if (ti == 8) outc = uAmberDim;
-    if (ti == 9) outc = mix(uAmberDim, uAmber, 0.45);
-    if (ti == 10) outc = uAmber;
-    if (ti == 11) outc = uAmber * 1.16;
+    int ti = int(src.a * 32.0);
+    if (ti >= 20) {
+      // stone: buildings pick their ink too, but sea fog still takes the
+      // far ones and the hour still lifts them
+      float lv = float(ti - 20);
+      float bandS = smoothstep(0.38, 0.6, vUv.y) * (1.0 - smoothstep(0.62, 0.88, vUv.y));
+      lv = mix(lv, max(lv, 5.0), uFog * bandS * 0.85) + uFog * bandS * bayer(floor(vUv * uRes));
+      int si = int(clamp(floor(lv + 0.5), 0.0, 9.0));
+      vec3 st = uStone[0];
+      for (int i = 0; i < 10; i++) { if (i == si) st = uStone[i]; }
+      gl_FragColor = vec4(st, 1.0);
+      return;
+    }
+    vec3 outc = uInk[0];
+    for (int i = 0; i < 20; i++) { if (i == ti) outc = uInk[i]; }
     gl_FragColor = vec4(outc, 1.0);
     return;
   }
@@ -119,6 +138,7 @@ void main() {
   if (lum < 0.035) {
     // deep space — composed in virtual-pixel space so it stays chunky
     vec2 vp = floor(vUv * uRes);
+    vec2 skyRes = uRes * (uSkyH / uRes.y);
     lum = 0.008;
 
     // the whole field drifts, one pixel at a time — the station turning
@@ -148,7 +168,7 @@ void main() {
     }
 
     // a far gas giant, top left — it rotates
-    vec2 pd = (vUv - vec2(0.16, 0.78)) * uRes;
+    vec2 pd = (vUv - vec2(0.16, 0.78)) * skyRes;
     float pdist = length(pd);
     float ring = abs(length(pd / vec2(1.0, 0.42)) - 9.5);
     if (ring < 1.3 && pdist > 4.6) lum = 0.5 - ring * 0.18;
@@ -170,7 +190,7 @@ void main() {
       vec2 a = vec2(0.15 + hash21(vec2(cyc, 1.0)) * 0.7, 0.95);
       vec2 dir2 = normalize(vec2(0.55, -1.0));
       vec2 head = a + dir2 * (ct / 0.9) * 0.5;
-      vec2 rel = (vUv - head) * uRes;
+      vec2 rel = (vUv - head) * skyRes;
       float along = dot(rel, -dir2);
       float off = abs(dot(rel, vec2(-dir2.y, dir2.x)));
       if (off < 0.8 && along > 0.0 && along < 7.0) {
@@ -185,7 +205,7 @@ void main() {
       vec2 a2 = vec2(0.9 - hash21(vec2(cyc2, 2.0)) * 0.65, 0.92);
       vec2 dir3 = normalize(vec2(-0.5, -1.0));
       vec2 head2 = a2 + dir3 * (ct2 / 0.8) * 0.42;
-      vec2 rel2 = (vUv - head2) * uRes;
+      vec2 rel2 = (vUv - head2) * skyRes;
       float along2 = dot(rel2, -dir3);
       float off2 = abs(dot(rel2, vec2(-dir3.y, dir3.x)));
       if (off2 < 0.7 && along2 > 0.0 && along2 < 5.5) {
@@ -204,7 +224,7 @@ void main() {
       for (int si = 0; si < 5; si++) {
         float fs = float(si);
         vec2 off4 = (vec2(hash21(vec2(fi * 7.0 + fs, 3.0)), hash21(vec2(fs, fi * 11.0 + 5.0))) - 0.5) * 0.07;
-        vec2 dpx = (vUv - (cc + off4)) * uRes;
+        vec2 dpx = (vUv - (cc + off4)) * skyRes;
         float ax = abs(dpx.x);
         float ay = abs(dpx.y);
         if (ax < 0.9 && ay < 0.9) lum = max(lum, 0.9);
@@ -214,7 +234,7 @@ void main() {
 
     // a bought neighbour: pale banded disc, no ring, minding its own orbit
     if (uSky.x > 0.5) {
-      vec2 sd = (vUv - vec2(0.60, 0.93)) * uRes;
+      vec2 sd = (vUv - vec2(0.60, 0.93)) * skyRes;
       float sdist = length(sd);
       if (sdist < 4.2) {
         float slat = sd.y / 4.2;
@@ -232,7 +252,7 @@ void main() {
         vec2 a3 = vec2(-0.05, 0.55 + hash21(vec2(cyc3, 9.0)) * 0.35);
         vec2 pos3 = mix(a3, vec2(1.05, a3.y + 0.25), cp);
         pos3.y += sin(cp * 3.14159) * 0.06;
-        vec2 rel3 = (vUv - pos3) * uRes;
+        vec2 rel3 = (vUv - pos3) * skyRes;
         vec2 tdir = normalize(vec2(1.0, 0.22));
         float along3 = dot(rel3, -tdir);
         float off5 = abs(dot(rel3, vec2(-tdir.y, tdir.x)));
@@ -245,7 +265,7 @@ void main() {
 
     // the moon, in tonight's real phase — drawn last, it owns its pixels
     {
-      vec2 mdp = (vUv - vec2(0.84, 0.84)) * uRes;
+      vec2 mdp = (vUv - vec2(0.84, 0.84)) * skyRes;
       float mdist = length(mdp);
       if (mdist < 6.0) {
         float nx = mdp.x / 6.0;
@@ -274,116 +294,247 @@ void main() {
 
 const BUILDING_VERT = `
 attribute vec3 aTint;   // instance tone multiplier (or amber flag in .r>1)
-attribute vec2 aInfo;   // x: lit 0..1, y: rand
+attribute vec3 aInfo;   // x: lit 0..1, y: rand, z: which part of a building
 varying vec3 vNormal;
 varying vec3 vWorld;
+varying vec3 vLocal;    // position on this box, world units, base-centred
+varying vec3 vSize;
 varying vec3 vTint;
-varying vec2 vInfo;
+varying vec3 vInfo;
 void main() {
   vNormal = normalize(mat3(instanceMatrix) * normal);
   vec4 w = instanceMatrix * vec4(position, 1.0);
   vWorld = w.xyz;
+  vSize = vec3(instanceMatrix[0][0], instanceMatrix[1][1], instanceMatrix[2][2]);
+  vLocal = position * vSize;
   vTint = aTint;
   vInfo = aInfo;
   gl_Position = projectionMatrix * viewMatrix * w;
 }
 `;
 
+/**
+ * Buildings are drawn, not shaded: every pixel picks one of ten stone inks
+ * outright (alpha tag 20-29) and no dither runs over it. The grid is cut
+ * for the default zoom at a 45 degree yaw, where 0.375 world units across
+ * a wall is four pixels and a storey is six - so a window is a clean 2x3
+ * and a sill is one line. Tones are steps on the ramp, not luminance.
+ */
 const BUILDING_FRAG = `
-precision mediump float;
+precision highp float;
 varying vec3 vNormal;
 varying vec3 vWorld;
+varying vec3 vLocal;
+varying vec3 vSize;
 varying vec3 vTint;
-varying vec2 vInfo;
+varying vec3 vInfo;
 uniform float uFloorH;
-
-float hash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-
 uniform float uSkin;
 uniform float uTime;
+uniform float uWx;
+
+const float COL = 0.375;
+const float PXU = 0.0937;  // one pixel across a wall
+const float PXV = 0.0813;  // one pixel up a wall
+
+float hash(vec2 p) {
+  p = mod(p, 512.0);
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+// is somebody home? every window keeps its own slow clock
+float lamp(vec2 cell, float chance) {
+  float own = hash(cell + 7.0);
+  float epoch = floor(uTime / 70.0 + own * 13.0);
+  return step(1.0 - chance, hash(cell + epoch * 3.0));
+}
 
 void main() {
   vec3 n = abs(vNormal);
-  // unlit three-tone faces: top brightest, x-side dark, z-front mid
-  float tone = (n.y > 0.5 ? 0.68 : (n.x > n.z ? 0.38 : 0.58)) * uSkin;
-  float lampf = step(1.9, vTint.b) * (1.0 - step(1.9, vTint.r));
-  vec3 vTint2 = vTint;
-  if (lampf > 0.5) vTint2.b -= 2.0;
-  float amber = step(1.9, vTint2.r);
+  bool top = n.y > 0.5;
+  bool side = !top && n.x > n.z;
+  float part = floor(vInfo.z + 0.5); // 0 wall 1 street floor 2 trim 3 tank 4 lantern 5 lit panel 6 cornice 7 lamplight
+  float rnd = vInfo.y;
+  bool amber = vTint.r > 1.9;
 
-  // foliage: crowns are leaves, not masonry — no windows, no roof tiles,
-  // just a dark speckled clump that dithers into leafy texture
-  if (vTint.g > 1.9 && vTint.r < 1.9) {
-    float g2 = vTint.g - 2.0;
-    vec3 p3 = floor(vWorld * 3.5);
-    float sp = hash(p3.xz + p3.y * 7.7);
-    float shade = n.y > 0.5 ? 0.5 : (n.x > n.z ? 0.3 : 0.42);
-    vec3 leafc = vec3(g2 * shade * uSkin * (0.7 + sp * 0.55));
-    leafc *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.3, vWorld.y));
-    gl_FragColor = vec4(leafc, 1.0);
+  float adj = amber ? 1.0 : log2(max(vTint.r, 0.05) / 0.845) * 4.0;
+  adj += log2(uSkin) * 3.2;
+  float L = top ? 6.0 : (side ? 3.0 : 5.0);
+  float glow = -1.0; // a lit pixel ignores the wall's own tone
+
+  if (part > 6.5) {
+    // what a street lamp does to the ground: a pool, thinning at its rim
+    if (!top) discard;
+    float r = length(vLocal.xz) / (vSize.x * 0.5);
+    float weave = mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0);
+    if (r > 1.0 || (r > 0.62 && weave < 0.5)) discard;
+    gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + (r < 0.34 ? 6.0 : 5.0) + 0.5) / 32.0);
     return;
   }
-  vec3 base = amber > 0.5 ? vec3(0.55, 0.38, 0.16) : vTint2 * tone;
-  // a street lamp breathes once in a long while — barely, like a real bulb
-  if (lampf > 0.5) {
-    float fl = hash(vec2(floor(uTime * 2.0), floor(vWorld.x * 3.7) + floor(vWorld.z * 7.1)));
-    base *= 1.0 - 0.5 * step(0.982, fl);
-    base *= 1.35; // the head glows above plain concrete
-  }
 
-  if (n.y > 0.5) {
-    // roofs carry weight up here: tile rows with seams, a hash per tile
-    vec2 rp = floor(vWorld.xz / 0.75);
-    base *= 0.9 + hash(rp) * 0.16;
-    if (fract(vWorld.x / 0.75) < 0.09) base *= 0.78;
-  }
-
-  // facades come in three skins, chosen by the lot's own dice:
-  // 0 office grid · 1 banded masonry · 2 glass curtain wall
-  if (n.y < 0.5) {
-    float style = floor(fract(vInfo.y * 7.31) * 3.0);
-    float floorIdx = floor(vWorld.y / uFloorH);
-    float u = n.x > n.z ? vWorld.z : vWorld.x;
-    float colIdx = floor(u * 3.0);
-    float f = fract(vWorld.y / uFloorH);
-    float cell = fract(u * 3.0);
-    float h = hash(vec2(floorIdx + vInfo.y * 91.7, colIdx));
-    float on = step(1.0 - (0.10 + vInfo.x * 0.35), h);
-
-    if (style < 0.5) {
-      // office grid — the classic sparse windows
-      float inBand = step(0.3, f) * step(f, 0.72);
-      float inCol = step(0.25, cell) * step(cell, 0.75);
-      float glow = inBand * inCol * on;
-      if (amber > 0.5) base = mix(base, vec3(0.95, 0.70, 0.35), glow);
-      else base = mix(base, vec3(0.86, 0.88, 0.92) * (0.5 + 0.5 * hash(vec2(colIdx, floorIdx))), glow * 0.9);
-    } else if (style < 1.5) {
-      // banded masonry — a bright spandrel line each storey, small panes
-      base *= 0.94;
-      if (f > 0.8) base *= 1.3;
-      float inBand = step(0.34, f) * step(f, 0.66);
-      float inCol = step(0.34, cell) * step(cell, 0.66);
-      float glow = inBand * inCol * on;
-      if (amber > 0.5) base = mix(base, vec3(0.95, 0.70, 0.35), glow);
-      else base = mix(base, vec3(0.82, 0.84, 0.9) * (0.5 + 0.5 * hash(vec2(colIdx, floorIdx))), glow * 0.9);
-    } else {
-      // glass curtain — mullion columns, lit floors glow whole
-      base *= 1.22;
-      float mull = step(0.86, fract(u * 2.0));
-      base *= 1.0 - 0.35 * mull;
-      float lit = step(1.0 - (0.06 + vInfo.x * 0.2), hash(vec2(floorIdx, vInfo.y * 53.7)));
-      float inBand = step(0.16, f) * step(f, 0.9);
-      if (amber > 0.5) base = mix(base, vec3(0.95, 0.70, 0.35), lit * inBand * 0.8);
-      else base = mix(base, vec3(0.8, 0.83, 0.9), lit * inBand * 0.55);
+  if (top) {
+    float ex = vSize.x * 0.5 - abs(vLocal.x);
+    float ez = vSize.z * 0.5 - abs(vLocal.z);
+    float e = min(ex, ez);
+    if ((part < 0.5 || part > 5.5) && min(vSize.x, vSize.z) > 0.6) {
+      // parapet, its shadow, then the roof itself
+      if (e < 0.085) L = 7.0;
+      else if (e < 0.19) L = 4.0;
+      else {
+        float kind = floor(fract(rnd * 5.17) * 3.0);
+        vec2 g = vLocal.xz + vSize.xz * 0.5;
+        if (kind < 0.5) { if (fract(g.x / COL) < 0.2) L = 5.0; }
+        else if (kind < 1.5) { if (hash(floor(g / 0.13) + rnd * 60.0) > 0.9) L = 5.0; }
+        else {
+          // someone gardens up there
+          float leaf = hash(floor(g / 0.12) + rnd * 90.0);
+          L = leaf > 0.7 ? 5.0 : (leaf > 0.3 ? 4.0 : 3.0);
+        }
+      }
+    } else if (part > 0.5 && part < 1.5) L = 6.0;
+    else {
+      L = 6.4;
+      // a broad lid (hall, dock, deck) is laid in planks, with a lit rim
+      if (min(vSize.x, vSize.z) > 1.2) {
+        vec2 g = vLocal.xz + vSize.xz * 0.5;
+        float along = vSize.x > vSize.z ? g.x : g.y;
+        L = e < 0.085 ? 7.4 : (fract(along / 0.47) < 0.2 ? 5.0 : 6.0);
+      }
     }
-    // faint storey seam
-    base *= 1.0 - 0.12 * step(f, 0.08);
-    // grounding shadow: buildings sit on the earth instead of floating
-    base *= 1.0 - 0.4 * (1.0 - smoothstep(0.0, 0.22, vWorld.y));
+    if (uWx > 1.5 && uWx < 2.5) L = L < 5.5 ? 7.0 : 8.0; // snow keeps to the roofs
+  } else {
+    float w = side ? vSize.z : vSize.x;
+    float u = (side ? vLocal.z : vLocal.x) + w * 0.5;
+    float up = vLocal.y;
+    float down = vSize.y - vLocal.y;
+    float sideK = side ? 31.0 : 0.0;
+
+    if (part < 0.5) {
+      float style = floor(fract(rnd * 7.31) * 5.0);
+      float cols = max(1.0, floor((w - 0.12) / COL));
+      float c = (u - (w - cols * COL) * 0.5) / COL;
+      float ci = floor(c);
+      float cf = fract(c);
+      bool inside = c >= 0.0 && c < cols && down > 0.2;
+      float fi = floor(vWorld.y / uFloorH);
+      float f = fract(vWorld.y / uFloorH);
+      vec2 cell = vec2(ci + sideK + floor(rnd * 97.0), fi);
+      float chance = 0.09 + vInfo.x * 0.3;
+      float glass = side ? 1.0 : 2.0;
+      float lit = 8.0 + step(0.45, hash(cell + 3.0));
+
+      if (style < 0.5) {
+        // plain flats: one window a bay, a pale sill under each
+        if (inside && cf > 0.25 && cf < 0.75) {
+          if (f > 0.3 && f < 0.8) {
+            L = f > 0.64 ? glass : glass + 0.6;
+            if (lamp(cell, chance) > 0.5) glow = lit;
+          } else if (f > 0.14 && f <= 0.3) L += 1.0;
+        }
+      } else if (style < 1.5) {
+        // brick: courses, a stone band each storey
+        float row = floor(vWorld.y / PXV / 2.0);
+        float b = hash(vec2(floor(u / (PXU * 3.0) + mod(row, 2.0) * 0.5), row + rnd * 40.0));
+        L -= 0.4;
+        if (b > 0.8) L -= 0.8;
+        if (f < 0.16) L += 1.6;
+        if (inside && cf > 0.25 && cf < 0.75 && f > 0.36 && f < 0.86) {
+          L = glass;
+          if (lamp(cell, chance) > 0.5) glow = lit;
+        }
+      } else if (style < 2.5) {
+        // glass tower: slim mullions, a slab line per storey, the sky
+        // lying across it in one long diagonal
+        L = side ? 2.0 : 3.0;
+        float slant = fract((u * 0.8 + vWorld.y * 0.42 + rnd * 9.0) * 0.36);
+        if (slant < 0.2) L += 1.0;
+        else if (slant > 0.27 && slant < 0.33) L += 1.0;
+        if (cf < 0.25) L += 1.0;
+        if (f < 0.17) L = side ? 3.0 : 5.0;
+        else if (inside && cf >= 0.25 && lamp(vec2(floor(ci * 0.5) + sideK + floor(rnd * 97.0), fi), chance * 0.8) > 0.5) glow = 8.0;
+      } else if (style < 3.5) {
+        // offices: long dark ribbons between concrete, desks still lit
+        if (u > 0.16 && w - u > 0.16 && down > 0.2 && f > 0.3 && f < 0.8) {
+          L = cf < 0.25 ? glass + 1.0 : glass;
+          if (cf >= 0.25 && lamp(cell, chance) > 0.5) glow = lit;
+        } else if (f > 0.8) L -= 1.0;
+        else if (f < 0.16) L += 1.0;
+      } else {
+        // the old kind: piers running up, tall windows two storeys high
+        float f2 = fract(vWorld.y / (uFloorH * 2.0));
+        float fi2 = floor(vWorld.y / (uFloorH * 2.0));
+        if (cf < 0.25) L += 1.0;
+        else if (inside && f2 > 0.16 && f2 < 0.86) {
+          bool arch = f2 > 0.78 && (cf < 0.5 || cf >= 0.98);
+          bool bar = f2 > 0.46 && f2 < 0.54;
+          L = bar || arch ? L - 1.0 : glass;
+          if (!bar && !arch && lamp(vec2(cell.x, fi2), chance) > 0.5) glow = lit;
+        }
+        if (f2 < 0.085) L += 1.0;
+      }
+      // corner stones, and the shade under the cornice
+      if (min(u, w - u) < PXU && glow < 0.0) L = side ? 4.0 : 6.0;
+      if (down > 0.12 && down < 0.2) L -= 1.5;
+      if (vWorld.y < 0.1) L -= 1.5;
+    } else if (part < 1.5) {
+      // the street floor: a door, shop windows, an awning or a sign
+      float mid = abs(u - w * 0.5);
+      bool door = !side && mid < 0.235;
+      float shop = floor(fract(rnd * 3.77) * 3.0);
+      bool open = fract(rnd * 11.3) > 0.35;
+      L = side ? 3.0 : 5.0;
+      if (up > 0.46) {
+        float k = floor(u / PXU);
+        if (shop < 0.5) L = mod(floor(k / 2.0), 2.0) < 0.5 ? (side ? 5.0 : 7.0) : (side ? 2.0 : 3.0);
+        else if (shop < 1.5) {
+          L = side ? 1.0 : 2.0;
+          if (!side && up < 0.56 && mid < w * 0.32 && hash(vec2(k, rnd * 200.0)) > 0.42) glow = 8.0;
+        } else if (up > 0.54) L += 1.0;
+      } else if (door) {
+        if (mid > 0.14) L = 6.0;
+        else {
+          L = 1.0;
+          if (up > 0.36) glow = open ? 9.0 : -1.0;
+          else if (u - w * 0.5 > 0.04 && up > 0.16 && up < 0.24) L = 6.0; // the handle
+        }
+        if (up < 0.07) L = 6.0; // a step
+      } else if (up > 0.13 && up < 0.42 && min(u, w - u) > 0.12) {
+        float pane = fract(u / 0.47);
+        if (pane > 0.2) {
+          L = side ? 1.0 : 2.0;
+          float bay = floor(u / 0.47) + sideK;
+          if (open && hash(vec2(bay, rnd * 77.0)) > 0.35) {
+            glow = up < 0.22 && hash(vec2(floor(u / PXU), rnd * 31.0)) > 0.5 ? 6.0 : 8.0;
+          } else if (up > 0.34) L += 1.0;
+        }
+      } else if (up < 0.08) L -= 1.0;
+    } else if (part < 2.5 || part > 5.5) {
+      if (down < 0.07) L += 1.0;
+      if (vWorld.y < 0.08) L -= 1.0;
+    } else if (part < 3.5) {
+      // staves and hoops
+      if (fract(u / (PXU * 2.0)) < 0.5) L -= 1.0;
+      if (fract(up / 0.2) < 0.36) L = side ? 2.0 : 3.0;
+    } else if (part < 4.5) {
+      glow = fract(u / COL) < 0.25 || down < 0.08 || up < 0.08 ? -1.0 : 9.0;
+    } else glow = 8.0;
   }
-  gl_FragColor = vec4(base, 1.0);
+
+  L = (glow > 0.0 ? glow + min(0.0, adj + 1.2) : (top ? min(L + adj, 8.0) : L + adj));
+  float i = clamp(floor(L + 0.5), 0.0, 9.0);
+  if (amber) {
+    // tonight's building wears the amber ramp, step for step
+    float a = 0.0;
+    if (i > 0.5) a = 1.0;
+    if (i > 2.5) a = 2.0;
+    if (i > 4.5) a = 3.0;
+    if (i > 5.5) a = 4.0;
+    if (i > 6.5) a = 8.0;
+    if (i > 7.5) a = 5.0;
+    if (i > 8.5) a = 6.0;
+    gl_FragColor = vec4(0.0, 0.0, 0.0, (10.0 + a + 0.5) / 32.0);
+    return;
+  }
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + i + 0.5) / 32.0);
 }
 `;
 
@@ -403,15 +554,17 @@ void main() {
 `;
 
 const GROUND_FRAG = `
-precision mediump float;
+precision highp float;
 varying vec3 vWorld;
 uniform sampler2D uMap;
 uniform vec2 uMin;
 uniform vec2 uInv;
-uniform vec2 uTexel;
-uniform float uWx; // 0 clear, 1 rain, 2 snow, 3 fog
+uniform float uWx;   // 0 clear, 1 rain, 2 snow, 3 fog
+uniform float uYaw;
+uniform float uTime;
 
 float hash21(vec2 p) {
+  p = mod(p, 512.0);
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 float vn(vec2 p) {
@@ -424,60 +577,111 @@ float vn(vec2 p) {
   float d = hash21(i + vec2(1.0, 1.0));
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
+float idAt(vec2 xz) { return floor(texture2D(uMap, (xz - uMin) * uInv).r * 255.0 + 0.5); }
+
+// offset from a point on the ground, in drawn pixels as the screen sees
+// them: small things are planted in the world but drawn upright
+vec2 seen(vec2 d) {
+  float s = sin(uYaw);
+  float c = cos(uYaw);
+  return floor(vec2(d.x * c - d.y * s, -(d.x * s + d.y * c) * 0.581) * 15.1 + 0.5);
+}
+bool at(vec2 q, float x, float y) { return q.x == x && q.y == y; }
 
 void main() {
-  vec2 uv = (vWorld.xz - uMin) * uInv;
-  float id = texture2D(uMap, uv).r * 255.0;
+  vec2 p = vWorld.xz;
+  float id = idAt(p);
   if (id < 0.5) discard;
-  vec2 px = floor(vWorld.xz * 2.0);
-  float n = hash21(px);
-  vec2 slab = floor(vWorld.xz / 1.5);
-  float tone;
+  float L;
+  bool snow = uWx > 1.5 && uWx < 2.5;
+  bool rain = uWx > 0.5 && uWx < 1.5;
+
+  // what lies a hand's breadth away: kerbs and shorelines live here
+  float e1 = idAt(p + vec2(0.1, 0.0));
+  float e2 = idAt(p - vec2(0.1, 0.0));
+  float e3 = idAt(p + vec2(0.0, 0.1));
+  float e4 = idAt(p - vec2(0.0, 0.1));
+  float lo = min(min(e1, e2), min(e3, e4));
+  float hi = max(max(e1, e2), max(e3, e4));
+
   if (id < 1.5) {
-    // meadow: a slow tone field + fine speckle + rare pale wildflowers
-    tone = 0.14 + vn(vWorld.xz / 6.0) * 0.08 + n * 0.04;
-    if (hash21(px + 17.0) > 0.995) tone = 0.5;
+    // meadow: two quiet greens in drifts, with things growing in them
+    float field = vn(p / 4.5) * 0.7 + vn(p / 1.3) * 0.3;
+    L = field > 0.5 ? 2.4 : 1.6;
+    if (snow) L = field > 0.44 ? 6.0 : 5.0;
+    vec2 g = floor(p / 0.85);
+    float k = hash21(g + 5.0);
+    if (k > 0.36) {
+      vec2 q = seen(p - (g + 0.22 + 0.56 * vec2(hash21(g + 11.0), hash21(g + 23.0))) * 0.85);
+      float up = snow ? -2.0 : 2.4;
+      if (k > 0.72) {
+        // a tuft: three blades
+        if (at(q, 0.0, 0.0) || at(q, 0.0, 1.0) || at(q, 0.0, 2.0) || at(q, -1.0, 0.0) || at(q, 1.0, 0.0) || at(q, -2.0, 1.0) || at(q, 2.0, 1.0)) L += up;
+        if (k > 0.94 && !snow) { // in flower
+          if (at(q, 0.0, 3.0)) L = 9.0;
+          if (at(q, -1.0, 3.0) || at(q, 1.0, 3.0) || at(q, 0.0, 4.0)) L = 7.0;
+        }
+      } else if (k > 0.41) {
+        if (at(q, 0.0, 0.0) || at(q, 0.0, 1.0) || at(q, 1.0, 0.0)) L += up;
+      } else {
+        // a stone, and the little shade it throws
+        if (q.y == 1.0 && q.x > -1.5 && q.x < 1.5) L = 5.0;
+        if (q.y == 0.0 && q.x > -2.5 && q.x < 1.5) L = snow ? 4.0 : 3.0;
+        if (q.y == -1.0 && q.x > -1.5 && q.x < 2.5) L = snow ? 5.0 : 0.0;
+      }
+    }
+    if (hi > 3.5) L = snow ? 6.0 : 4.0; // sand where the water stops
   } else if (id < 2.5) {
-    // street: stone slabs with grout lines
-    tone = 0.27 + hash21(slab) * 0.09;
-    vec2 f = fract(vWorld.xz / 1.5);
-    if (f.x < 0.07 || f.y < 0.07) tone *= 0.55;
+    // street: running-bond paving inside a pale kerb
+    float row = floor(p.y / 0.5);
+    vec2 slab = vec2(floor(p.x / 1.0 + mod(row, 2.0) * 0.5), row);
+    vec2 f = vec2(fract(p.x / 1.0 + mod(row, 2.0) * 0.5), fract(p.y / 0.5));
+    float k = hash21(slab + 3.0);
+    L = k > 0.82 ? 4.0 : 3.0;
+    if (f.x < 0.07 || f.y < 0.14) L = 2.0;
+    else if (k < 0.05 && hash21(floor(p / 0.12)) > 0.6) L = 2.0; // a worn one
+    if (snow) L = (f.x < 0.07 || f.y < 0.14) ? 3.0 : 4.0;
+    if (rain) {
+      float pd = vn(p / 1.4 + 40.0);
+      if (pd > 0.74) {
+        L = 1.0;
+        vec2 q = seen(p - (floor(p / 0.8) + 0.5) * 0.8);
+        if (q.y == 0.0 && abs(q.x) < 2.5 && hash21(floor(p / 0.8) + floor(uTime * 1.5)) > 0.6) L = 6.0;
+      } else if (pd > 0.71) L = 4.0;
+    }
+    if (lo < 1.5 || hi > 2.5) L = snow ? 6.0 : 5.0;
   } else if (id < 3.5) {
-    // plaza: quiet cells, one seam per calendar cell
-    tone = 0.175 + n * 0.045;
-    vec2 f2 = fract(vWorld.xz / 3.0);
-    if (f2.x < 0.035 || f2.y < 0.035) tone *= 0.62;
+    // plaza: one flagstone per half-day, a seam between the days
+    vec2 day = fract(p / 3.0);
+    vec2 flag = floor(p / 0.75);
+    vec2 ff = fract(p / 0.75);
+    L = hash21(flag + 9.0) > 0.86 ? 3.0 : 2.0;
+    if (ff.x < 0.1 || ff.y < 0.1) L = 1.0;
+    if (day.x < 0.03 || day.y < 0.03) L = 3.0;
+    if (snow) L = (day.x < 0.03 || day.y < 0.03) ? 3.0 : 5.0;
   } else {
-    // night sea between the month-islands: near-black swell bands and
-    // the rare glint of something reflected
-    tone = 0.05 + vn(vWorld.xz / 5.0) * 0.035;
-    if (hash21(px + 41.0) > 0.9985) tone = 0.34;
+    // night sea between the month-islands: short strokes that come and go
+    L = 0.0;
+    vec2 g = floor(p / 1.6);
+    float k = hash21(g + 61.0);
+    vec2 q = seen(p - (g + 0.25 + 0.5 * vec2(k, hash21(g + 71.0))) * 1.6);
+    float beat = fract(uTime * 0.09 + k * 5.0);
+    if (k > 0.45 && beat < 0.6) {
+      if (q.y == 0.0 && q.x > -4.5 && q.x < 2.5) L = 2.0;
+      if (q.y == 1.0 && q.x > 0.5 && q.x < 4.5) L = 2.0;
+      if (k > 0.94 && q.y == 0.0 && abs(q.x) < 1.5) L = 6.0; // a star, reflected
+    }
+    if (lo < 3.5) L = 4.0; // foam
+    else if (min(min(idAt(p + vec2(0.45, 0.0)), idAt(p - vec2(0.45, 0.0))),
+                 min(idAt(p + vec2(0.0, 0.45)), idAt(p - vec2(0.0, 0.45)))) < 3.5) L = 1.0;
   }
-  // neighbours: void pulls a cliff shadow, sea meets land in a pale shoal
-  float rim = min(
-    min(texture2D(uMap, uv + vec2(uTexel.x, 0.0)).r,
-        texture2D(uMap, uv - vec2(uTexel.x, 0.0)).r),
-    min(texture2D(uMap, uv + vec2(0.0, uTexel.y)).r,
-        texture2D(uMap, uv - vec2(0.0, uTexel.y)).r));
-  float rimMax = max(
-    max(texture2D(uMap, uv + vec2(uTexel.x, 0.0)).r,
-        texture2D(uMap, uv - vec2(uTexel.x, 0.0)).r),
-    max(texture2D(uMap, uv + vec2(0.0, uTexel.y)).r,
-        texture2D(uMap, uv - vec2(0.0, uTexel.y)).r));
-  if (rim * 255.0 < 0.5) tone = 0.04; // cliff shadow against open space
-  if (id > 3.5 && rimMax * 255.0 > 0.5 && rimMax * 255.0 < 3.5) tone = 0.115; // lapping shoal
-  if (id < 3.5 && id > 0.5 && rimMax * 255.0 > 3.5) tone = max(tone, 0.2); // lit sand at the waterline
-  if (uWx > 1.5 && uWx < 2.5) {
-    // snow: the meadow blankets over, walked streets stay darker
-    if (id < 1.5) tone = 0.5 + n * 0.06;
-    else if (id > 2.5) tone = 0.36 + n * 0.05;
-    else tone = mix(tone, 0.4, 0.45);
-  } else if (uWx > 0.5 && uWx < 1.5) {
-    tone *= 0.8; // rain-dark ground
-  }
-  gl_FragColor = vec4(vec3(tone), 1.0);
+  if (lo < 0.5) L = 3.0; // the island's own edge, against open space
+  if (rain && id < 3.5) L = max(0.0, L - 0.6);
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + clamp(floor(L + 0.5), 0.0, 9.0) + 0.5) / 32.0);
 }
 `;
+
+const PART_CODE = { wall: 0, street: 1, trim: 2, tank: 3, lantern: 4, panel: 5, cornice: 6, pool: 7 } as const;
 
 type Handles = {
   renderer: THREE.WebGLRenderer;
@@ -490,17 +694,19 @@ type Handles = {
   mesh: THREE.InstancedMesh | null;
   buildingMat: THREE.ShaderMaterial | null;
   lotOfInstance: Lot[];
-  boxesPerInstance: { lot: Lot; box: { x: number; y: number; z: number; w: number; h: number; d: number }; leaf?: boolean; lampHead?: boolean }[];
-  /** bought groves — sprites placed by the sprite pass, swaying in gusts */
+  boxesPerInstance: { lot: Lot; box: VoxBox; leaf?: boolean; lampHead?: boolean }[];
+  /** drawn things that stand still: groves (which sway in gusts), benches,
+   *  planters, streak lamps */
   trees: { x: number; z: number; name: string; mirror: number }[];
   /** fixed-point animations: fountains, boats, lanterns, bells, dust */
   animSpots: {
     x: number;
     y: number;
     z: number;
-    worldH: number;
     frames: string[];
     pick: (t: number) => number;
+    /** things that wander: an offset from the spot, in world units */
+    drift?: (t: number) => { x: number; y: number; z: number };
   }[];
   spriteMesh: THREE.InstancedMesh | null;
   spriteMat: THREE.ShaderMaterial | null;
@@ -516,19 +722,14 @@ type Handles = {
 
 const WEATHER_N = 480;
 
+/** rain and snow: one flat stone ink each, so a drop is a clean line and a
+ *  flake a clean dot instead of a shaded crumb */
 const CREATURE_FRAG = `
 precision mediump float;
 varying vec3 vNormal;
 varying vec3 vTint;
 void main() {
-  vec3 n = abs(vNormal);
-  float tone = n.y > 0.5 ? 1.0 : (n.x > n.z ? 0.55 : 0.78);
-  if (vTint.r > 1.9) {
-    // you — the one amber figure in the city
-    gl_FragColor = vec4(vec3(0.92, 0.62, 0.22) * tone, 1.0);
-    return;
-  }
-  gl_FragColor = vec4(vTint * tone, 1.0);
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + floor(clamp(vTint.r, 0.0, 0.95) * 10.0) + 0.5) / 32.0);
 }
 `;
 
@@ -552,7 +753,7 @@ void main() {
  */
 const SPRITE_VERT = `
 attribute vec4 aRect;   // atlas rect in texels: x, y, w, h
-attribute vec3 aParam;  // world height, mirror flag, amber flag
+attribute vec3 aParam;  // world height, mirror flag, 1 amber + 2 in front of the city
 varying vec2 vUv2;
 varying float vAmber;
 uniform vec2 uRes;
@@ -561,38 +762,39 @@ uniform float uAtlas;
 uniform vec3 uCamOff;    // small shift toward the camera for depth
 uniform float uSnap;     // 1 when the camera is at rest on a detent
 void main() {
-  vAmber = aParam.z;
+  vAmber = mod(aParam.z, 2.0);
   vec4 anchor = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
   anchor.xyz += uCamOff;
   vec4 clip = projectionMatrix * viewMatrix * anchor;
   vec2 pix = (clip.xy / clip.w * 0.5 + 0.5) * uRes;
   float kf = aParam.x * uPxY / max(aRect.w, 1.0);
-  float k = uSnap > 0.5 ? max(1.0, floor(kf + 0.5)) : max(0.25, kf);
+  // past the widest stop a whole pixel would leave a tree taller than the
+  // towers: out there sprites shrink too, by clean halves and thirds
+  float k = kf < 0.4 ? 1.0 / floor(1.0 / max(kf, 0.05) + 0.5)
+    : uSnap > 0.5 ? max(1.0, floor(kf + 0.5)) : kf;
   vec2 corner = vec2(position.x + 0.5, position.y);
   vec2 sz = aRect.zw * k;
   vec2 p = pix + vec2((corner.x - 0.5) * sz.x, corner.y * sz.y);
   if (uSnap > 0.5) p = floor(p + 0.5);
   vec2 ndc = p / uRes * 2.0 - 1.0;
-  gl_Position = vec4(ndc * clip.w, clip.z, clip.w);
+  float depth = aParam.z > 1.5 ? -0.99 * clip.w : clip.z;
+  gl_Position = vec4(ndc * clip.w, depth, clip.w);
   float u = mix(corner.x, 1.0 - corner.x, aParam.y);
   vUv2 = (aRect.xy + vec2(u * aRect.z, (1.0 - corner.y) * aRect.w)) / uAtlas;
 }
 `;
 
 const SPRITE_FRAG = `
-precision mediump float;
+precision highp float; // half floats cannot address a 512 px atlas
 varying vec2 vUv2;
 varying float vAmber;
 uniform sampler2D uTex;
 void main() {
   float a = texture2D(uTex, vUv2).a;
   if (a > 0.94) discard; // transparent
-  float i = floor(a * 16.0);
-  if (vAmber > 0.5 && i > 1.5) {
-    // the amber you: mid greys onto the amber ramp, outline stays dark
-    i = i < 3.5 ? 8.0 : (i < 5.5 ? 9.0 : (i < 6.5 ? 10.0 : 11.0));
-  }
-  gl_FragColor = vec4(0.0, 0.0, 0.0, (i + 0.5) / 16.0);
+  float i = floor(a * 32.0);
+  if (vAmber > 0.5) i += 10.0; // the amber you: same drawing, second ramp
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (i + 0.5) / 32.0);
 }
 `;
 
@@ -605,6 +807,9 @@ export type CityDecor = {
   observatory: boolean;
   sister: boolean;
   comet: boolean;
+  balloon: boolean;
+  windmill: boolean;
+  ferris: boolean;
 };
 export type CityWeather = "none" | "rain" | "snow" | "fog";
 
@@ -832,10 +1037,12 @@ export function City3D({
 
       // storey-quantised rise: floors land one by one
       const targetH = box.h;
-      const currentH = Math.max(
-        FLOOR_H * 0.5,
-        Math.round((targetH * rise) / FLOOR_H) * FLOOR_H,
-      );
+      // once it has landed a box is exactly as tall as it was drawn —
+      // rounding used to blow every cornice and sign up to half a storey
+      const currentH =
+        rise >= 0.999
+          ? targetH
+          : Math.min(targetH, Math.max(FLOOR_H * 0.5, Math.round((targetH * rise) / FLOOR_H) * FLOOR_H));
       m.makeScale(box.w, currentH, box.d);
       m.setPosition(box.x, box.y * rise, box.z);
       h.mesh.setMatrixAt(i, m);
@@ -849,10 +1056,10 @@ export function City3D({
         tintAttr.setXYZ(i, 0.56, 0.56, 0.58);
         continue;
       }
-      if (lot.file === "__decor__") {
+      if (lot.file === "__decor__" || lot.file === "__billboard__") {
         // seed marks the part: 2 structure, 3 lamp head, 4 foliage, 5 sparkle
         const v =
-          lot.seed === 3 ? 1.5 : lot.seed === 4 ? 0.98 : lot.seed === 5 ? 1.6 : lot.seed === 7 ? 0.82 : 0.55;
+          lot.seed === 3 ? 1.25 : lot.seed === 4 ? 0.98 : lot.seed === 5 ? 1.3 : lot.seed === 7 ? 0.45 : lot.seed === 8 ? 1.8 : 0.8;
         tintAttr.setXYZ(i, v, v, v * 1.03);
         continue;
       }
@@ -898,41 +1105,12 @@ export function City3D({
       const you0 = h.creatures.find((cc) => cc.kind === "you");
       if (you0) {
         centreAnchorRef.current = false;
-        // the ceremony lands mid-CROSSROADS: a spot in a street gap on
-        // BOTH axes (a corridor between towers still hides you — the
-        // sliver-behind-a-tower lesson), scored to sit dead centre of
-        // the intersection square, then as near the city's heart as fits
-        const cx0 = centerRef.current.x;
-        const cz0 = centerRef.current.z;
-        const bl = pl.blocks;
-        const open = (x: number, z: number) =>
-          !bl.some((b) => x > b.x - 1.5 && x < b.x + 21 + 1.5) &&
-          !bl.some((b) => z > b.z - 1.5 && z < b.z + 18 + 1.5);
-        const clr = (x: number, z: number) => {
-          let cxm = Infinity;
-          let czm = Infinity;
-          for (const b of bl) {
-            cxm = Math.min(cxm, Math.max(0, x <= b.x ? b.x - x : x - (b.x + 21)));
-            czm = Math.min(czm, Math.max(0, z <= b.z ? b.z - z : z - (b.z + 18)));
-          }
-          return Math.min(cxm, czm);
-        };
-        let tx = cx0;
-        let tz = cz0;
-        let bestT = Infinity;
-        for (let gx = -24; gx <= 24; gx += 1) {
-          for (let gz = -24; gz <= 24; gz += 1) {
-            const x = cx0 + gx;
-            const z = cz0 + gz;
-            if (!open(x, z)) continue;
-            const score = Math.sqrt(gx * gx + gz * gz) - clr(x, z) * 6;
-            if (score < bestT) {
-              bestT = score;
-              tx = x;
-              tz = z;
-            }
-          }
-        }
+        // the ceremony lands on the newest month's front street: the camera
+        // looks from the south-east, so there is only sea before you and no
+        // tower can stand in the way. The guide comes along the same street.
+        const front = pl.blocks[pl.blocks.length - 1];
+        const tx = front.x + OVERTURE_STREET.x + OVERTURE_STREET.walk;
+        const tz = front.z + OVERTURE_STREET.z;
         let bestS = 0;
         let bestD = Infinity;
         for (let s2 = 0; s2 < 130; s2 += 0.25) {
@@ -947,10 +1125,9 @@ export function City3D({
         const p0 = poseAt(you0, pl, t + bestS);
         // the leftover ride is small (a ring already runs these streets)
         offsetRef.current.set(you0.key, { x: tx - p0.x, z: tz - p0.z });
-        // and the crane aims HERE from the very top: the descent's last
-        // frame is the crossroads with you in it — no pan afterwards
-        panRef.current.x = tx - centerRef.current.x;
-        panRef.current.z = tz - centerRef.current.z;
+        // the wide shot holds the whole city; the crane drifts to you on
+        // its way down and arrives with you in frame — no pan afterwards
+        overturePanRef.current = { x: tx - OVERTURE_STREET.walk - centerRef.current.x, z: tz - centerRef.current.z };
         panTargetRef.current = null;
       }
     }
@@ -1233,7 +1410,7 @@ export function City3D({
     };
     // street ornaments: bought once, standing every night
     for (const orn of ornamentsRef.current) {
-      place(`orn_${orn.id}`, orn.x, 0, orn.z, SPRITE_WORLD_H[`orn_${orn.id}`] ?? 1.0, 0, 0);
+      place(`orn_${orn.id}`, orn.x, 0, orn.z, spriteHeight(`orn_${orn.id}`), 0, 0);
     }
     for (let i = 0; i < h.creatures.length; i += 1) {
       const c = h.creatures[i];
@@ -1270,11 +1447,16 @@ export function City3D({
           if ((c.seed >>> 3) % 100 >= fr) continue;
         }
       }
-      const frame = p.moving ? beat : "i";
-      // wardrobe variety: each resident keeps one of three looks for life
+      // four beats to a walk: stride, feet together, stride, feet together
+      const step4 = ((Math.floor(p.phase / (Math.PI / 2)) % 4) + 4) % 4;
+      const legs = step4 === 0 ? "a" : step4 === 2 ? "b" : "i";
+      const frame = p.moving ? legs : "i";
+      // wardrobe variety: each resident keeps one of twelve looks for life
       const look2 = c.kind === "person" ? `npc${c.seed % CITIZENS.length}` : c.kind;
       const encScale =
         enc && (c.kind === "you" || c.key === enc.key) ? 1 + 0.7 * enc.blend : 1;
+      // two people talking are the scene: no tower may stand in front of them
+      const front = encScale > 1 ? 2 : 0;
       let sname = `${look2}_${dir}_${frame}`;
       // standing people facing you blink now and then
       if (
@@ -1291,36 +1473,40 @@ export function City3D({
         p.x,
         p.y,
         p.z,
-        (SPRITE_WORLD_H[look2] ?? 1.4) * encScale,
+        // the frame's own height, not the kind's: frames differ by a row, and
+        // that row once tipped a walking cat onto the next whole scale
+        spriteHeight(sname) * encScale,
         mirror,
-        c.kind === "you" ? 1 : 0,
+        (c.kind === "you" ? 1 : 0) + front,
       );
       if (w === "rain" && (c.kind === "person" || c.kind === "you")) {
-        place("umbrella", p.x, p.y + SPRITE_WORLD_H[c.kind] * 0.92, p.z, SPRITE_WORLD_H.umbrella, 0, 0);
+        // held in the off hand, a quarter of the way up, turning with them
+        place("umbrella", p.x, p.y + SPRITE_WORLD_H[c.kind] * encScale * 0.25, p.z, spriteHeight("umbrella") * encScale, mirror, front);
       }
       const em = stateRef.current.emote;
       if (em && em.key === c.key && now < em.until) {
-        place(em.icon, p.x, p.y + SPRITE_WORLD_H[look2] + 0.3, p.z, 0.5, 0, 0);
+        place(em.icon, p.x, p.y + SPRITE_WORLD_H[c.kind] * encScale + 0.15, p.z, spriteHeight(em.icon), 0, front);
       }
       if (enc && enc.phase === "walk" && c.key === enc.key) {
-        place("emote_notice", p.x, p.y + (SPRITE_WORLD_H[look2] ?? 1.4) * encScale + 0.3, p.z, 0.5, 0, 0);
+        place("emote_notice", p.x, p.y + SPRITE_WORLD_H[c.kind] * encScale + 0.15, p.z, spriteHeight("emote_notice"), 0, front);
       }
       const q = stateRef.current.quest;
       if (q && !q.done && q.key === c.key && !(enc && enc.key === c.key)) {
-        place("emote_question", p.x, p.y + (SPRITE_WORLD_H[look2] ?? 1.4) * encScale + 0.3, p.z, 0.5, 0, 0);
+        place("emote_question", p.x, p.y + SPRITE_WORLD_H[c.kind] * encScale + 0.15, p.z, spriteHeight("emote_question"), 0, 0);
       }
     }
-    // the groves sway in travelling gusts — a wave of wind, not a metronome
+    // standing things; the groves among them sway in travelling gusts — a wave of wind, not a metronome
     for (const tr of h.trees) {
       const gust = Math.sin(t * 0.9 - (tr.x + tr.z) * 0.22) > 0.86;
       const nm = gust && h.spriteFrames[tr.name + "_b"] ? tr.name + "_b" : tr.name;
-      place(nm, tr.x, 0, tr.z, SPRITE_WORLD_H[tr.name] ?? 1.4, tr.mirror, 0);
+      place(nm, tr.x, 0, tr.z, spriteHeight(tr.name), tr.mirror, 0);
     }
     // fixed-point animations: water, boats, lanterns, the hourly bell
     for (const sp of h.animSpots) {
       const fi = sp.pick(t);
       if (fi < 0) continue;
-      place(sp.frames[fi] ?? sp.frames[0], sp.x, sp.y, sp.z, sp.worldH, 0, 0);
+      const d = sp.drift?.(t);
+      place(sp.frames[fi] ?? sp.frames[0], sp.x + (d?.x ?? 0), sp.y + (d?.y ?? 0), sp.z + (d?.z ?? 0), spriteHeight(sp.frames[0]), 0, 0);
     }
     for (; si < h.spriteMesh.count; si += 1) rect.setXYZW(si, 0, 0, 0, 0);
     h.spriteMesh.instanceMatrix.needsUpdate = true;
@@ -1374,7 +1560,7 @@ export function City3D({
       const ph = seeds[i * 3 + 2];
       if (w === "rain") {
         const y = H - ((t * 11 + ph * H * 5) % H);
-        m.makeScale(0.03, 0.5, 0.03);
+        m.makeScale(0.05, 0.62, 0.05); // one pixel wide, eight long
         m.setPosition(wrap(sx + y * 0.06, x0), y, wrap(sz, z0));
       } else {
         const y = H - ((t * 1.3 + ph * H * 2) % H);
@@ -1477,6 +1663,10 @@ export function City3D({
         const p = Math.min(1, (performance.now() - overTw.t0) / overTw.dur);
         const eased = p < 0.5 ? 2 * p * p : 1 - ((2 - 2 * p) ** 2) / 2;
         viewRef.current = overTw.from + (overTw.to - overTw.from) * eased;
+        if (overTw.crane && overturePanRef.current) {
+          panRef.current.x = overturePanRef.current.x * eased;
+          panRef.current.z = overturePanRef.current.z * eased;
+        }
         if (p >= 1) overtureTweenRef.current = null;
         animating = true;
       } else if (viewGoalRef.current !== null) {
@@ -1570,6 +1760,10 @@ export function City3D({
           basePalRef.current.forEach((c, i2) => {
             colors[i2].copy(c).multiplyScalar(i2 === 0 ? 1 : lift);
           });
+          const stone = h.quantMat.uniforms.uStone.value as THREE.Color[];
+          STONE_INK.forEach((c, i2) => {
+            stone[i2].setStyle(c, THREE.LinearSRGBColorSpace).multiplyScalar(i2 === 9 ? 1 : lift);
+          });
         }
       }
 
@@ -1596,6 +1790,8 @@ export function City3D({
       // integer-multiple blit; the margin stays background)
       h.quantMat.uniforms.uTime.value = now / 1000;
       h.buildingMat!.uniforms.uTime.value = now / 1000;
+      h.groundMat!.uniforms.uTime.value = now / 1000;
+      h.groundMat!.uniforms.uYaw.value = yawRef.current;
       // tonight's real moon — synodic month from the Jan 2000 new moon
       h.quantMat.uniforms.uMoon.value =
         (((now + performance.timeOrigin - 947182440000) % 2551442877) + 2551442877) % 2551442877 / 2551442877;
@@ -1655,7 +1851,9 @@ export function City3D({
   const overtureDoneRef = useRef(false);
   const overtureHoldRef = useRef(false);
   const centreAnchorRef = useRef(false);
-  const overtureTweenRef = useRef<{ t0: number; from: number; to: number; dur: number } | null>(null);
+  const overtureTweenRef = useRef<{ t0: number; from: number; to: number; dur: number; crane?: boolean } | null>(null);
+  /** where the opening crane comes to rest, relative to the city's centre */
+  const overturePanRef = useRef<{ x: number; z: number } | null>(null);
   /* the wonder beat: you stop, face the lens, look around — the camera
      steps in close, and your frozen spot is where the guide finds you */
   const wonderRef = useRef(false);
@@ -1693,7 +1891,7 @@ export function City3D({
     }
     if (overtureGo && overtureHoldRef.current) {
       overtureHoldRef.current = false;
-      overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 5000 };
+      overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 5000, crane: true };
       loopRef.current?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1786,6 +1984,12 @@ export function City3D({
         uRes: { value: new THREE.Vector2(320, 270) },
         uPal: { value: pal.map((c) => new THREE.Color(c)) },
         // basePal stays untouched; the frame loop lifts uPal by hour
+        // drawn pixels show the hex they were mixed as. A plain new Color()
+        // converts to linear, and this shader never converts back — that
+        // sank every sprite one or two steps into the night
+        uInk: { value: [...INK, ...AMBER_INK].map((c) => new THREE.Color().setStyle(c, THREE.LinearSRGBColorSpace)) },
+        uStone: { value: STONE_INK.map((c) => new THREE.Color().setStyle(c, THREE.LinearSRGBColorSpace)) },
+        uSkyH: { value: SKY_H },
         uAmber: { value: new THREE.Color(PALETTE.amber) },
         uAmberDim: { value: new THREE.Color("#8a6c3c") },
         uFog: { value: 0 },
@@ -1822,8 +2026,9 @@ export function City3D({
           uMap: { value: null },
           uMin: { value: new THREE.Vector2() },
           uInv: { value: new THREE.Vector2() },
-          uTexel: { value: new THREE.Vector2() },
           uWx: { value: 0 },
+          uYaw: { value: 0 },
+          uTime: { value: 0 },
         },
         vertexShader: GROUND_VERT,
         fragmentShader: GROUND_FRAG,
@@ -1834,7 +2039,7 @@ export function City3D({
       weatherMesh: null,
       beam: null,
       buildingMat: new THREE.ShaderMaterial({
-        uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uTime: { value: 0 } },
+        uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uTime: { value: 0 }, uWx: { value: 0 } },
         vertexShader: BUILDING_VERT,
         fragmentShader: BUILDING_FRAG,
       }),
@@ -1919,6 +2124,9 @@ export function City3D({
     }
     const entries: Handles["boxesPerInstance"] = [];
     const spots: Handles["animSpots"] = [];
+    // anything small and drawn that simply stands there: benches, planters,
+    // streak lamps, trees (boxes this size never read as what they are)
+    const standing: Handles["trees"] = [];
     for (const lot of plan.lots) {
       for (const box of massing(lot)) entries.push({ lot, box });
     }
@@ -1942,7 +2150,7 @@ export function City3D({
       entries.push({ lot: { ...decorLot(hx, hz), seed: 3 }, box: { x: hx - 1.6, y: 1.85, z: hz - 0.6, w: 1.2, h: 0.12, d: 0.12 } });
       entries.push({ lot: decorLot(hx, hz), box: { x: hx + 1.4, y: 0.15, z: hz + 0.5, w: 0.8, h: 0.5, d: 0.8 } });
       spots.push({
-        x: hx - 2.2, y: -0.08, z: hz + 1.5, worldH: 0.65,
+        x: hx - 2.2, y: -0.08, z: hz + 1.5,
         frames: ["boat_a", "boat_b"],
         pick: (t) => (Math.sin(t * 1.7) > 0 ? 0 : 1),
       });
@@ -1956,12 +2164,21 @@ export function City3D({
       const vz = a.z + 3 * CELL;
       const mid = (ax + bx2) / 2;
       const len = Math.max(2, bx2 - ax);
-      entries.push({ lot: { ...decorLot(mid, vz), seed: 3 }, box: { x: mid, y: 2.2, z: vz, w: len, h: 0.18, d: 0.9 } });
+      entries.push({ lot: decorLot(mid, vz), box: { x: mid, y: 2.2, z: vz, w: len, h: 0.18, d: 0.9 } });
       for (let pi2 = 0; pi2 <= 2; pi2 += 1) {
         const px2 = ax + (len * pi2) / 2;
         entries.push({ lot: decorLot(px2, vz), box: { x: px2, y: 0, z: vz, w: 0.25, h: 2.2, d: 0.25 } });
       }
+      // a car crosses every so often: seven seconds over, seven of empty road
+      const CAR = 7;
+      spots.push({
+        x: ax, y: 2.38, z: vz,
+        frames: ["car_a"],
+        pick: (t) => (t % (CAR * 2) < CAR ? 0 : -1),
+        drift: (t) => ({ x: Math.min(1, (t % (CAR * 2)) / CAR) * len, y: 0, z: 0 }),
+      });
     }
+    const plots: Plot[] = []; // land the coast must grow to carry them
     if (decor.observatory && plan.blocks.length > 0) {
       // a dome on the meadow past the newest block's far corner,
       // clear of the ring road, watching the galaxy
@@ -1972,7 +2189,7 @@ export function City3D({
       if (forcedO) {
         ox2 = forcedO.x;
         oz2 = forcedO.z;
-      }
+      } else plots.push({ x0: ox2 - 1, x1: ox2 + 1, z0: oz2 - 1, z1: oz2 + 1, doorX: ox2, roadZ: oz2 + 1 });
       entries.push({ lot: decorLot(ox2, oz2), box: { x: ox2, y: 0, z: oz2, w: 1.3, h: 2.6, d: 1.3 } });
       entries.push({ lot: { ...decorLot(ox2, oz2), seed: 3 }, box: { x: ox2, y: 2.6, z: oz2, w: 1.0, h: 0.7, d: 1.0 } });
       entries.push({ lot: { ...decorLot(ox2, oz2), seed: 5 }, box: { x: ox2 + 0.3, y: 3.3, z: oz2, w: 0.18, h: 0.55, d: 0.18 } });
@@ -1982,26 +2199,34 @@ export function City3D({
     // on the grass verge just south of the ring road
     for (const block of plan.blocks) {
       const bz = block.z + 7.1 * CELL;
-      for (const fx2 of [1.8, 5.2]) {
-        const bx = block.x + fx2 * CELL;
-        entries.push({ lot: decorLot(bx, bz), box: { x: bx, y: 0.14, z: bz, w: 0.62, h: 0.07, d: 0.22 } }); // seat
-        entries.push({ lot: decorLot(bx, bz), box: { x: bx, y: 0.21, z: bz - 0.1, w: 0.62, h: 0.18, d: 0.05 } }); // back
-        entries.push({ lot: decorLot(bx, bz), box: { x: bx - 0.24, y: 0, z: bz, w: 0.06, h: 0.14, d: 0.18 } });
-        entries.push({ lot: decorLot(bx, bz), box: { x: bx + 0.24, y: 0, z: bz, w: 0.06, h: 0.14, d: 0.18 } });
-      }
-      const px3 = block.x + 3.5 * CELL;
-      entries.push({ lot: decorLot(px3, bz), box: { x: px3, y: 0, z: bz, w: 0.4, h: 0.24, d: 0.4 } }); // planter
-      entries.push({ lot: { ...decorLot(px3, bz), seed: 4 }, box: { x: px3, y: 0.24, z: bz, w: 0.3, h: 0.22, d: 0.3 } });
+      for (const fx2 of [1.8, 5.2]) standing.push({ x: block.x + fx2 * CELL, z: bz, name: "bench", mirror: 0 });
+      standing.push({ x: block.x + 3.5 * CELL, z: bz, name: "planter", mirror: 0 });
     }
 
     // public works: scaffolding climbs on real days; opened halls stand
     // on the meadow north of their month, each with its own silhouette
+    // three fit side by side; the first keeps the middle, and a month that
+    // commissioned more sends the rest to the meadow of the month before
+    const MEADOW = [3.5, 1, 6];
+    const meadowUsed = new Map<number, number>();
     for (const cm of commissions) {
-      const blk = plan.blocks[Math.min(cm.block, plan.blocks.length - 1)];
-      if (!blk) continue;
+      let bi = Math.min(cm.block, plan.blocks.length - 1);
+      if (!plan.blocks[bi]) continue;
       const forcedW = placements?.[cm.id];
-      const wx = forcedW?.x ?? blk.x + 3.5 * CELL;
-      const wz = forcedW?.z ?? blk.z - CELL * 2.1;
+      if (!forcedW) {
+        for (let hop = 0; hop < plan.blocks.length && (meadowUsed.get(bi) ?? 0) >= MEADOW.length; hop += 1) {
+          bi = (bi - 1 + plan.blocks.length) % plan.blocks.length;
+        }
+      }
+      const slot = meadowUsed.get(bi) ?? 0;
+      if (!forcedW) meadowUsed.set(bi, slot + 1);
+      const blk = plan.blocks[bi];
+      const wx = forcedW?.x ?? blk.x + MEADOW[slot % MEADOW.length] * CELL;
+      // with a month to the north the meadow is a strait: stand mid-water,
+      // off the neighbour's road
+      const strait = plan.blocks.some((b) => b.x === blk.x && b.z < blk.z);
+      const wz = forcedW?.z ?? blk.z - CELL * (strait ? 1.5 : 2.1);
+      if (!forcedW) plots.push({ x0: wx - 2.1, x1: wx + 2.1, z0: wz - 1.2, z1: wz + 1.6, doorX: wx, roadZ: blk.z - 0.85 * CELL });
       const cLot = (seed: number): Lot => ({ ...decorLot(wx, wz), seed });
       if (cm.progress < 1) {
         // scaffold: four posts, platforms stacked with progress, a crane arm
@@ -2018,7 +2243,7 @@ export function City3D({
         entries.push({ lot: cLot(3), box: { x: wx - 0.6, y: hNow + 0.82, z: wz - 0.8, w: 1.3, h: 0.07, d: 0.07 } });
         const dustPhase = ((cm.block * 7919) % 100) / 10;
         spots.push({
-          x: wx + 0.8, y: hNow + 0.15, z: wz - 0.4, worldH: 0.54,
+          x: wx + 0.8, y: hNow + 0.15, z: wz - 0.4,
           frames: ["dust_a", "dust_b", "dust_c"],
           pick: (t) => {
             const c = (t + dustPhase) % 16;
@@ -2037,7 +2262,7 @@ export function City3D({
         entries.push({ lot: cLot(2), box: { x: wx, y: 1.1, z: wz, w: 2.9, h: 0.1, d: 0.24 } });
         entries.push({ lot: cLot(2), box: { x: wx, y: 0, z: wz, w: 0.12, h: 1.25, d: 1.7 } });
         spots.push({
-          x: wx + 0.7, y: 0.55, z: wz + 0.85, worldH: 0.54,
+          x: wx + 0.7, y: 0.55, z: wz + 0.85,
           frames: ["glint_a", "glint_b"],
           pick: (t) => {
             const c = (t * 0.13) % 11;
@@ -2049,7 +2274,7 @@ export function City3D({
         entries.push({ lot: cLot(2), box: { x: wx, y: 1.0, z: wz, w: 2.4, h: 0.14, d: 1.9 } });
         entries.push({ lot: cLot(2), box: { x: wx + 1.35, y: 0, z: wz + 0.7, w: 0.07, h: 1.35, d: 0.07 } });
         spots.push({
-          x: wx + 1.35, y: 1.0, z: wz + 0.72, worldH: 0.65,
+          x: wx + 1.35, y: 1.0, z: wz + 0.72,
           frames: ["lantern_a", "lantern_b"],
           pick: (t) => (Math.sin(t * 1.2) > 0.2 ? 0 : 1),
         });
@@ -2058,7 +2283,7 @@ export function City3D({
         entries.push({ lot: cLot(2), box: { x: wx, y: 4.2, z: wz, w: 1.2, h: 0.5, d: 1.2 } });
         entries.push({ lot: cLot(2), box: { x: wx, y: 4.7, z: wz, w: 0.7, h: 0.3, d: 0.7 } });
         spots.push({
-          x: wx, y: 4.14, z: wz + 0.62, worldH: 0.76,
+          x: wx, y: 4.14, z: wz + 0.62,
           frames: ["bell_a", "bell_b", "bell_c"],
           pick: (t) => {
             const d2 = new Date(performance.timeOrigin + t * 1000);
@@ -2093,8 +2318,8 @@ export function City3D({
       for (const px4 of [-0.75, 0.75]) {
         entries.push({ lot: bLot, box: { x: bx3 + px4, y: 0, z: bz3, w: 0.1, h: 1.3, d: 0.1 } });
       }
-      entries.push({ lot: bLot, box: { x: bx3, y: 0.55, z: bz3, w: 1.9, h: 0.95, d: 0.1 } });
-      entries.push({ lot: { ...bLot, seed: 2 }, box: { x: bx3, y: 1.5, z: bz3, w: 2.05, h: 0.09, d: 0.16 } });
+      entries.push({ lot: { ...bLot, seed: 8 }, box: { x: bx3, y: 0.55, z: bz3, w: 1.9, h: 0.95, d: 0.1 } });
+      entries.push({ lot: { ...bLot, seed: 3 }, box: { x: bx3, y: 1.5, z: bz3, w: 2.05, h: 0.09, d: 0.16 } });
       // the writing itself: three pale dithered lines
       for (const [ly, lw] of [[1.22, 1.5], [1.0, 1.3], [0.78, 1.42]] as const) {
         entries.push({ lot: { ...bLot, seed: 6 }, box: { x: bx3, y: ly, z: bz3 + 0.06, w: lw, h: 0.07, d: 0.02 }, leaf: false, lampHead: true });
@@ -2110,9 +2335,8 @@ export function City3D({
       for (let li = 0; li < count; li += 1) {
         const lx = nb.x + CELL * 0.5 + li * ((7 * CELL - CELL) / 13);
         const lz = nb.z + 6 * CELL + CELL * 0.5;
-        const sLot: Lot = { file: "__decor__", date: "", x: lx, z: lz, half: 0, floors: 0, seed: 2, lit: 0 };
-        entries.push({ lot: sLot, box: { x: lx, y: 0, z: lz, w: 0.06, h: 0.9, d: 0.06 } });
-        entries.push({ lot: { ...sLot, seed: 3 }, box: { x: lx, y: 0.9, z: lz, w: 0.16, h: 0.13, d: 0.16 } });
+        standing.push({ x: lx, z: lz, name: "lamp_small", mirror: 0 });
+        entries.push({ lot: { ...decorLot(lx, lz), seed: 7 }, box: { x: lx, y: 0.004, z: lz, w: 1.7, h: 0.02, d: 1.7, part: "pool" } });
       }
     }
 
@@ -2126,12 +2350,14 @@ export function City3D({
           [block.x + 7 * CELL + CELL * 0.4, block.z + 6 * CELL + CELL * 0.4],
         ];
         for (const [lx, lz] of corners) {
-          entries.push({ lot: decorLot(lx, lz), box: { x: lx, y: 0, z: lz, w: 0.09, h: 1.5, d: 0.09 } });
-          entries.push({ lot: decorLot(lx, lz), box: { x: lx, y: 0, z: lz, w: 0.2, h: 0.12, d: 0.2 } }); // pedestal
-          entries.push({ lot: decorLot(lx, lz), box: { x: lx, y: 1.42, z: lz, w: 0.3, h: 0.05, d: 0.3 } }); // bracket
-          entries.push({ lot: { ...decorLot(lx, lz), seed: 3 }, box: { x: lx, y: 1.5, z: lz, w: 0.22, h: 0.18, d: 0.22 }, lampHead: true });
-          entries.push({ lot: decorLot(lx, lz), box: { x: lx, y: 1.68, z: lz, w: 0.12, h: 0.06, d: 0.12 } }); // cap
-          entries.push({ lot: { ...decorLot(lx, lz), seed: 7 }, box: { x: lx, y: 0.012, z: lz, w: 0.85, h: 0.02, d: 0.85 } }); // light pool
+          // breathes once in a long while — barely, like a real bulb
+          const wire = Math.abs(Math.round(lx * 37 + lz * 91));
+          spots.push({
+            x: lx, y: 0, z: lz,
+            frames: ["lamp", "lamp_dim"],
+            pick: (t) => ((Math.floor(t * 2) * 7919 + wire * 104729) % 997 < 12 ? 1 : 0),
+          });
+          entries.push({ lot: { ...decorLot(lx, lz), seed: 7 }, box: { x: lx, y: 0.004, z: lz, w: 3.4, h: 0.02, d: 3.4, part: "pool" } });
         }
       }
     }
@@ -2163,7 +2389,6 @@ export function City3D({
 
     // pocket groves are hand-drawn sprites now (boxes never read as trees) —
     // scattered on the free days of each month, drawn by the sprite pass
-    const trees: Handles["trees"] = [];
     if (decor.trees) {
       const species = ["tree_round", "tree_pine", "tree_slim"];
       plan.blocks.forEach((block, bi) => {
@@ -2171,7 +2396,7 @@ export function City3D({
         const free = freeOf(bi);
         for (let t = 0; t < 6 && free.length > 0; t += 1) {
           const cell = free.splice(Math.floor(rand() * free.length), 1)[0];
-          trees.push({
+          standing.push({
             x: cell.cx + (rand() - 0.5) * 1.2,
             z: cell.cz + (rand() - 0.5) * 1.2,
             name: species[Math.floor(rand() * species.length)],
@@ -2180,7 +2405,7 @@ export function City3D({
         }
       });
     }
-    h.trees = trees;
+    h.trees = standing;
     h.animSpots = spots;
     if (decor.fountain && plan.blocks.length > 0) {
       const first = plan.blocks[0];
@@ -2206,20 +2431,61 @@ export function City3D({
         fx = forcedF.x;
         fz = forcedF.z;
       }
-      entries.push({ lot: decorLot(fx, fz), box: { x: fx, y: 0, z: fz, w: 1.4, h: 0.18, d: 1.4 } });
-      entries.push({ lot: { ...decorLot(fx, fz), seed: 4 }, box: { x: fx, y: 0.18, z: fz, w: 0.95, h: 0.08, d: 0.95 } }); // inner ring
-      entries.push({ lot: decorLot(fx, fz), box: { x: fx, y: 0.18, z: fz, w: 0.24, h: 0.55, d: 0.24 } });
-      entries.push({ lot: { ...decorLot(fx, fz), seed: 5 }, box: { x: fx, y: 0.73, z: fz, w: 0.16, h: 0.16, d: 0.16 } });
       spots.push({
-        x: fx, y: 0.5, z: fz, worldH: 0.87,
-        frames: ["fountain_w_a", "fountain_w_b", "fountain_w_c"],
+        x: fx, y: 0, z: fz + 0.7, // drawn from the basin's front lip
+        frames: ["fountain_a", "fountain_b", "fountain_c"],
         pick: (t) => Math.floor(t * 5) % 3,
+      });
+    }
+
+    // the wheel and the mill take a free day each; a month with none left
+    // gives them the meadow to its north
+    const standOn = (id: string, bi: number, meadowX: number): { x: number; z: number } => {
+      const forced = placements?.[id];
+      if (forced) return forced;
+      const blk = plan.blocks[bi];
+      const free = freeOf(bi);
+      if (free.length === 0) return { x: blk.x + meadowX * CELL, z: blk.z - CELL * 1.2 };
+      // the emptiest corner: farthest from the buildings already there
+      const lots = plan.lots.filter((l) => Math.abs(l.x - blk.x) < 9 * CELL && Math.abs(l.z - blk.z) < 8 * CELL);
+      let best = 0;
+      let bd = -1;
+      free.forEach((c, i) => {
+        const d = lots.reduce((lo, l) => Math.min(lo, Math.hypot(l.x - c.cx, l.z - c.cz)), 99);
+        if (d > bd) { bd = d; best = i; }
+      });
+      const cell = free.splice(best, 1)[0];
+      return { x: cell.cx, z: cell.cz };
+    };
+    if (decor.ferris && plan.blocks.length > 0) {
+      const at = standOn("ferris", plan.blocks.length - 1, 4.75);
+      spots.push({
+        x: at.x, y: 0, z: at.z,
+        frames: ["ferris_a", "ferris_b", "ferris_c", "ferris_d"],
+        pick: (t) => Math.floor(t * 1.6) % 4,
+      });
+    }
+    if (decor.windmill && plan.blocks.length > 0) {
+      const at = standOn("windmill", 0, 2.25);
+      spots.push({
+        x: at.x, y: 0, z: at.z,
+        frames: ["mill_a", "mill_b", "mill_c", "mill_d"],
+        pick: (t) => Math.floor(t * 3) % 4,
+      });
+    }
+    if (decor.balloon && plan.blocks.length > 0) {
+      const nb = plan.blocks[plan.blocks.length - 1];
+      spots.push({
+        x: nb.x + 3.5 * CELL, y: 8.5, z: nb.z + 3 * CELL,
+        frames: ["balloon_a", "balloon_b"],
+        pick: (t) => (t % 7 < 1.4 ? 1 : 0), // the burner, now and then
+        drift: (t) => ({ x: Math.sin(t * 0.045) * 11, y: Math.sin(t * 0.21) * 0.5, z: Math.cos(t * 0.045) * 9 }),
       });
     }
 
     // the island itself: a terrain-mapped plane with an organic coastline
     {
-      const terr = terrainFor(plan);
+      const terr = terrainFor(plan, plots);
       const tex = new THREE.DataTexture(terr.data, terr.w, terr.h, THREE.RedFormat, THREE.UnsignedByteType);
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
@@ -2231,7 +2497,6 @@ export function City3D({
       gm.uniforms.uMap.value = tex;
       (gm.uniforms.uMin.value as THREE.Vector2).set(terr.minX, terr.minZ);
       (gm.uniforms.uInv.value as THREE.Vector2).set(1 / terr.worldW, 1 / terr.worldH);
-      (gm.uniforms.uTexel.value as THREE.Vector2).set(1 / terr.w, 1 / terr.h);
       gm.uniforms.uWx.value = weather === "rain" ? 1 : weather === "snow" ? 2 : weather === "fog" ? 3 : 0;
       if (h.ground) {
         h.scene.remove(h.ground);
@@ -2248,22 +2513,24 @@ export function City3D({
     const geo = new THREE.BoxGeometry(1, 1, 1);
     geo.translate(0, 0.5, 0); // origin at base — lets intro rise by scaling Y
     const mat = h.buildingMat!;
+    mat.uniforms.uWx.value = weather === "snow" ? 2 : weather === "rain" ? 1 : 0;
     mat.uniforms.uSkin.value = skin === "chalk" ? 1.22 : skin === "ink" ? 0.78 : 1;
     const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, entries.length));
     mesh.count = entries.length;
 
     const tints = new Float32Array(entries.length * 3);
-    const infos = new Float32Array(entries.length * 2);
+    const infos = new Float32Array(entries.length * 3);
     entries.forEach((e, i) => {
       const grey = 0.72 + ((e.lot.seed >>> 8) % 100) / 400; // per-building variance
       tints[i * 3] = grey;
       tints[i * 3 + 1] = e.leaf ? 2.0 + grey : grey; // g>1.9 flags foliage
       tints[i * 3 + 2] = e.lampHead ? 2.0 + grey * 1.04 : grey * 1.04; // b>1.9 flags a lamp head
-      infos[i * 2] = e.lot.lit;
-      infos[i * 2 + 1] = ((e.lot.seed >>> 4) % 1000) / 1000;
+      infos[i * 3] = e.lot.lit;
+      infos[i * 3 + 1] = ((e.lot.seed >>> 4) % 1000) / 1000;
+      infos[i * 3 + 2] = PART_CODE[e.lampHead ? "panel" : partOf(e.box)];
     });
     geo.setAttribute("aTint", new THREE.InstancedBufferAttribute(tints, 3));
-    geo.setAttribute("aInfo", new THREE.InstancedBufferAttribute(infos, 2));
+    geo.setAttribute("aInfo", new THREE.InstancedBufferAttribute(infos, 3));
 
     h.scene.add(mesh);
     h.mesh = mesh;
@@ -2287,7 +2554,7 @@ export function City3D({
       h.spriteMesh.geometry.dispose(); // material and atlas live on
     }
     const creatures = creaturesFor(plan, plan.lots.length, extras);
-    const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 24; // umbrellas, emotes, groves, spot animations, street ornaments
+    const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 48; // umbrellas, emotes, groves, spot animations, street ornaments
     if (slots > 0 && h.spriteMat) {
       const g = new THREE.PlaneGeometry(1, 1);
       g.translate(0, 0.5, 0);
@@ -2403,7 +2670,7 @@ export function City3D({
     if (!h) return;
     if (h.weatherMesh) {
       const attr = h.weatherMesh.geometry.getAttribute("aTint") as THREE.InstancedBufferAttribute;
-      (attr.array as Float32Array).fill(weather === "snow" ? 0.95 : 0.5);
+      (attr.array as Float32Array).fill(weather === "snow" ? 0.95 : 0.65);
       attr.needsUpdate = true;
     }
     h.quantMat.uniforms.uFog.value = weather === "fog" ? 1 : 0;

@@ -81,7 +81,11 @@ function stampOver(
   }
 }
 
-export function terrainFor(plan: CityPlan): TerrainMap {
+/** ground a landmark needs outside its month: the footprint, and the z of the
+ *  road its front path runs down to */
+export type Plot = { x0: number; z0: number; x1: number; z1: number; doorX: number; roadZ: number };
+
+export function terrainFor(plan: CityPlan, plots: Plot[] = []): TerrainMap {
   const b = plan.bounds;
   let minX = b.minX;
   let maxX = b.maxX;
@@ -92,6 +96,12 @@ export function terrainFor(plan: CityPlan): TerrainMap {
     maxX = Math.max(maxX, block.x + 8.5 * CELL);
     minZ = Math.min(minZ, block.z - CELL);
     maxZ = Math.max(maxZ, block.z + 7.5 * CELL);
+  }
+  for (const p of plots) {
+    minX = Math.min(minX, p.x0);
+    maxX = Math.max(maxX, p.x1);
+    minZ = Math.min(minZ, p.z0);
+    maxZ = Math.max(maxZ, p.z1);
   }
   const span = Math.max(maxX - minX, maxZ - minZ);
   const margin = Math.min(20, Math.max(6, span * 0.16));
@@ -113,6 +123,9 @@ export function terrainFor(plan: CityPlan): TerrainMap {
     z0: bl.z - 0.85 * CELL,
     z1: bl.z + 6.85 * CELL,
   }));
+  // the public works stand north of their month: the coast bulges out to
+  // carry them, so nothing is built on open water
+  for (const p of plots) rects.push({ x0: p.x0, x1: p.x1, z0: p.z0, z1: Math.max(p.z1, p.roadZ) });
   const distTo = (x: number, z: number) => {
     let best = Infinity;
     for (const r of rects) {
@@ -155,6 +168,11 @@ export function terrainFor(plan: CityPlan): TerrainMap {
       const xc = a.x + 3.5 * CELL;
       stampOver(data, w, h, originX, originZ, xc - HALF, n0.z + 6.85 * CELL, xc + HALF, n1.z - 0.85 * CELL, T_PATH);
     }
+  }
+
+  // a front path from each landmark's door to the ring road
+  for (const p of plots) {
+    stampOver(data, w, h, originX, originZ, p.doorX - 0.75, p.z1 - 0.5, p.doorX + 0.75, p.roadZ + 0.5, T_PATH);
   }
 
   // streets & plazas stamped over the meadow, block by block

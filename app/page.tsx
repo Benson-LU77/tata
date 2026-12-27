@@ -17,8 +17,8 @@ import type { VaultBridge } from "./lib/bridge/types";
 import { cityCache } from "./lib/drafts";
 import { bestStreakOf, earnedWatts, favourPick, levelFromWatts, levelProgress, orderBonus, skylineCap, streakBonus, streakOf, workOrders } from "./lib/game/watts";
 import { dateAtCell, floorsOf } from "./lib/city/plan";
-import { CATALOG, EMPTY_STATE, cachedGameState, dailyOrnament, demoGameState, loadGameState, saveGameState } from "./lib/game/shop";
-import { ORNAMENTS_PX } from "./lib/city/sprites/data";
+import { CATALOG, DEMO_STREET, EMPTY_STATE, cachedGameState, dailyOrnaments, demoGameState, isMovable, loadGameState, saveGameState } from "./lib/game/shop";
+import { ORNAMENTS_PX, SPRITES } from "./lib/city/sprites/data";
 import type { GameState } from "./lib/game/shop";
 import { greet, tierOf, nameOf, lineFor, lineId, markSaid, tierName, errandId, errandSaid, errandMark, type Tier, type Topic } from "./lib/game/bonds";
 import type { CreatureKind } from "./lib/city/residents";
@@ -38,27 +38,16 @@ import { PET_ACTIONS, QUEST_LINES } from "./lib/game/bonds-lines";
 import { repliesFor, closerFor, type ReplyDef } from "./lib/game/replies";
 import { nativeAvailable } from "./lib/bridge/native";
 import { allShadows } from "./lib/bridge/shadow";
-import { iconOf, BACKPACK_ICON, MIRROR_ICON, COMPASS_RING, DEPOT_PX, REGISTRY_PX, CABINET_ICON } from "./lib/game/icons";
+import { iconOf, BACKPACK_ICON, MIRROR_ICON, COMPASS_RING, DEPOT_PX, REGISTRY_PX, CABINET_ICON, MAIL_ICON, PAGE_TO_BUILDING } from "./lib/game/icons";
 import { AMBER_PAL, PixelIcon } from "./components/pixel-icon";
 import { composeYou } from "./lib/city/sprites/compose";
+import { INK } from "./lib/city/sprites/ink";
 import { loadLang, saveLang, makeT } from "./lib/i18n";
 import type { Lang } from "./lib/i18n";
 
-/* the first thing a newcomer sees: a letter, waiting to be opened.
-   Index 5 of the palette is bent to amber for the wax seal. */
-const MAIL_ICON = [
-  "00000000000000",
-  "04666666666640",
-  "06466666666460",
-  "06646666664660",
-  "06664666646660",
-  "06666466466660",
-  "06666655666660",
-  "06666666666660",
-  "06666666666660",
-  "00000000000000",
-];
-const MAIL_PAL = ["#06070a", "#0d0f13", "#171a20", "#2a2e36", "#8b9099", "#e0a84f", "#c9ccd2", "#f2f3f5"];
+/* the first thing a newcomer sees: a letter, waiting to be opened. The
+   greys, then three ambers for the wax seal and the pencil. */
+const MAIL_PAL = [...INK.slice(0, 10), "#e0a84f", "#9a6a2a", "#f6d08a"];
 
 /** frozen archetype verdicts — module-level so render stays pure while the
  *  map quietly grows; persisted to localStorage after each plan */
@@ -533,6 +522,8 @@ export default function Home() {
     [metrics],
   );
   const youRows = useMemo(() => composeYou(game.look).you_S_i, [game.look]);
+  /* the nameplate wears a portrait: hat to lapels, no legs */
+  const youBust = useMemo(() => youRows.slice(0, 18), [youRows]);
   const npcSheet = useMemo(() => composeCitizens(), []);
 
   /* the citizen card: everything on it derives from the vault */
@@ -574,7 +565,7 @@ export default function Home() {
       { id: "birds", name: t("shop.birds.name"), line: t("shop.birds.line"), n: own("birds", 6), icon: iconOf("birds") },
       { id: "dog", name: t("shop.dog.name"), line: t("shop.dog.line"), n: own("dog", 1), icon: iconOf("dog") },
     ];
-    for (const id of ["trees", "lamps", "fountain", "harbor", "viaduct", "observatory", "sister", "comet"]) {
+    for (const id of ["trees", "lamps", "fountain", "harbor", "viaduct", "observatory", "sister", "comet", "balloon", "windmill", "ferris"]) {
       entries.push({ id, name: t("shop." + id + ".name"), line: t("shop." + id + ".line"), n: own(id, 1), icon: iconOf(id) });
     }
     for (const def of COMMISSION_CATALOG) {
@@ -1381,6 +1372,9 @@ export default function Home() {
       observatory: on("observatory"),
       sister: on("sister"),
       comet: on("comet"),
+      balloon: on("balloon"),
+      windmill: on("windmill"),
+      ferris: on("ferris"),
     };
   }, [game.owned, game.stashed]);
 
@@ -1791,12 +1785,30 @@ export default function Home() {
         out.push({ id: item.id, ...forced });
         continue;
       }
+      // the sample city dresses the street its opening is staged on
+      const staged = isDemoCity ? DEMO_STREET[item.id] : undefined;
+      if (staged !== undefined) {
+        const front = cityPlan.blocks[cityPlan.blocks.length - 1];
+        out.push({ id: item.id, x: front.x + staged, z: front.z + 18 + 1.6 });
+        continue;
+      }
       const h = hash32("orn:" + item.id);
       const b = cityPlan.blocks[h % cityPlan.blocks.length];
-      out.push({ id: item.id, x: b.x + 2 + ((h >>> 4) % 17), z: b.z + 18 + 1.6 });
+      // each takes its own stretch of kerb: slide along until nobody is
+      // standing there, then try the street on the north side
+      const home = (h >>> 4) % 17;
+      let spot = { x: b.x + 2 + home, z: b.z + 18 + 1.6 };
+      for (let i = 0; i < 34; i += 1) {
+        const at = { x: b.x + 2 + ((home + i) % 17), z: i < 17 ? b.z + 18 + 1.6 : b.z - 1.6 };
+        if (out.every((o) => Math.abs(o.z - at.z) > 1 || Math.abs(o.x - at.x) >= 2.4)) {
+          spot = at;
+          break;
+        }
+      }
+      out.push({ id: item.id, ...spot });
     }
     return out;
-  }, [game.owned, game.stashed, placements, cityPlan.blocks]);
+  }, [game.owned, game.stashed, placements, cityPlan.blocks, isDemoCity]);
 
   /* the daily shelf's clock — ticks only while the depot is open */
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -2160,7 +2172,9 @@ export default function Home() {
               {t("move.banner.pre")}
               {commissionDef(moveMode)
                 ? t("comm." + moveMode + ".name")
-                : t("shop." + moveMode + ".name")}
+                : lang === "en"
+                  ? (CATALOG.find((c) => c.id === moveMode)?.name ?? moveMode)
+                  : t("shop." + moveMode + ".name")}
               {t("move.banner.post")}
             </span>
             <button type="button" onClick={() => setMoveMode(null)} aria-label={t("common.close")}>
@@ -2244,7 +2258,7 @@ export default function Home() {
             }}
           >
             <strong>{bubble.name}</strong>
-            <span>{bubble.text}</span>
+            <span className="bubble-line">{bubble.text}</span>
             {bubble.choices && (
               <div className="bubble-choices">
                 {bubble.choices.map((c) => (
@@ -2283,14 +2297,17 @@ export default function Home() {
                 setMailOpened(true);
               }}
             >
-              <PixelIcon rows={MAIL_ICON} size={112} pal={MAIL_PAL} />
+              <PixelIcon rows={MAIL_ICON} dot={4} pal={MAIL_PAL} />
+              <span>{t("welcome.mail")}</span>
             </button>
           </div>
         )}
         {welcomeOpen && introDone && mailOpened && (
           <div className="welcome-card" role="dialog" aria-label="Tata">
+            <PixelIcon rows={PAGE_TO_BUILDING} dot={3} pal={MAIL_PAL} />
             <p>{t("welcome.l1")}</p>
             <p>{t("welcome.l2")}</p>
+            <p>{t("welcome.l3")}</p>
             <div className="welcome-actions">
               {/* one road in: the city shows itself first, and the guide
                   hands over the pen at the end of the walk */}
@@ -2312,7 +2329,7 @@ export default function Home() {
 
       <div className={"intro-veil" + (introDone ? " done" : "")} aria-hidden={introDone}>
         <h1 className="intro-brand">Tata</h1>
-        <p className="intro-line">Signal becomes structure.</p>
+        <p className="intro-line">{t("intro.line")}</p>
       </div>
 
       <header className="topbar immersion-ui">
@@ -2324,7 +2341,7 @@ export default function Home() {
             title={t("id.title")}
             aria-label={t("id.title")}
           >
-            <PixelIcon rows={youRows} size={30} pal={AMBER_PAL} />
+            <PixelIcon rows={youBust} dot={2} pal={AMBER_PAL} />
           </button>
           <div className="brand-col">
           <span className="brand-eyebrow" aria-hidden="true">Tata</span>
@@ -2555,7 +2572,9 @@ export default function Home() {
             aria-label={t("topbar.registry")}
             title={t("topbar.registry")}
           >
-            {(game.letters ?? []).some((l) => !l.read) && (
+            {/* the lesson draws the ring at double size; a badge there floats
+                off the core and points at nothing */}
+            {!tourShowcase && (game.letters ?? []).some((l) => !l.read) && (
               <span className="unread-dot" aria-hidden="true" />
             )}
             <PixelIcon rows={tourShowcase ? REGISTRY_TOUR : REGISTRY_PX} size={18} />
@@ -2801,7 +2820,7 @@ export default function Home() {
                 onClick={() => setDexPick((v) => (v === d.id ? null : d.id))}
                 aria-label={d.n > 0 ? d.name : t("registry.unknown")}
               >
-                {d.n > 0 && d.icon ? <PixelIcon rows={d.icon} size={24} /> : <i>{d.n > 0 ? "◆" : "?"}</i>}
+                {d.n > 0 && d.icon ? <PixelIcon rows={d.icon} dot={2} /> : <i>{d.n > 0 ? "◆" : "?"}</i>}
               </button>
             ))}
           </div>
@@ -2833,11 +2852,11 @@ export default function Home() {
                   >
                     {r.kind === "person" ? (
                       <PixelIcon
-                        rows={(npcSheet[`npc${r.seed % 12}_S_i`] ?? youRows).slice(0, 7)}
-                        size={30}
+                        rows={(npcSheet[`npc${r.seed % 12}_S_i`] ?? youRows).slice(0, 14)}
+                        dot={2}
                       />
                     ) : (
-                      <PixelIcon rows={r.kind === "cat" ? iconOf("cats")! : iconOf("dog")!} size={22} />
+                      <PixelIcon rows={r.kind === "cat" ? SPRITES.cat_S_i : SPRITES.dog_S_i} dot={2} />
                     )}
                   </button>
                 ))}
@@ -2950,31 +2969,47 @@ export default function Home() {
           ))}
         </div>
         {booted && (() => {
-          const item = dailyOrnament(nowTick);
-          const owned = game.owned.includes(item.id);
-          const affordable = balance >= item.cost;
           const mid = new Date(nowTick);
           mid.setHours(24, 0, 0, 0);
           const left = Math.max(0, mid.getTime() - nowTick);
           const p2 = (n: number) => String(n).padStart(2, "0");
           const clock = `${p2(Math.floor(left / 3600000))}:${p2(Math.floor(left / 60000) % 60)}:${p2(Math.floor(left / 1000) % 60)}`;
-          const itemName = t("shop." + item.id + ".name") !== "shop." + item.id + ".name" ? t("shop." + item.id + ".name") : item.name;
           return (
-            <button
-              type="button"
-              className={"depot-daily" + (owned || !affordable ? " locked" : "")}
-              disabled={owned}
-              onClick={() => buy(item.id)}
-            >
-              <PixelIcon rows={ORNAMENTS_PX["orn_" + item.id]} size={40} />
-              <span className="daily-text">
-                <strong>{itemName}</strong>
+            <section className="depot-today">
+              <div className="depot-today-head">
+                <span>{t("depot.daily")}</span>
                 <span>
-                  {t("depot.daily")} · {t("depot.daily.left")} {clock}
+                  {t("depot.daily.left")} {clock}
                 </span>
-                <span>{owned ? t("depot.state.owned") : `${item.cost} ${t("depot.unit.w")}`}</span>
-              </span>
-            </button>
+              </div>
+              <div className="depot-today-row">
+                {dailyOrnaments(nowTick).map((item) => {
+                  const owned = game.owned.includes(item.id);
+                  const affordable = balance >= item.cost;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={
+                        "depot-item" +
+                        (owned ? " owned" : "") +
+                        (!owned && !affordable ? " locked" : "") +
+                        (depotPick === item.id ? " picked" : "")
+                      }
+                      aria-pressed={depotPick === item.id}
+                      onClick={() => {
+                        hum().click();
+                        setDepotPick(item.id);
+                      }}
+                    >
+                      <PixelIcon rows={ORNAMENTS_PX["orn_" + item.id]} dot={2} />
+                      <strong>{t("shop." + item.id + ".name") !== "shop." + item.id + ".name" ? t("shop." + item.id + ".name") : item.name}</strong>
+                      <span>{owned ? t("depot.state.owned") : `${item.cost} ${t("depot.unit.w")}`}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
           );
         })()}
         <div className="depot-items">
@@ -2992,7 +3027,6 @@ export default function Home() {
                 item.kind === "decor" ||
                 item.kind === "creature"
               : affordable && !locked;
-            const movable = owned && (item.id === "fountain" || item.id === "observatory");
             const itemName =
               t("shop." + item.id + ".name") !== "shop." + item.id + ".name"
                 ? t("shop." + item.id + ".name")
@@ -3001,7 +3035,7 @@ export default function Home() {
               t("shop." + item.id + ".line") !== "shop." + item.id + ".line"
                 ? t("shop." + item.id + ".line")
                 : item.line;
-            void itemLine; void movable; void clickable; // the counter's business now
+            void itemLine; void clickable; // the counter's business now
             return (
               // a tile is a shelf: the goods, the name, the price. The one
               // sentence each item owns waits at the counter below, so fifty
@@ -3025,7 +3059,7 @@ export default function Home() {
               >
                 {(() => {
                   const ic = iconOf(item.id);
-                  return ic ? <PixelIcon rows={ic} /> : null;
+                  return ic ? <PixelIcon rows={ic} dot={2} /> : null;
                 })()}
                 <strong>{itemName}</strong>
                 <span>
@@ -3050,7 +3084,7 @@ export default function Home() {
             <div className="panel-heading dex-sub">
               <span>{t("depot.mine")}</span>
             </div>
-            <div className="depot-items">
+            <div className="depot-items depot-items--street">
               {CATALOG.filter((i) => i.daily && game.owned.includes(i.id)).map((item) => {
                 const stashed = (game.stashed ?? []).includes(item.id);
                 const itemName =
@@ -3072,7 +3106,7 @@ export default function Home() {
                       setDepotPick(item.id);
                     }}
                   >
-                    <PixelIcon rows={ORNAMENTS_PX["orn_" + item.id]} size={30} />
+                    <PixelIcon rows={ORNAMENTS_PX["orn_" + item.id]} dot={2} />
                     <strong>{itemName}</strong>
                     <span>{stashed ? t("depot.state.stashed") : t("depot.state.shown")}</span>
                   </button>
@@ -3108,7 +3142,7 @@ export default function Home() {
               >
                 {(() => {
                   const ic = iconOf(def.id);
-                  return ic ? <PixelIcon rows={ic} /> : null;
+                  return ic ? <PixelIcon rows={ic} dot={2} /> : null;
                 })()}
                 <strong>{t("comm." + def.id + ".name")}</strong>
                 <span>
@@ -3146,7 +3180,7 @@ export default function Home() {
                 cat.kind === "decor" ||
                 cat.kind === "creature"
               : affordable && !locked;
-            const movable = owned && (cat.id === "fountain" || cat.id === "observatory" || Boolean(cat.daily));
+            const movable = owned && isMovable(cat);
             const name = t("shop." + cat.id + ".name") !== "shop." + cat.id + ".name" ? t("shop." + cat.id + ".name") : cat.name;
             const line = t("shop." + cat.id + ".line") !== "shop." + cat.id + ".line" ? t("shop." + cat.id + ".line") : cat.line;
             return (

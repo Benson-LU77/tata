@@ -112,7 +112,7 @@ describe("the city says one thing per night, and says it in both languages", () 
     // no reason to open anything — each one names a thing in the city
     const inhabited =
       /cat|registry|ship|weathervane|bench|greenhouse|baker|oven|postbox|door/i;
-    const zhInhabited = /貓|名冊|信使船|風向雞|長椅|溫室|麵包師|烤爐|郵筒|門口/;
+    const zhInhabited = /貓|名冊|小飛船|風向雞|長椅|溫室|麵包師|烤爐|郵筒|門口/;
     for (const line of NUDGE_LINES) {
       expect(inhabited.test(line.en), line.en).toBe(true);
       expect(zhInhabited.test(line.zh), line.zh).toBe(true);
