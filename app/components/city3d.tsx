@@ -13,11 +13,12 @@ import { SPRITE_WORLD_H, spriteHeight } from "../lib/city/sprites/data";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
-import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, PHASE_PER_UNIT, RISE_SEEN_MS, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
+import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, RISE_SEEN_MS, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
+import { across, MEET_CLOSE, meetSpot } from "../lib/city/meet";
 import { chaseStep, idleChase } from "../lib/city/chase";
 import { HALVE_BELOW, baseGrain, grainFor } from "../lib/city/grain";
 import type { ChaseState } from "../lib/city/chase";
-import { clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
+import { BLOCK_SPAN_X, BLOCK_SPAN_Z, clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
 import type { Creature, CreatureExtras } from "../lib/city/residents";
 import { CELL } from "../lib/city/plan";
 import { rng } from "../lib/city/layout";
@@ -72,6 +73,8 @@ const WRITE_VIEW = 15;
 const OVERTURE_STREET = { x: 12.6, z: 20.4 };
 /** crossing a street to somebody: brisk, but with both feet on the ground */
 const YOUR_SPEED = 2;
+/** the land runs this far out from a month's plots */
+const SHORE = 3;
 const VIEW_MIN = VIEW_STOPS[VIEW_STOPS.length - 1];
 
 const QUANT_FRAG = `
@@ -1390,6 +1393,18 @@ export function City3D({
         if (d <= s2) return { x: to.x, z: to.z, done: true, facing: Math.atan2(dx, dz) };
         return { x: from.x + (dx / d) * s2, z: from.z + (dz / d) * s2, done: false, facing: Math.atan2(dx, dz) };
       };
+      // ground you would rather not stand on, in steps you would walk instead
+      const badGround = (p: { x: number; z: number }) => {
+        let c = 0;
+        if (pl.lots.some((l) => Math.abs(l.x - p.x) < l.half + 0.5 && Math.abs(l.z - p.z) < l.half + 0.5)) c += 50;
+        if ([...h.trees, ...h.animSpots, ...ornamentsRef.current].some((o) => Math.hypot(o.x - p.x, o.z - p.z) < 0.9)) c += 6;
+        const off = Math.min(
+          ...pl.blocks.map((b) =>
+            Math.max(b.x - p.x, p.x - b.x - BLOCK_SPAN_X, b.z - p.z, p.z - b.z - BLOCK_SPAN_Z),
+          ),
+        );
+        return c + (off > SHORE ? 20 : off < 0 ? 1.5 : 0); // the sea; the plots
+      };
       if (yIdx >= 0) {
         if (enc.phase === "walk" && tIdx >= 0 && enc.approach) {
           // the guide crosses the street to YOU — you stand and watch.
@@ -1431,27 +1446,27 @@ export function City3D({
         } else if (enc.phase === "walk" && tIdx >= 0) {
           // the stop point is decided once — recomputing it every frame
           // makes you orbit the target forever when you start close
-          const gap = 1.0;
-          if (!enc.stopAt) {
-            const dx0 = enc.target.x - enc.you.x;
-            const dz0 = enc.target.z - enc.you.z;
-            const d0 = Math.hypot(dx0, dz0);
-            enc.stopAt =
-              d0 <= gap
-                ? { ...enc.you } // already at conversation distance
-                : {
-                    x: enc.target.x - (dx0 / d0) * gap,
-                    z: enc.target.z - (dz0 / d0) * gap,
-                  };
-          }
+          enc.stopAt ??= meetSpot(enc.target, enc.you, camYaw, badGround);
           const mv = step(enc.you, enc.stopAt, YOUR_SPEED);
           enc.you = { x: mv.x, z: mv.z };
-          const arrived =
-            mv.done || Math.hypot(enc.target.x - mv.x, enc.target.z - mv.z) <= gap + 0.05;
-          poses[yIdx] = { x: mv.x, y: 0, z: mv.z, facing: mv.facing, moving: !arrived, phase: t * YOUR_SPEED * PHASE_PER_UNIT };
-          if (arrived) {
+          poses[yIdx] = {
+            x: mv.x,
+            y: 0,
+            z: mv.z,
+            facing: mv.facing,
+            moving: !mv.done,
+            phase: phaseToGo(Math.hypot(enc.stopAt.x - mv.x, enc.stopAt.z - mv.z)),
+          };
+          if (mv.done) {
             enc.phase = "meet";
             enc.meetAt = { ...enc.you };
+            // from far off two people talking are a speck: lean in to the
+            // usual distance, and step back again after goodbye
+            if (viewRef.current > VIEW_DEFAULT * 1.05 && pointersRef.current.size === 0) {
+              enc.viewBack = viewRef.current;
+              viewGoalRef.current = null;
+              overtureTweenRef.current = { t0: now, from: viewRef.current, to: VIEW_DEFAULT, dur: 1100 };
+            }
             if (!enc.notified) {
               enc.notified = true;
               const tc = h.creatures[tIdx];
@@ -1459,13 +1474,21 @@ export function City3D({
             }
           }
         } else if (enc.phase === "meet" && enc.meetAt) {
+          // the city was turned until one of you hid the other: a step aside
+          const still = !enc.stopAt || Math.hypot(enc.stopAt.x - enc.meetAt.x, enc.stopAt.z - enc.meetAt.z) < 0.01;
+          if (!enc.approach && still && pointersRef.current.size === 0 && across(enc.meetAt, enc.target, camYaw) < MEET_CLOSE)
+            enc.stopAt = meetSpot(enc.target, enc.meetAt, camYaw, badGround);
+          const to = enc.stopAt ?? enc.meetAt;
+          const mv = step(enc.meetAt, to, YOUR_SPEED);
+          enc.meetAt = { x: mv.x, z: mv.z };
+          enc.you = { ...enc.meetAt };
           poses[yIdx] = {
-            x: enc.meetAt.x,
+            x: mv.x,
             y: 0,
-            z: enc.meetAt.z,
-            facing: Math.atan2(enc.target.x - enc.meetAt.x, enc.target.z - enc.meetAt.z),
-            moving: false,
-            phase: 0,
+            z: mv.z,
+            facing: mv.done ? Math.atan2(enc.target.x - mv.x, enc.target.z - mv.z) : mv.facing,
+            moving: !mv.done,
+            phase: mv.done ? 0 : phaseToGo(Math.hypot(to.x - mv.x, to.z - mv.z)),
           };
         } else if (enc.phase === "leave") {
           // goodbye re-anchors both schedules to the meeting spot: find
@@ -1618,8 +1641,6 @@ export function City3D({
       const frame = walkFrame(c.kind, p.moving, p.phase);
       // wardrobe variety: each resident keeps one of twelve looks for life
       const look2 = c.kind === "person" ? `npc${c.seed % CITIZENS.length}` : c.kind;
-      const encScale =
-        enc && !enc.approach && (c.kind === "you" || c.key === enc.key) ? 1 + 0.7 * enc.blend : 1;
       // two people talking are the scene: no tower may stand in front of them
       const front = enc && enc.blend > 0 && (c.kind === "you" || c.key === enc.key) ? 2 : 0;
       let sname = `${look2}_${dir}_${frame}`;
@@ -1642,24 +1663,24 @@ export function City3D({
         p.z,
         // the frame's own height, not the kind's: frames differ by a row, and
         // that row once tipped a walking cat onto the next whole scale
-        spriteHeight(sname) * encScale,
+        spriteHeight(sname),
         mirror,
         (c.kind === "you" ? 1 : 0) + front,
       );
       if (w === "rain" && (c.kind === "person" || c.kind === "you")) {
         // held in the off hand, a quarter of the way up, turning with them
-        place("umbrella", p.x, p.y + SPRITE_WORLD_H[c.kind] * encScale * 0.25, p.z, spriteHeight("umbrella") * encScale, mirror, front);
+        place("umbrella", p.x, p.y + SPRITE_WORLD_H[c.kind] * 0.25, p.z, spriteHeight("umbrella"), mirror, front);
       }
       const em = stateRef.current.emote;
       if (em && em.key === c.key && now < em.until) {
-        place(em.icon, p.x, p.y + SPRITE_WORLD_H[c.kind] * encScale + 0.15, p.z, spriteHeight(em.icon), 0, front);
+        place(em.icon, p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight(em.icon), 0, front);
       }
       if (enc && enc.phase === "walk" && c.key === enc.key && !(em && em.key === c.key && now < em.until)) {
-        place("emote_notice", p.x, p.y + SPRITE_WORLD_H[c.kind] * encScale + 0.15, p.z, spriteHeight("emote_notice"), 0, front);
+        place("emote_notice", p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight("emote_notice"), 0, front);
       }
       const q = stateRef.current.quest;
       if (q && !q.done && q.key === c.key && !(enc && enc.key === c.key)) {
-        place("emote_question", p.x, p.y + SPRITE_WORLD_H[c.kind] * encScale + 0.15, p.z, spriteHeight("emote_question"), 0, 0);
+        place("emote_question", p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight("emote_question"), 0, 0);
       }
     }
     // standing things; the groves among them sway in travelling gusts — a wave of wind, not a metronome
@@ -1918,8 +1939,8 @@ export function City3D({
         encC.blendV += (w0 * w0 * (goal - encC.blend) - 2 * w0 * encC.blendV) * dtB;
         encC.blend = Math.min(1, Math.max(0, encC.blend + encC.blendV * dtB));
         if (encC.blend > 0.005) {
-          // the world keeps its size — only the camera drifts to frame
-          // the pair; the two speakers themselves grow instead
+          // the camera drifts to frame the pair; nobody changes size —
+          // twice as tall as the street, they stopped belonging to it
           const anchor = encC.meetAt ?? encC.you;
           const mid = encC.approach
             ? approachFocus(encC.target, anchor)
@@ -2110,6 +2131,8 @@ export function City3D({
     approach: boolean;
     /** how fast they cross */
     speed: number;
+    /** the distance you were looking from, if the camera leant in to listen */
+    viewBack: number | null;
   } | null>(null);
   /* per-creature schedule shifts — the "walk on from here" memory */
   const shiftRef = useRef<Map<string, number>>(new Map());
@@ -2242,12 +2265,16 @@ export function City3D({
         leaveFrom: null,
         approach: approachRef.current,
         speed,
+        viewBack: encRef.current?.viewBack ?? null,
       };
     } else if (encRef.current && encRef.current.phase !== "leave") {
       encRef.current.phase = "leave";
       // the guide has said goodbye: the shot opens back up to the street
       if (encRef.current.approach && viewGoalRef.current === null)
         overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 1800 };
+      else if (encRef.current.viewBack !== null)
+        overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: encRef.current.viewBack, dur: 1400 };
+      encRef.current.viewBack = null;
     }
     loopRef.current?.();
   }, [encounterKey]);
@@ -3155,9 +3182,16 @@ export function City3D({
   }, [loop]);
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (event.isPrimary) {
+      // the first finger down: whatever an earlier touch left behind is stale
+      pointersRef.current.clear();
+      pinchRef.current = null;
+      gestureRef.current = false;
+    }
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointersRef.current.size === 2) {
       // second finger: switch from drag to pinch-zoom
+      if (encRef.current) encRef.current.viewBack = null;
       if (!overtureTweenRef.current?.sweep) overtureTweenRef.current = null; // your hand outranks the shot
       gestureRef.current = true;
       const [a, b] = [...pointersRef.current.values()];
@@ -3319,7 +3353,8 @@ export function City3D({
       }
       const drag = dragRef.current;
       dragRef.current = null;
-      if (drag && drag.moved) {
+      if (!drag) return; // a tap goes down here before it comes up
+      if (drag.moved) {
         if (!drag.pan) {
           // snap yaw to the nearest 45° detent
           yawTargetRef.current = Math.round(yawRef.current / YAW_DETENT) * YAW_DETENT;
@@ -3374,6 +3409,7 @@ export function City3D({
       }
       viewGoalRef.current = null;
       if (!overtureTweenRef.current?.sweep) overtureTweenRef.current = null;
+      if (encRef.current) encRef.current.viewBack = null;
       viewRef.current = clampView(viewRef.current * (event.deltaY > 0 ? 1.09 : 0.92));
       scheduleViewSnap();
       loop();
@@ -3408,16 +3444,24 @@ export function City3D({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [panBy, loop]);
 
-  const onPointerLeave = useCallback(() => {
-    pointersRef.current.clear();
-    pinchRef.current = null;
-    dragRef.current = null;
-    gestureRef.current = false; // no stale gesture may eat the next tap
+  /* every finger leaves for itself. A lifted finger also "leaves", and that
+     used to end the whole gesture: the second one to lift from a pinch then
+     counted as a tap on the ground, and called off the walk to a neighbour */
+  const onPointerLeave = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
+    pointersRef.current.delete(event.pointerId);
+    if (pointersRef.current.size < 2 && pinchRef.current) {
+      pinchRef.current = null;
+      scheduleViewSnap();
+    }
+    if (pointersRef.current.size === 0) {
+      dragRef.current = null;
+      gestureRef.current = false; // no stale gesture may eat the next tap
+    }
     if (hoverRef.current !== null) {
       hoverRef.current = null;
       onHover(null, 0, 0);
     }
-  }, [onHover]);
+  }, [onHover, scheduleViewSnap]);
 
   return (
     <canvas

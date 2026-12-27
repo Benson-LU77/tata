@@ -57,8 +57,8 @@ export function walkFrame(kind: CreatureKind, moving: boolean, phase: number): "
   return beat === 0 ? "a" : beat === 2 ? "b" : kind === "cat" ? "p" : "i";
 }
 
-const BLOCK_SPAN_X = 7 * CELL;
-const BLOCK_SPAN_Z = 6 * CELL;
+export const BLOCK_SPAN_X = 7 * CELL;
+export const BLOCK_SPAN_Z = 6 * CELL;
 const MARGIN = CELL * 0.5;
 
 export function creaturesFor(

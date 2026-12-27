@@ -787,6 +787,7 @@ export default function Home() {
       clearEncounterTimers();
       encStageRef.current = null;
       setBubble(null);
+      setTouchPick(null); // a day picked earlier would lie across the talk
       hum().click();
       setEmote({ key: hit.key, icon: "emote_wave", until: Date.now() + 2200 });
       setEncounterKey(hit.key);
