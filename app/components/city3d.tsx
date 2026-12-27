@@ -114,6 +114,25 @@ float hash21(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
+float fogBand(float y) { return smoothstep(0.38, 0.6, y) * (1.0 - smoothstep(0.62, 0.88, y)); }
+
+// a place of its own for each constellation: columns and rows of the sky,
+// clear of the gas giant, the moon and the name in the corner
+vec2 skySlot(int i) {
+  if (i == 0) return vec2(1.0, 4.0);
+  if (i == 1) return vec2(2.0, 2.0);
+  if (i == 2) return vec2(1.0, 3.0);
+  if (i == 3) return vec2(0.0, 2.0);
+  if (i == 4) return vec2(2.0, 3.0);
+  if (i == 5) return vec2(1.0, 2.0);
+  if (i == 6) return vec2(2.0, 1.0);
+  if (i == 7) return vec2(0.0, 1.0);
+  if (i == 8) return vec2(1.0, 1.0);
+  if (i == 9) return vec2(2.0, 0.0);
+  if (i == 10) return vec2(0.0, 0.0);
+  return vec2(1.0, 0.0);
+}
+
 void main() {
   vec2 suv = vUv * uLens.xy + uLens.zw; // where on the SCREEN this pixel lands
   vec4 src = uMode > 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : texture2D(uScene, vUv);
@@ -127,7 +146,7 @@ void main() {
       // stone: buildings pick their ink too, but sea fog still takes the
       // far ones and the hour still lifts them
       float lv = float(ti - 20);
-      float bandS = smoothstep(0.38, 0.6, suv.y) * (1.0 - smoothstep(0.62, 0.88, suv.y));
+      float bandS = fogBand(suv.y);
       lv = mix(lv, max(lv, 5.0), uFog * bandS * 0.85) + uFog * bandS * bayer(floor(vUv * uRes) + uGrid);
       int si = int(clamp(floor(lv + 0.5), 0.0, 9.0));
       vec3 st = uStone[0];
@@ -147,6 +166,7 @@ void main() {
     gl_FragColor = vec4(mix(uAmberDim, uAmber, clamp(lum * 1.6, 0.0, 1.0)), 1.0);
     return;
   }
+  float ink = -1.0; // a stone the sky is drawn in, where it is drawn at all
   if (lum < 0.035) {
     // nothing here but space: left clear, the sky is laid in behind
     if (uMode < 0.5) { gl_FragColor = vec4(0.0); return; }
@@ -232,17 +252,32 @@ void main() {
     for (int ci = 0; ci < 12; ci++) {
       if (float(ci) >= min(uLevel, 12.0)) break;
       float fi = float(ci);
-      vec2 cc = vec2(0.05 + hash21(vec2(fi, 41.0)) * 0.9, 0.48 + hash21(vec2(fi, 87.0)) * 0.47);
-      if (distance(cc, vec2(0.16, 0.78)) < 0.15) cc.x += 0.3;  // clear of the gas giant
-      if (distance(cc, vec2(0.84, 0.84)) < 0.11) cc.y -= 0.2;  // clear of the moon
+      vec2 cc = (skySlot(ci) + vec2(0.32, 0.4) + vec2(hash21(vec2(fi, 41.0)), hash21(vec2(fi, 87.0))) * vec2(0.36, 0.2))
+        * vec2(1.0 / 3.0, 0.1175) + vec2(0.0, 0.36);
+      // five stars in a bent line, joined by a dotted thread. Each lands on
+      // a whole pixel: one is one, and the first wears a small cross
+      float unit = uRes.y / uSkyH;
+      float turn = hash21(vec2(fi, 23.0)) * 6.283;
+      mat2 rot = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
+      vec2 home = floor(cc * uRes);
+      vec2 prev = vec2(0.0);
+      if (distance(vp, home) > 24.0 * unit) continue;
       for (int si = 0; si < 5; si++) {
         float fs = float(si);
-        vec2 off4 = (vec2(hash21(vec2(fi * 7.0 + fs, 3.0)), hash21(vec2(fs, fi * 11.0 + 5.0))) - 0.5) * 0.07;
-        vec2 dpx = (suv - (cc + off4)) * skyRes;
-        float ax = abs(dpx.x);
-        float ay = abs(dpx.y);
-        if (ax < 0.9 && ay < 0.9) lum = max(lum, 0.9);
-        else if ((ax < 0.55 && ay < 2.3) || (ay < 0.55 && ax < 2.3)) lum = max(lum, 0.26);
+        vec2 leg = vec2((fs - 2.0) * 6.5 + (hash21(vec2(fi * 7.0 + fs, 3.0)) - 0.5) * 3.0,
+                        (mod(fs, 2.0) - 0.5) * 7.0 + (hash21(vec2(fs, fi * 11.0 + 5.0)) - 0.5) * 7.0);
+        vec2 star = home + floor(rot * leg * unit + 0.5);
+        if (si > 0) {
+          vec2 ab = star - prev;
+          float len = max(length(ab), 1.0);
+          float run = clamp(dot(vp - prev, ab) / len, 0.0, len);
+          float off5s = distance(vp - prev, ab * (run / len));
+          if (off5s < 0.6 && run > 2.0 && run < len - 2.0 && mod(floor(run), 3.0) < 1.0) ink = max(ink, 5.0);
+        }
+        vec2 dpx = abs(vp - star);
+        if (dpx.x + dpx.y < 0.5) ink = 9.0;
+        else if (si == 0 && dpx.x + dpx.y < 1.5) ink = max(ink, 7.0);
+        prev = star;
       }
     }
 
@@ -279,29 +314,43 @@ void main() {
 
     // the moon, in tonight's real phase — drawn last, it owns its pixels
     {
-      vec2 mdp = (suv - vec2(0.84, 0.84)) * skyRes;
-      float mdist = length(mdp);
-      if (mdist < 6.0) {
-        float nx = mdp.x / 6.0;
-        float ny = mdp.y / 6.0;
-        float sq = sqrt(max(0.0, 1.0 - ny * ny));
+      // drawn, not sprinkled: a clean disc, the seas where the real ones lie,
+      // one bright crater, and a shaded limb
+      float R = floor(6.6 * uRes.y / uSkyH) + 0.5;
+      vec2 m = (vp - floor(vec2(0.84, 0.84) * uRes)) / R;
+      float md = length(m);
+      if (md < 1.0) {
+        float sq = sqrt(max(0.0, 1.0 - m.y * m.y));
         float term = cos(6.28318 * uMoon) * sq;
-        bool litp = uMoon < 0.5 ? nx >= term : nx <= -term;
-        float mare = hash21(floor(mdp * 0.9) + 55.0);
+        bool litp = uMoon < 0.5 ? m.x >= term : m.x <= -term;
+        bool sea = length((m - vec2(-0.3, 0.34)) / vec2(0.36, 0.3)) < 1.0
+          || length((m - vec2(0.3, 0.26)) / vec2(0.24, 0.26)) < 1.0
+          || length((m - vec2(0.42, -0.08)) / vec2(0.2, 0.24)) < 1.0
+          || length((m - vec2(-0.5, -0.14)) / vec2(0.2, 0.34)) < 1.0;
+        bool crater = length(m - vec2(-0.05, -0.62)) < 0.13;
         // earthshine: the dark side stays findable on any night
-        lum = litp ? 0.56 + mare * 0.18 : 0.14 + mare * 0.04;
-        if (mdist > 4.8) lum = litp ? lum * 0.75 : max(lum, 0.19);
+        if (litp) ink = crater ? 9.0 : (sea || (md > 0.86 && m.x - m.y > 0.5) ? 7.0 : 8.0);
+        else ink = md > 0.86 ? 4.0 : (sea ? 2.0 : 3.0);
       }
     }
   }
-  // sea fog: the far blocks half-dissolve into a pale band
-  float band = smoothstep(0.38, 0.6, suv.y) * (1.0 - smoothstep(0.62, 0.88, suv.y));
-  lum = mix(lum, max(lum, 0.17), uFog * band);
   float d = bayer(floor(vUv * uRes) + uGrid) * (1.0 / float(STEPS));
   float t = clamp(pow(lum, 0.6) + d, 0.0, 0.999);
   int idx = int(t * float(STEPS));
   vec3 outc = uPal[0];
   for (int i = 0; i < STEPS; i++) { if (i == idx) outc = uPal[i]; }
+  if (ink > -0.5) {
+    for (int i = 0; i < 10; i++) { if (i == int(ink + 0.5)) outc = uStone[i]; }
+  }
+  if (uFog > 0.0) {
+    // sea fog lies over sky and water alike: the very stones the city's fog
+    // is made of, or the bank ends in a hard line where the sea does
+    float lf = 5.0 * fogBand(suv.y) * 0.85 + fogBand(suv.y) * bayer(floor(vUv * uRes) + uGrid);
+    int fi2 = int(clamp(floor(lf + 0.5), 0.0, 9.0));
+    vec3 fs2 = uStone[0];
+    for (int i = 0; i < 10; i++) { if (i == fi2) fs2 = uStone[i]; }
+    outc = max(outc, fs2);
+  }
   gl_FragColor = vec4(outc, 1.0);
 }
 `;
@@ -656,7 +705,7 @@ void main() {
   if (id < 1.5) {
     // meadow: two quiet greens in drifts, with things growing in them
     float field = vn(p / 4.5) * 0.7 + vn(p / 1.3) * 0.3;
-    L = field > 0.5 ? 2.4 : 1.6;
+    L = field > 0.5 ? 3.4 : 2.4; // a wet night takes half a step off both
     if (snow) L = field > 0.44 ? 6.0 : 5.0;
     vec2 g = floor(p / 0.85);
     float k = hash21(g + 5.0);
@@ -679,51 +728,56 @@ void main() {
         if (q.y == -1.0 && q.x > -1.5 && q.x < 2.5) L = snow ? 5.0 : 0.0;
       }
     }
-    if (hi > 2.5 && hi < 3.5) L = snow ? 7.0 : 4.0; // a lawn's kerb
-    if (hi > 3.5) L = snow ? 6.0 : 4.0; // sand where the water stops
+    if (hi > 2.5 && hi < 3.5) L = snow ? 7.0 : 5.0; // a lawn's kerb
+    if (hi > 3.5) L = snow ? 6.0 : 5.0; // sand where the water stops
   } else if (id < 2.5) {
     // street: running-bond paving inside a pale kerb
     float row = floor(p.y / 0.5);
     vec2 slab = vec2(floor(p.x / 1.0 + mod(row, 2.0) * 0.5), row);
     vec2 f = vec2(fract(p.x / 1.0 + mod(row, 2.0) * 0.5), fract(p.y / 0.5));
     float k = hash21(slab + 3.0);
-    L = k > 0.82 ? 4.0 : 3.0;
-    if (f.x < 0.07 || f.y < 0.14) L = 2.0;
-    else if (k < 0.05 && hash21(floor(p / 0.12)) > 0.6) L = 2.0; // a worn one
+    L = k > 0.82 ? 5.0 : 4.0;
+    if (f.x < 0.07 || f.y < 0.14) L = 3.0;
+    else if (k < 0.05 && hash21(floor(p / 0.12)) > 0.6) L = 3.0; // a worn one
     if (snow) L = (f.x < 0.07 || f.y < 0.14) ? 3.0 : 4.0;
     if (rain) {
       float pd = vn(p / 1.4 + 40.0);
       if (pd > 0.74) {
-        L = 1.0;
+        // standing water holds the sky: paler than the road it lies on, dark
+        // under its far bank and bright along the near one
+        vec2 away = -vec2(sin(uYaw), cos(uYaw)) * 0.16;
+        L = 5.2;
+        if (vn((p + away) / 1.4 + 40.0) < 0.74) L = 2.6;
+        else if (vn((p - away) / 1.4 + 40.0) < 0.74) L = 7.6;
         vec2 q = seen(p - (floor(p / 0.8) + 0.5) * 0.8);
-        if (q.y == 0.0 && abs(q.x) < 2.5 && hash21(floor(p / 0.8) + floor(uTime * 1.5)) > 0.6) L = 6.0;
-      } else if (pd > 0.71) L = 4.0;
+        if (q.y == 0.0 && abs(q.x) < 2.5 && hash21(floor(p / 0.8) + floor(uTime * 1.5)) > 0.6) L = 7.6;
+      }
     }
-    if (lo < 1.5 || hi > 2.5) L = snow ? 6.0 : 5.0;
+    if (lo < 1.5 || hi > 2.5) L = 6.0;
   } else if (id < 3.5) {
     // plaza: one flagstone per half-day, a seam between the days
     vec2 day = fract(p / 3.0);
     vec2 flag = floor(p / 0.75);
     vec2 ff = fract(p / 0.75);
-    L = hash21(flag + 9.0) > 0.86 ? 3.0 : 2.0;
-    if (ff.x < 0.1 || ff.y < 0.1) L = 1.0;
-    if (day.x < 0.03 || day.y < 0.03) L = 3.0;
+    L = hash21(flag + 9.0) > 0.86 ? 4.0 : 3.0;
+    if (ff.x < 0.1 || ff.y < 0.1) L = 2.0;
+    if (day.x < 0.03 || day.y < 0.03) L = 4.0;
     if (snow) L = (day.x < 0.03 || day.y < 0.03) ? 3.0 : 5.0;
   } else {
     // night sea between the month-islands: short strokes that come and go
-    L = 0.0;
+    L = 1.0;
     vec2 g = floor(p / 1.6);
     float k = hash21(g + 61.0);
     vec2 q = seen(p - (g + 0.25 + 0.5 * vec2(k, hash21(g + 71.0))) * 1.6);
     float beat = fract(uTime * 0.09 + k * 5.0);
     if (k > 0.45 && beat < 0.6) {
-      if (q.y == 0.0 && q.x > -4.5 && q.x < 2.5) L = 2.0;
-      if (q.y == 1.0 && q.x > 0.5 && q.x < 4.5) L = 2.0;
+      if (q.y == 0.0 && q.x > -4.5 && q.x < 2.5) L = 3.0;
+      if (q.y == 1.0 && q.x > 0.5 && q.x < 4.5) L = 3.0;
       if (k > 0.94 && q.y == 0.0 && abs(q.x) < 1.5) L = 6.0; // a star, reflected
     }
-    if (lo < 3.5) L = 4.0; // foam
+    if (lo < 3.5) L = 5.0; // foam
     else if (min(min(idAt(p + vec2(0.45, 0.0)), idAt(p - vec2(0.45, 0.0))),
-                 min(idAt(p + vec2(0.0, 0.45)), idAt(p - vec2(0.0, 0.45)))) < 3.5) L = 1.0;
+                 min(idAt(p + vec2(0.0, 0.45)), idAt(p - vec2(0.0, 0.45)))) < 3.5) L = 2.0;
   }
   if (lo < 0.5) L = 3.0; // the island's own edge, against open space
   if (rain && id < 3.5) L = max(0.0, L - 0.6);
