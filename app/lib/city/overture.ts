@@ -6,6 +6,10 @@
 
 /** curtain up to camera at rest, in milliseconds */
 export const OVERTURE_MS = 8600;
+
+/** the book is put away and tonight's storeys go up; this long after, the
+ *  camera steps back — and only then does anyone speak */
+export const RISE_SEEN_MS = 3400;
 /** the sweep keeps to a zoom stop, so the city stays pixel-crisp all the way */
 export const SWEEP_VIEW = 42.9;
 export const FOCUS_VIEW = 14.3;

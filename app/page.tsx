@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { City3D } from "./components/city3d";
-import { OVERTURE_MS } from "./lib/city/overture";
+import { OVERTURE_MS, RISE_SEEN_MS } from "./lib/city/overture";
 import { NotesPanel, prettyName } from "./components/notes";
 import { Hum } from "./lib/hum";
 import { planCity } from "./lib/city/plan";
@@ -40,7 +40,7 @@ import { PET_ACTIONS, QUEST_LINES } from "./lib/game/bonds-lines";
 import { repliesFor, closerFor, type ReplyDef } from "./lib/game/replies";
 import { nativeAvailable } from "./lib/bridge/native";
 import { allShadows } from "./lib/bridge/shadow";
-import { ARCHIVE_PX, BAG_PX, DIAL_PX, MIRROR_PX, PLATE_CORE_PX, PLATE_PX, ROLL_PX, SHOP_PX, STAR_PAL, STAR_PX } from "./lib/game/star";
+import { ARCHIVE_PX, BAG_PX, DIAL_PX, MIRROR_PX, MORE_PX, PLATE_CORE_PX, PLATE_PX, ROLL_PX, SHOP_PX, STAR_PAL, STAR_PX } from "./lib/game/star";
 import { mailFrameAt, mailFrames } from "./lib/game/letter";
 import { iconOf, PAGE_TO_BUILDING } from "./lib/game/icons";
 import { AMBER_PAL, PixelIcon } from "./components/pixel-icon";
@@ -230,6 +230,8 @@ export default function Home() {
     text: string;
     until: number;
     choices?: { label: string; pick: () => void }[];
+    /** a tap turns the page: the box shows the arrow that says so */
+    more?: boolean;
   } | null>(null);
   const [emote, setEmote] = useState<{ key: string; icon: string; until: number } | null>(null);
   const [lang, setLang] = useState<Lang>("en");
@@ -1357,8 +1359,10 @@ export default function Home() {
     };
   }, [isDemoCity, demoRoam, introDone, metrics, t]);
 
-  /* the favour's receipt: the moment tonight's asked-for order lands,
-     say so once — otherwise the tip arrives in silence */
+  /* the favour's receipt: when tonight's asked-for order lands, say so
+     once — otherwise the tip arrives in silence. It lands mid-sentence,
+     so the word waits until the book is away */
+  const [questDue, setQuestDue] = useState(false);
   const [questToast, setQuestToast] = useState(false);
   const questDoneSeenRef = useRef<boolean | null>(null);
   useEffect(() => {
@@ -1368,8 +1372,19 @@ export default function Home() {
     const now = quest ? quest.done : null;
     const was = questDoneSeenRef.current;
     questDoneSeenRef.current = now;
-    if (was === false && now === true) setQuestToast(true);
+    if (was === false && now === true) setQuestDue(true);
   }, [quest]);
+  // after the building has gone up and the camera steps back, and never on
+  // top of another notice
+  useEffect(() => {
+    if (!questDue || writeOpen || foundToast || worksToast || moveToast) return;
+    const rising = ceremony?.from !== undefined ? ceremony.n + RISE_SEEN_MS - Date.now() : 0;
+    const id = window.setTimeout(() => {
+      setQuestDue(false);
+      setQuestToast(true);
+    }, Math.max(900, rising));
+    return () => window.clearTimeout(id);
+  }, [questDue, writeOpen, foundToast, worksToast, moveToast, ceremony]);
   // the hide timer lives on the toast itself — hanging it on `quest`
   // meant every city replan rebuilt the effect, cancelled the alarm,
   // and the receipt stayed up forever
@@ -1561,7 +1576,8 @@ export default function Home() {
       text: string,
       choices?: { label: string; pick: () => void }[],
       until = 86400000,
-    ) => setBubble({ key: "person:0", name: gName, text, until: Date.now() + until, choices });
+      more = false,
+    ) => setBubble({ key: "person:0", name: gName, text, until: Date.now() + until, choices, more });
     const endShowcase = () => {
       setTourShowcase(false);
       setTourFold(false);
@@ -1591,7 +1607,7 @@ export default function Home() {
     const showStep = () => {
       setTourHi(step);
       setUiVisible(true);
-      gSay(t(lines[step]));
+      gSay(t(lines[step]), undefined, undefined, true);
     };
     const next = () => {
       hum().click();
@@ -2229,8 +2245,8 @@ export default function Home() {
             <span>{t("nogl.body")}</span>
           </div>
         )}
-        {questToast && (
-          <div className="levelup-toast" role="status">
+        {questToast && !writeOpen && (
+          <div className="levelup-toast quest-toast" role="status">
             {t("quest.delivered")}
           </div>
         )}
@@ -2333,6 +2349,11 @@ export default function Home() {
           >
             <strong>{bubble.name}</strong>
             <SpokenLine text={bubble.text} />
+            {bubble.more && (
+              <span className="bubble-more" aria-hidden="true">
+                <PixelIcon rows={MORE_PX} dot={2} pal={STAR_PAL} />
+              </span>
+            )}
             {bubble.choices && (
               <div className="bubble-choices">
                 {bubble.choices.map((c) => (

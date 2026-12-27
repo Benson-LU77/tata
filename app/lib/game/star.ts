@@ -23,6 +23,14 @@ export const STAR_PAL = [
   "rgba(20,24,31,.86)",
 ];
 
+/** the arrow on a box of talk: tap, and the next line comes */
+export const MORE_PX: string[] = [
+  ":::::::",
+  ".:::::.",
+  "..:::..",
+  "...:...",
+];
+
 export const STAR_PX: string[] = [
   ".....................",
   "..........0..........",

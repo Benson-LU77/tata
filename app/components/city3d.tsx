@@ -13,7 +13,7 @@ import { SPRITE_WORLD_H, spriteHeight } from "../lib/city/sprites/data";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
-import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, PHASE_PER_UNIT, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
+import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, PHASE_PER_UNIT, RISE_SEEN_MS, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
 import { chaseStep, idleChase } from "../lib/city/chase";
 import { HALVE_BELOW, baseGrain, grainFor } from "../lib/city/grain";
 import type { ChaseState } from "../lib/city/chase";
@@ -3067,7 +3067,7 @@ export function City3D({
       riseHoldRef.current = { file: lot.file, until: t0 + 500, pace: Math.max(1.6, (lot.floors - ceremony.from) / 2.2) };
       viewRef.current = WRITE_VIEW;
       viewGoalRef.current = null;
-      overtureTweenRef.current = { t0: t0 + 3400, from: WRITE_VIEW, to: homeView(plan.lots.length), dur: 1500 };
+      overtureTweenRef.current = { t0: t0 + RISE_SEEN_MS, from: WRITE_VIEW, to: homeView(plan.lots.length), dur: 1500 };
     }
     loop();
   }, [ceremony, plan, loop]);
