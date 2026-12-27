@@ -55,7 +55,7 @@ export function usePagePhoto(box: PhotoBox | null, file: string | null) {
   }, [box, page, look]);
 
   const change = useCallback(
-    async (on: string, work: () => Promise<Known>, failed: string) => {
+    async (on: string, work: () => Promise<Known>, failed: string): Promise<boolean> => {
       setBusy(true);
       setTrouble(null);
       try {
@@ -63,10 +63,12 @@ export function usePagePhoto(box: PhotoBox | null, file: string | null) {
         // the reader may have turned the page meanwhile: that page's own look stands
         setKnown((cur) => (cur && cur.page !== on ? cur : next));
         turn.current += 1;
+        return true;
       } catch (err) {
         logDebug("photo", `${on}: ${String(err).slice(0, 60)}`);
         setTrouble({ page: on, key: err instanceof Unopenable ? "photo.bad.open" : failed });
         setLook((n) => n + 1); // say what is really there now
+        return false;
       } finally {
         setBusy(false);
       }

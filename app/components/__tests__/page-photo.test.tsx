@@ -97,7 +97,7 @@ describe("the page's photo", () => {
       initialProps: { page: PAGE },
     });
     await waitFor(() => expect(result.current.free).toBe(true));
-    let put!: Promise<void>;
+    let put!: Promise<boolean>;
     act(() => void (put = result.current.put(PAGE, pic())));
     rerender({ page: "2026-12-20 Today.md" });
     await waitFor(() => expect(result.current.here?.is).toBe("none"));

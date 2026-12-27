@@ -54,3 +54,10 @@ export function composeYou(look: YouLook): Record<string, string[]> {
     hatCloth: COAT_INKS[hatTone] ?? "4",
   });
 }
+
+/** a '1' with skin on both sides is an eye: a lid over it, a lash below */
+export const closeEyes = (rows: string[]): string[] => {
+  const eye = (y: number, x: number) =>
+    rows[y]?.[x] === "1" && "69".includes(rows[y][x - 1] ?? ".") && "69".includes(rows[y][x + 1] ?? ".");
+  return rows.map((row, y) => [...row].map((ch, x) => (!eye(y, x) ? ch : eye(y - 1, x) ? "3" : "6")).join(""));
+};

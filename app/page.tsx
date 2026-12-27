@@ -2998,6 +2998,7 @@ export default function Home() {
       <NotesPanel
         onPutAway={onPutAway}
         requestArchive={requestArchive}
+        look={game.look}
         words={wordsByFile}
         open={writeOpen}
         onClose={closeWrite}

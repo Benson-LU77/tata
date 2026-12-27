@@ -28,6 +28,8 @@ import { MarkdownEditor } from "./editor";
 import type { EditorApi } from "./editor";
 import { createDocStore, isSealed, newNoteName, todayStamp } from "../lib/notes/doc-store";
 import { PageTurn } from "./page-turn";
+import { DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
+import { PageCamera } from "./page-camera";
 import { PhotoView, usePagePhoto } from "./page-photo";
 import type { DocStore } from "../lib/notes/doc-store";
 
@@ -122,6 +124,7 @@ export function NotesPanel({
   onActiveFile,
   onPutAway,
   requestArchive,
+  look = DEFAULT_LOOK,
   words,
   leads,
   t,
@@ -162,6 +165,8 @@ export function NotesPanel({
   onPutAway?: (file: string | null) => void;
   /** bumped by the compass: open the book straight onto the archive */
   requestArchive?: number;
+  /** what you are wearing: you stand on the photo as it comes out */
+  look?: YouLook;
   /** words per page, by vault path */
   words?: ReadonlyMap<string, number>;
   /** the opening words of each page, by vault path */
@@ -611,15 +616,17 @@ export function NotesPanel({
   }
   const bookOpen = bookNav.book;
   const photo = usePagePhoto(photoBox, activeFile);
-  const pickRef = useRef<HTMLInputElement | null>(null);
+  const [camera, setCamera] = useState(false);
   /** the page whose photo is being looked at */
   const [viewing, setViewing] = useState<string | null>(null);
-  const viewOpen = open && viewing !== null && viewing === activeFile && photo.here !== null && photo.here.is !== "none";
+  const viewOpen = open && !camera && viewing !== null && viewing === activeFile && photo.here !== null && photo.here.is !== "none";
   const closeView = useCallback(() => setViewing(null), []);
   const pickPhoto = useCallback(() => {
     void store.flush(); // the camera may push us out of memory: words first
-    pickRef.current?.click();
+    (document.activeElement as HTMLElement | null)?.blur(); // the keyboard goes down
+    setCamera(true);
   }, [store]);
+  const closeCamera = useCallback(() => setCamera(false), []);
 
   /* a day with a photo and not one word has no page file; the archive
      still has to be able to open it */
@@ -1157,19 +1164,6 @@ export function NotesPanel({
                 <PixelIcon rows={TOOL_PX.photo} dot={1} pal={TOOL_PAL} />
               </button>
             )}
-            {photoBox && (
-              <input
-                ref={pickRef}
-                type="file"
-                accept="image/*"
-                hidden
-                onChange={(e) => {
-                  const picked = e.target.files?.[0];
-                  e.target.value = ""; // the same photo may be chosen twice
-                  if (picked && !sealed) void photo.put(store.claim(), picked);
-                }}
-              />
-            )}
             {/* one line does both jobs: how to begin, then what it is worth */}
             <span className="tools-hint">
               {photo.busy ? t("photo.busy") : written <= 0
@@ -1275,6 +1269,16 @@ export function NotesPanel({
           </div>
           </div>
         </div>
+      )}
+      {open && camera && !sealed && (
+        <PageCamera
+          title={t("photo.add")}
+          day={prettyName(activeFile ?? `${todayStamp()} Today.md`, lang).replace(/ · .*$/, "")}
+          look={look}
+          onUse={(taken) => photo.put(store.claim(), taken)}
+          onClose={closeCamera}
+          t={t}
+        />
       )}
       {viewOpen && activeFile && (
         <PhotoView

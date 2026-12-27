@@ -4164,3 +4164,45 @@ label.panel-export {
 .photo-head button { width: 44px; padding: 0; font-size: 24px; line-height: 1; }
 .photo-acts button { flex: 1; }
 .photo-view button:disabled { opacity: .5; cursor: default; }
+
+/* Tata's own camera: the drawing is a canvas, the buttons lie over it */
+.camera {
+  outline: 0;
+  position: fixed;
+  z-index: 95;
+  inset: 0;
+  overflow: hidden;
+  padding: calc(env(safe-area-inset-top, 0px) + 6px) 0 calc(env(safe-area-inset-bottom, 0px) + 4px);
+  background: var(--p3);
+  color: var(--p1);
+  font: 400 12px/1.5 var(--pixel);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.camera > canvas { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
+/* has to be on the page to keep running; the drawing is made from it */
+.camera > video { position: absolute; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+.camera > button, .camera > p, .cam-drag { position: absolute; margin: 0; padding: 0; }
+.camera > button { border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.camera > button:disabled { cursor: default; }
+.camera > button:focus-visible, .cam-drag:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.cam-line, .cam-key { display: grid; place-items: center; white-space: nowrap; line-height: 1; }
+.cam-key { padding-bottom: 4px !important; }
+.cam-key:active:not(:disabled) { padding: 2px 0 0 !important; }
+.cam-key:disabled { opacity: .5; }
+.camera > .cam-day { color: var(--p4); }
+.cam-tag span {
+  position: absolute;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--p7);
+  line-height: 1;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.camera > .cam-dark { display: grid; place-items: center; padding: 0 28px; color: var(--p6); line-height: 1.7; text-align: center; }
+.cam-drag { cursor: grab; }
+.cam-drag:active { cursor: grabbing; }

@@ -15,16 +15,23 @@ export const DOTS_H = 84;
 const GREYS = [0x0d0f13, 0x2a2e36, 0x4a4f59, 0x6b7079, 0x8b9099, 0xc9ccd2, 0xf2f3f5];
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
-/** how light each dot is (0–255) → which grey it gets. A dim photo and a
- *  washed-out one both use the whole range, and the steps between two greys
- *  are woven instead of banded */
-export function greyDots(light: ArrayLike<number>, w: number): Uint8Array {
+export type Tone = { lo: number; span: number };
+
+/** where a picture's own dark and light lie */
+export function toneOf(light: ArrayLike<number>): Tone {
   const n = light.length;
   const sorted = Float32Array.from(light).sort();
   const lo = sorted[Math.floor((n - 1) * 0.015)];
   const hi = sorted[Math.ceil((n - 1) * 0.985)];
   // a photo of one flat thing stays flat: stretching it would only show noise
-  const span = Math.max(hi - lo, 48);
+  return { lo, span: Math.max(hi - lo, 48) };
+}
+
+/** how light each dot is (0–255) → which grey it gets. A dim photo and a
+ *  washed-out one both use the whole range, and the steps between two greys
+ *  are woven instead of banded */
+export function greyDots(light: ArrayLike<number>, w: number, { lo, span }: Tone = toneOf(light)): Uint8Array {
+  const n = light.length;
   const out = new Uint8Array(n);
   for (let i = 0; i < n; i += 1) {
     const v = Math.min(1, Math.max(0, (light[i] - lo) / span)) ** 0.88;
@@ -42,7 +49,48 @@ export function cropFor(w: number, h: number): { x: number; y: number; w: number
   return { x: 0, y: (h - w / want) * 0.42, w, h: w / want };
 }
 
-async function decode(photo: Blob): Promise<HTMLImageElement> {
+/** a w×h picture laid over the page's 156 dots: as small as still covers them */
+const lay = (w: number, h: number) => {
+  const k = Math.max(DOTS_W / w, DOTS_H / h);
+  return { k, fw: w * k, fh: h * k };
+};
+export type Crop = { x: number; y: number; w: number; h: number };
+
+/** the camera's picture in a window `tall` dots high whose frame starts at
+ *  `band`: where the picture lies, and which part of it the frame holds */
+export function aimed(w: number, h: number, tall: number, band: number): { x: number; y: number; fw: number; fh: number; crop: Crop } {
+  const { k, fw, fh } = lay(w, h);
+  const mid = band + DOTS_H / 2 - fh / 2;
+  const x = (DOTS_W - fw) / 2;
+  const y = fh >= tall ? Math.min(0, Math.max(tall - fh, mid)) : mid;
+  return { x, y, fw, fh, crop: { x: -x / k, y: (band - y) / k, w: DOTS_W / k, h: DOTS_H / k } };
+}
+
+/** a picture from the album, `at` 0–1 of the way along it. An upright one
+ *  moves the frame, a wide one slides underneath it. Whole dots only: what
+ *  the frame shows is then exactly what is kept */
+export function chosen(w: number, h: number, tall: number, at: number) {
+  const { k, fw, fh } = lay(w, h);
+  const spareY = Math.floor(fh - DOTS_H);
+  const spareX = Math.floor(fw - DOTS_W);
+  const axis = spareY >= 1 ? ("y" as const) : spareX >= 1 ? ("x" as const) : null;
+  const seen = Math.min(fh, tall);
+  const travel = axis === "y" ? Math.min(spareY, Math.floor(seen - DOTS_H)) : -spareX;
+  const rest = Math.floor((tall - seen) / 2);
+  const gone = Math.round(at * (axis === "y" ? spareY : spareX));
+  const band = axis === "y" ? rest + Math.round(at * travel) : rest;
+  return {
+    axis,
+    /** dots the finger covers from one end to the other */
+    travel,
+    band,
+    x: axis === "x" ? -gone : 0,
+    y: axis === "y" ? band - gone : rest,
+    crop: { x: axis === "x" ? gone / k : 0, y: axis === "y" ? gone / k : 0, w: DOTS_W / k, h: DOTS_H / k },
+  };
+}
+
+export async function decode(photo: Blob): Promise<HTMLImageElement> {
   const url = URL.createObjectURL(photo);
   try {
     const img = new Image();
@@ -54,7 +102,7 @@ async function decode(photo: Blob): Promise<HTMLImageElement> {
   }
 }
 
-function sheet(w: number, h: number) {
+export function sheet(w: number, h: number) {
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
@@ -86,28 +134,66 @@ export async function keepsake(photo: Blob): Promise<Blob> {
   return out;
 }
 
-/** the photo as the page shows it, as an image address */
-export async function pixelated(photo: Blob): Promise<string> {
-  const img = await decode(photo);
-  const from = cropFor(img.naturalWidth, img.naturalHeight);
-  const FINE = 4; // drawn four times finer, then averaged: thin things survive
-  const big = sheet(DOTS_W * FINE, DOTS_H * FINE);
-  big.ctx.drawImage(img, from.x, from.y, from.w, from.h, 0, 0, big.canvas.width, big.canvas.height);
-  const px = big.ctx.getImageData(0, 0, big.canvas.width, big.canvas.height).data;
-  const light = new Float32Array(DOTS_W * DOTS_H);
-  for (let y = 0; y < big.canvas.height; y += 1) {
-    for (let x = 0; x < big.canvas.width; x += 1) {
-      const i = (y * big.canvas.width + x) * 4;
-      light[Math.floor(y / FINE) * DOTS_W + Math.floor(x / FINE)] +=
-        (px[i] * 0.3 + px[i + 1] * 0.55 + px[i + 2] * 0.15) / (FINE * FINE);
+/** one part of a picture, as large as it was taken (2048 at most) */
+export async function clip(from: CanvasImageSource, crop: Crop, mirrored = false): Promise<Blob> {
+  const k = Math.min(1, LONGEST / crop.w);
+  const { canvas, ctx } = sheet(Math.max(1, Math.round(crop.w * k)), Math.max(1, Math.round(crop.h * k)));
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (mirrored) {
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(from, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
+  const out = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.95));
+  canvas.width = 0;
+  if (!out) throw new Error("could not encode");
+  return out;
+}
+
+/** how light each of w×h dots is, out of a drawing `fine` times finer:
+ *  averaged, so that thin things survive */
+export function lightOf(ctx: CanvasRenderingContext2D, w: number, h: number, fine: number): Float32Array {
+  const px = ctx.getImageData(0, 0, w * fine, h * fine).data;
+  const light = new Float32Array(w * h);
+  const share = 1 / (fine * fine);
+  for (let y = 0, i = 0; y < h * fine; y += 1) {
+    const row = Math.floor(y / fine) * w;
+    for (let x = 0; x < w * fine; x += 1, i += 4) {
+      light[row + Math.floor(x / fine)] += (px[i] * 0.3 + px[i + 1] * 0.55 + px[i + 2] * 0.15) * share;
     }
   }
-  const dots = greyDots(light, DOTS_W);
-  const small = sheet(DOTS_W, DOTS_H);
-  const data = small.ctx.createImageData(DOTS_W, DOTS_H);
-  dots.forEach((g, i) => {
-    data.data.set([GREYS[g] >> 16, (GREYS[g] >> 8) & 255, GREYS[g] & 255, 255], i * 4);
-  });
-  small.ctx.putImageData(data, 0, 0);
-  return small.canvas.toDataURL("image/png");
+  return light;
 }
+
+/** dots → a drawing; `shade` darkens whole rows, for what is outside a frame */
+export function inked(dots: Uint8Array, w: number, shade: (row: number) => number = () => 1): HTMLCanvasElement {
+  const h = dots.length / w;
+  const { canvas, ctx } = sheet(w, h);
+  const data = ctx.createImageData(w, h);
+  for (let y = 0, i = 0; y < h; y += 1) {
+    const s = shade(y);
+    for (let x = 0; x < w; x += 1, i += 1) {
+      const g = GREYS[dots[i]];
+      data.data[i * 4] = (g >> 16) * s;
+      data.data[i * 4 + 1] = ((g >> 8) & 255) * s;
+      data.data[i * 4 + 2] = (g & 255) * s;
+      data.data[i * 4 + 3] = 255;
+    }
+  }
+  ctx.putImageData(data, 0, 0);
+  return canvas;
+}
+
+/** the photo as the page shows it */
+export async function drawnDots(photo: Blob): Promise<HTMLCanvasElement> {
+  const img = await decode(photo);
+  const from = cropFor(img.naturalWidth, img.naturalHeight);
+  const FINE = 4;
+  const big = sheet(DOTS_W * FINE, DOTS_H * FINE);
+  big.ctx.drawImage(img, from.x, from.y, from.w, from.h, 0, 0, big.canvas.width, big.canvas.height);
+  return inked(greyDots(lightOf(big.ctx, DOTS_W, DOTS_H, FINE), DOTS_W), DOTS_W);
+}
+
+/** the same, as an image address */
+export const pixelated = async (photo: Blob): Promise<string> => (await drawnDots(photo)).toDataURL("image/png");

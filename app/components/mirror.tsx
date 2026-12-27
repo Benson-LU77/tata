@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { COAT_INKS, composeYou, wholeLook, type Tone, type YouLook } from "../lib/city/sprites/compose";
+import { closeEyes, COAT_INKS, composeYou, wholeLook, type Tone, type YouLook } from "../lib/city/sprites/compose";
 import { AMBER_INK } from "../lib/city/sprites/ink";
 import { OUTFIT_IDS, OUTFITS, type OutfitId } from "../lib/city/sprites/outfits";
 import { dyeable, FIGURE_H, FIGURE_W, HAIR_INK_IDS, PARTS } from "../lib/city/sprites/parts";
@@ -53,13 +53,6 @@ const anyOf = <T,>(list: readonly T[]): T => list[Math.floor(Math.random() * lis
 const ARROW_PX = ["......0", "....070", "...0770", "..07770", ".077770", "0777770", ".077770", "..07770", "...0770", "....070", "......0"];
 const ARROW_BACK_PX = ARROW_PX.map((r) => [...r].reverse().join(""));
 const CROSS_PX = ["6...6", ".6.6.", "..6..", ".6.6.", "6...6"];
-
-/** a '1' with skin on both sides is an eye: a lid over it, a lash below */
-const closeEyes = (rows: string[]) => {
-  const eye = (y: number, x: number) =>
-    rows[y]?.[x] === "1" && "69".includes(rows[y][x - 1] ?? ".") && "69".includes(rows[y][x + 1] ?? ".");
-  return rows.map((row, y) => [...row].map((ch, x) => (!eye(y, x) ? ch : eye(y - 1, x) ? "3" : "6")).join(""));
-};
 
 function Figure({ look, face, walking, label }: { look: Look; face: number; walking: boolean; label: string }) {
   const ref = useRef<HTMLCanvasElement | null>(null);

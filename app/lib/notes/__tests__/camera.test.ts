@@ -1,0 +1,75 @@
+/** What the frame shows is what is kept: the promise of the camera, in numbers. */
+import { describe, expect, it } from "vitest";
+import { albumSpots, aimSpots, bandAt, CLOSE, layOut, LEAST, shotSpots, type Room, type Scene, type Spot } from "../camera-art";
+import { aimed, chosen, DOTS_H, DOTS_W } from "../photo";
+
+const SHAPE = DOTS_W / DOTS_H;
+const inside = (c: { x: number; y: number; w: number; h: number }, w: number, h: number) => {
+  expect(c.x).toBeGreaterThanOrEqual(-1e-6);
+  expect(c.y).toBeGreaterThanOrEqual(-1e-6);
+  expect(c.x + c.w).toBeLessThanOrEqual(w + 1e-6);
+  expect(c.y + c.h).toBeLessThanOrEqual(h + 1e-6);
+  expect(c.w / c.h).toBeCloseTo(SHAPE, 6);
+};
+
+describe("the camera's frame", () => {
+  it("always holds a whole piece of what the lens sees, in the page's shape", () => {
+    for (const [w, h] of [[1440, 1920], [1080, 1920], [1920, 1080], [640, 480], [2000, 900], [1000, 1000]])
+      for (const tall of [208, 150, 100]) {
+        const band = bandAt(tall);
+        const a = aimed(w, h, tall, band);
+        inside(a.crop, w, h);
+        // the piece kept is the piece drawn inside the frame
+        expect(a.y + (a.crop.y * a.fh) / h).toBeCloseTo(band, 6);
+        expect(a.x + (a.crop.x * a.fw) / w).toBeCloseTo(0, 6);
+      }
+  });
+
+  it("goes over an album picture from one end to the other", () => {
+    for (const [w, h, axis] of [[3024, 4032, "y"], [1179, 2556, "y"], [4032, 3024, "y"], [6000, 1500, "x"], [1560, 840, null]] as const)
+      for (const tall of [208, 100]) {
+        for (const at of [0, 0.42, 1]) {
+          const p = chosen(w, h, tall, at);
+          expect(p.axis).toBe(axis);
+          inside(p.crop, w, h);
+          expect(p.band).toBeGreaterThanOrEqual(0);
+          expect(p.band + DOTS_H).toBeLessThanOrEqual(tall);
+          const k = Math.max(DOTS_W / w, DOTS_H / h);
+          expect(p.y + p.crop.y * k).toBeCloseTo(p.band, 6);
+          expect(p.x + p.crop.x * k).toBeCloseTo(0, 6);
+        }
+        // less than one dot is left out at the far end
+        const k = Math.max(DOTS_W / w, DOTS_H / h);
+        const end = chosen(w, h, tall, 1).crop;
+        if (axis === "y") expect((h - end.y - end.h) * k).toBeLessThan(1);
+        if (axis === "x") expect((w - end.x - end.w) * k).toBeLessThan(1);
+      }
+  });
+});
+
+describe("the camera on a screen", () => {
+  it("keeps every button on it, down to the smallest", () => {
+    const rooms: Room[] = [
+      { w: LEAST.w, h: LEAST.h, top: 0, bottom: 0 },
+      { w: 188, h: 334, top: 13, bottom: 2 },
+      { w: 197, h: 426, top: 33, bottom: 19 },
+      { w: 640, h: 400, top: 3, bottom: 2 },
+    ];
+    for (const room of rooms) {
+      const heights = (["aim", "shot", "choose"] as Scene[]).map((s) => layOut(s, room).oy);
+      expect(new Set(heights).size).toBe(1); // the way out stays under the finger
+      for (const scene of ["aim", "shot", "choose"] as Scene[]) {
+        const l = layOut(scene, room);
+        const all: Spot[] = Object.values({ CLOSE, ...(scene === "aim" ? aimSpots(l) : scene === "shot" ? shotSpots(l) : albumSpots(l)) })
+          .filter((s): s is Spot => typeof s === "object");
+        for (const s of all) {
+          expect(l.ox + s.x).toBeGreaterThanOrEqual(0);
+          expect(l.ox + s.x + s.w).toBeLessThanOrEqual(room.w);
+          expect(l.oy + s.y).toBeGreaterThanOrEqual(room.top);
+          expect(l.oy + s.y + s.h).toBeLessThanOrEqual(room.h - room.bottom);
+        }
+        expect(l.tall).toBeGreaterThanOrEqual(DOTS_H);
+      }
+    }
+  });
+});

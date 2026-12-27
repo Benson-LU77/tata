@@ -1,0 +1,550 @@
+"use client";
+
+/**
+ * Tata's own camera. The frame has the shape of the photo on the page, so
+ * what is seen in it is what goes down: nothing is cut off afterwards. A
+ * picture from the album goes through the same frame, and there you say
+ * which part of it stays.
+ *
+ * The drawing is camera-art.ts; the buttons are real ones lying on top of it.
+ */
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
+import { closeEyes, composeYou, type YouLook } from "../lib/city/sprites/compose";
+import { logDebug } from "../lib/debuglog";
+import {
+  aimLive,
+  aimSpots,
+  aimStill,
+  albumLive,
+  albumSpots,
+  albumStill,
+  bandAt,
+  bubble,
+  CLOSE,
+  closeKey,
+  layOut,
+  LEAST,
+  shotLive,
+  shotSpots,
+  snow,
+  type Mood,
+  type Room,
+  type Spot,
+} from "../lib/notes/camera-art";
+import { aimed, chosen, clip, decode, DOTS_H, DOTS_W, drawnDots, greyDots, inked, lightOf, sheet, toneOf, type Tone } from "../lib/notes/photo";
+
+type Step =
+  | { at: "aim" }
+  | { at: "shot"; blob: Blob; dots: HTMLCanvasElement; born: number }
+  | { at: "choose"; img: HTMLImageElement; light: Float32Array; w: number; h: number };
+
+/** what stands between us and a picture */
+type Eye = "opening" | "open" | "refused" | "none";
+
+const PRINT_MS = 750;
+const DIM = 0.42;
+const calm = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? true;
+
+/** the largest dot this screen can be drawn in */
+function dotFor(w: number, h: number): number {
+  if (w >= LEAST.w * 3 && h >= 400 * 3) return 3;
+  return [2, 1.5, 1].find((u) => w >= LEAST.w * u && h >= LEAST.h * u) ?? 1;
+}
+
+let ruler: CanvasRenderingContext2D | null = null;
+/** the width of a line in the page's letters, in CSS pixels */
+function lineWidth(text: string): number {
+  ruler ??= document.createElement("canvas").getContext("2d");
+  if (!ruler) return text.length * 12;
+  ruler.font = '12px "Cubic 11", "Silkscreen", monospace';
+  return ruler.measureText(text).width;
+}
+
+export function PageCamera({
+  title,
+  day,
+  look,
+  onUse,
+  onClose,
+  t,
+}: {
+  title: string;
+  /** what is written under the photo as it comes out */
+  day: string;
+  look: YouLook;
+  /** true once the photo is on the page */
+  onUse: (photo: Blob) => Promise<boolean>;
+  onClose: () => void;
+  t: (key: string) => string;
+}) {
+  const [step, setStep] = useState<Step>({ at: "aim" });
+  const [eye, setEye] = useState<Eye>("opening");
+  const [facing, setFacing] = useState<"environment" | "user">("environment");
+  /** something went wrong, in the cat's words */
+  const [woe, setWoe] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [out, setOut] = useState(false); // the photo has come all the way out
+  const [room, setRoom] = useState<(Room & { u: number }) | null>(null);
+
+  const selfRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pickRef = useRef<HTMLInputElement | null>(null);
+  const sliderRef = useRef<HTMLDivElement | null>(null);
+  /** the phone's own picker is up, perhaps with its own camera in it */
+  const pickingRef = useRef(false);
+  const downRef = useRef<string | null>(null);
+  const alongRef = useRef(0.42);
+  const dirtyRef = useRef(true);
+  const flashRef = useRef(-1e9);
+  const outRef = useRef(false);
+  const [axis, setAxis] = useState<"x" | "y" | null>("y");
+
+  const scene = step.at;
+  const l = useMemo(() => (room ? layOut(scene, room) : null), [scene, room]);
+
+  /* ── the screen, in dots ── */
+  useLayoutEffect(() => {
+    const el = selfRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const measure = () => {
+      const css = getComputedStyle(el);
+      const top = parseFloat(css.paddingTop) || 0;
+      const bottom = parseFloat(css.paddingBottom) || 0;
+      const { clientWidth: w, clientHeight: h } = el;
+      const u = dotFor(w, h - top - bottom);
+      setRoom({ u, w: Math.ceil(w / u), h: Math.ceil(h / u), top: Math.ceil(top / u), bottom: Math.ceil(bottom / u) });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation(); // the book underneath stays open
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  /* ── the lens. Open while aiming and while looking at what was just taken
+     (one more is a tap away), shut for the album and on leaving ── */
+  const watching = scene !== "choose";
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    if (!watching) return;
+    let gone = false;
+    let stream: MediaStream | null = null;
+    const video = videoRef.current;
+    const reopen = () => {
+      if (!gone && !pickingRef.current && document.visibilityState === "visible") setAgain((n) => n + 1);
+    };
+    void (async () => {
+      setEye("opening");
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("no lens here", "NotFoundError");
+        const got = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1440 } },
+        });
+        if (gone || !video) {
+          for (const track of got.getTracks()) track.stop();
+          return;
+        }
+        stream = got;
+        // the phone takes the lens back when it wants it for something else
+        got.getVideoTracks()[0]?.addEventListener("ended", reopen);
+        video.srcObject = got;
+        await video.play();
+        if (!gone) setEye("open");
+      } catch (err) {
+        if (gone) return;
+        logDebug("camera", String(err).slice(0, 80));
+        const name = err instanceof DOMException ? err.name : "";
+        setEye(name === "NotAllowedError" || name === "SecurityError" ? "refused" : "none");
+      }
+    })();
+    const back = () => {
+      if (document.visibilityState !== "visible" || !stream) return;
+      if (stream.getVideoTracks()[0]?.readyState === "ended") reopen();
+      else void video?.play().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", back);
+    const input = pickRef.current;
+    const nothingPicked = () => {
+      pickingRef.current = false;
+      back();
+    };
+    input?.addEventListener("cancel", nothingPicked);
+    return () => {
+      gone = true;
+      document.removeEventListener("visibilitychange", back);
+      input?.removeEventListener("cancel", nothingPicked);
+      for (const track of stream?.getTracks() ?? []) track.stop();
+      if (video) video.srcObject = null;
+    };
+  }, [watching, facing, again]);
+
+  /* ── the drawing ── */
+  const you = useMemo(() => {
+    const awake = composeYou(look).you_S_i;
+    return { awake, shut: closeEyes(awake) };
+  }, [look]);
+  const tags = useMemo(() => [t("cam.album"), t("cam.flip")] as const, [t]);
+  const says = woe ? t(woe) : t(scene === "shot" ? "cam.done" : eye === "refused" || eye === "none" ? "cam.instead" : "cam.aim");
+  const mirrored = facing === "user";
+
+  useEffect(() => {
+    outRef.current = out; // the bubble waits for its words, never the other way round
+    dirtyRef.current = true;
+  }, [out]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const c = canvas?.getContext("2d", { willReadFrequently: true });
+    if (!c || !room || !l) return;
+    const units = (text: string) => lineWidth(text) / room.u;
+    const still = sheet(room.w, room.h);
+    snow(still.ctx, room.w, room.h);
+    still.ctx.translate(l.ox, l.oy);
+    if (scene === "aim") aimStill(still.ctx, l);
+    if (scene === "choose") albumStill(still.ctx, l);
+
+    const FINE = 2;
+    const pane = sheet(DOTS_W * FINE, l.tall * FINE);
+    let tone: Tone | null = null;
+    let seen: HTMLCanvasElement | null = null;
+    const throughLens = () => {
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || !video.videoWidth || !video.srcObject) return seen;
+      const band = bandAt(l.tall);
+      const a = aimed(video.videoWidth, video.videoHeight, l.tall, band);
+      const p = pane.ctx;
+      p.setTransform(1, 0, 0, 1, 0, 0);
+      p.fillStyle = "#000";
+      p.fillRect(0, 0, pane.canvas.width, pane.canvas.height);
+      if (mirrored) p.setTransform(-1, 0, 0, 1, pane.canvas.width, 0);
+      p.drawImage(video, a.x * FINE, a.y * FINE, a.fw * FINE, a.fh * FINE);
+      const light = lightOf(p, DOTS_W, l.tall, FINE);
+      const now = toneOf(light.subarray(band * DOTS_W, (band + DOTS_H) * DOTS_W));
+      // the light is followed, not jumped to: a flicker would run through every dot
+      tone = tone
+        ? { lo: tone.lo + (now.lo - tone.lo) * 0.25, span: tone.span + (now.span - tone.span) * 0.25 }
+        : now;
+      seen = inked(greyDots(light, DOTS_W, tone), DOTS_W, (y) => (y >= band && y < band + DOTS_H ? 1 : DIM));
+      return seen;
+    };
+
+    let cut: { key: string; art: HTMLCanvasElement } | null = null;
+    const fromAlbum = (s: Extract<Step, { at: "choose" }>) => {
+      const where = chosen(s.img.naturalWidth, s.img.naturalHeight, l.tall, alongRef.current);
+      const key = `${where.x},${where.y}`;
+      if (cut?.key !== key + where.band) {
+        const part = (rows: number, top: number) => {
+          const light = new Float32Array(DOTS_W * rows);
+          for (let y = 0; y < rows; y += 1) {
+            const sy = top + y - where.y;
+            if (sy < 0 || sy >= s.h) continue;
+            light.set(s.light.subarray(sy * s.w - where.x, sy * s.w - where.x + DOTS_W), y * DOTS_W);
+          }
+          return light;
+        };
+        const mine = toneOf(part(DOTS_H, where.band));
+        const all = part(l.tall, 0);
+        cut = {
+          key: key + where.band,
+          art: inked(greyDots(all, DOTS_W, mine), DOTS_W, (y) => (y >= where.band && y < where.band + DOTS_H ? 1 : DIM)),
+        };
+      }
+      return { ...where, art: cut.art };
+    };
+
+    const quiet = calm();
+    let last = 0;
+    let raf = 0;
+    let told = false;
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      if (!dirtyRef.current && now - last < 45) return;
+      dirtyRef.current = false;
+      last = now;
+      const beat = now % 4300;
+      const mood: Mood = { shut: !quiet && beat > 4150, wag: !quiet && now % 2600 > 1900 };
+      const down = downRef.current;
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.drawImage(still.canvas, 0, 0);
+      c.translate(l.ox, l.oy);
+      const speech = Math.ceil(units(says)) + 20;
+      if (step.at === "aim") {
+        aimLive(c, l, { picture: throughLens(), mood, down, tags: [units(tags[0]), units(tags[1])], still: eye !== "open" });
+        bubble(c, 114 - speech, 0, speech, "right");
+      } else if (step.at === "shot") {
+        // it comes out in small pushes, like something with a motor in it
+        const part = quiet ? 1 : Math.min(1, Math.max(0, Math.floor(((now - step.born) / PRINT_MS) * 18)) / 18);
+        shotLive(c, l, {
+          photo: step.dots,
+          out: part,
+          you: !quiet && beat > 1900 && beat < 2040 ? you.shut : you.awake,
+          mood,
+          down,
+          twinkle: !quiet && now % 900 > 450,
+          heart: outRef.current ? 94 + units(day) / 2 + 5 : null,
+        });
+        if (part >= 1) {
+          if (outRef.current) bubble(c, 101, shotSpots(l).said, speech, "left");
+          else if (!told) setOut((told = true));
+        }
+      } else {
+        const p = fromAlbum(step);
+        albumLive(c, l, { picture: p.art, band: p.band, axis: p.axis, at: alongRef.current, mood, down, bob: !quiet && now % 1000 > 500 ? 1 : 0 });
+      }
+      closeKey(c, CLOSE, down === "close");
+      const since = now - flashRef.current;
+      if (!quiet && since < 180) {
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.globalAlpha = since < 60 ? 0.9 : since < 120 ? 0.55 : 0.2;
+        c.fillStyle = "#f2f3f5";
+        c.fillRect(0, 0, room.w, room.h);
+        c.globalAlpha = 1;
+      }
+    };
+    dirtyRef.current = true;
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [scene, step, room, l, you, says, tags, day, mirrored, eye]);
+
+  /* ── what the buttons do ── */
+  const workingRef = useRef(false);
+  /** one thing at a time, however fast the finger */
+  const alone = useCallback(async (work: () => Promise<void>, ifNot: string) => {
+    if (workingRef.current) return;
+    workingRef.current = true;
+    setBusy(true);
+    setWoe(null);
+    try {
+      await work();
+    } catch (err) {
+      logDebug("camera", String(err).slice(0, 80));
+      setWoe(ifNot);
+    } finally {
+      workingRef.current = false;
+      setBusy(false);
+    }
+  }, []);
+
+  const shoot = () =>
+    alone(async () => {
+      const video = videoRef.current;
+      if (!video || !l || eye !== "open" || !video.videoWidth) throw new Error("nothing to see yet");
+      const { crop } = aimed(video.videoWidth, video.videoHeight, l.tall, bandAt(l.tall));
+      // as it was seen: the front lens shows a mirror, so a mirror is kept
+      const kept = clip(video, mirrored ? { ...crop, x: video.videoWidth - crop.x - crop.w } : crop, mirrored);
+      flashRef.current = performance.now();
+      const blob = await kept;
+      const dots = await drawnDots(blob);
+      setOut(false);
+      setStep({ at: "shot", blob, dots, born: performance.now() });
+    }, "cam.bad.shot");
+
+  const open = (file: File) =>
+    alone(async () => {
+      const img = await decode(file);
+      const k = Math.max(DOTS_W / img.naturalWidth, DOTS_H / img.naturalHeight);
+      const w = Math.max(DOTS_W, Math.round(img.naturalWidth * k));
+      const h = Math.max(DOTS_H, Math.round(img.naturalHeight * k));
+      const FINE = w * h > 300_000 ? 1 : 4;
+      const big = sheet(w * FINE, h * FINE);
+      big.ctx.fillStyle = "#fff";
+      big.ctx.fillRect(0, 0, w * FINE, h * FINE);
+      big.ctx.drawImage(img, 0, 0, w * FINE, h * FINE);
+      const light = lightOf(big.ctx, w, h, FINE);
+      big.canvas.width = 0;
+      const first = chosen(img.naturalWidth, img.naturalHeight, 208, 0);
+      // faces are above the middle of an upright photo, and in the middle of a wide one
+      alongRef.current = first.axis === "x" ? 0.5 : 0.42;
+      setAxis(first.axis);
+      setStep({ at: "choose", img, light, w, h });
+    }, "cam.bad.open");
+
+  const use = () =>
+    alone(async () => {
+      if (!l || step.at === "aim") return;
+      const blob =
+        step.at === "shot"
+          ? step.blob
+          : await clip(step.img, chosen(step.img.naturalWidth, step.img.naturalHeight, l.tall, alongRef.current).crop);
+      if (!(await onUse(blob))) throw new Error("did not land");
+      onClose();
+    }, "cam.bad.save");
+
+  const retake = () => {
+    setWoe(null);
+    setStep({ at: "aim" });
+  };
+
+  /* ── moving the frame ── */
+  const dragRef = useRef<{ id: number; from: number; at: number } | null>(null);
+  const slide = (to: number) => {
+    alongRef.current = Math.min(1, Math.max(0, to));
+    dirtyRef.current = true;
+    sliderRef.current?.setAttribute("aria-valuenow", String(Math.round(alongRef.current * 100)));
+  };
+  const toAlbum = () => {
+    pickingRef.current = true;
+    pickRef.current?.click();
+  };
+  const along = () => (step.at === "choose" && l ? chosen(step.img.naturalWidth, step.img.naturalHeight, l.tall, alongRef.current) : null);
+  const onDrag = {
+    onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
+      if (busy || dragRef.current) return; // the second finger does not count
+      dragRef.current = { id: e.pointerId, from: axis === "x" ? e.clientX : e.clientY, at: alongRef.current };
+      e.currentTarget.setPointerCapture(e.pointerId);
+    },
+    onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
+      const d = dragRef.current;
+      const p = along();
+      if (!d || d.id !== e.pointerId || !p?.axis || !room || !p.travel) return;
+      const moved = ((p.axis === "x" ? e.clientX : e.clientY) - d.from) / room.u;
+      slide(d.at + moved / p.travel);
+    },
+    onPointerUp: (e: PointerEvent<HTMLDivElement>) => {
+      if (dragRef.current?.id === e.pointerId) dragRef.current = null;
+    },
+    onPointerCancel: () => {
+      dragRef.current = null;
+    },
+  };
+
+  /* ── laying the buttons over their drawings ── */
+  const place = (s: Spot): CSSProperties =>
+    room && l ? { left: (l.ox + s.x) * room.u, top: (l.oy + s.y) * room.u, width: s.w * room.u, height: s.h * room.u } : {};
+  const press = (name: string | null) => {
+    downRef.current = name;
+    dirtyRef.current = true;
+  };
+  const speech = room ? Math.ceil(lineWidth(says) / room.u) + 20 : 0;
+  const pane = l && (scene === "choose" ? albumSpots(l).window : aimSpots(l).window);
+
+  return createPortal(
+    <div
+      ref={selfRef}
+      tabIndex={-1}
+      className="camera"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onClick={(e) => e.stopPropagation()} // the book underneath must not hear this and shut
+      onPointerDown={(e) => press((e.target as Element).closest<HTMLButtonElement>("button:not(:disabled)")?.dataset.key ?? null)}
+      onPointerUp={() => press(null)}
+      onPointerCancel={() => press(null)}
+    >
+      <video ref={videoRef} playsInline muted aria-hidden="true" />
+      {room && (
+        <canvas ref={canvasRef} width={room.w} height={room.h} style={{ width: room.w * room.u, height: room.h * room.u }} aria-hidden="true" />
+      )}
+      {room && l && pane && (
+        <>
+          <button type="button" style={place(CLOSE)} onClick={onClose} aria-label={t("common.close")} data-key="close" />
+          {scene === "aim" && (
+            <>
+              <p role="status" className="cam-line" style={place({ x: 114 - speech, y: 0, w: speech, h: 19 })}>
+                {says}
+              </p>
+              {eye !== "open" && (
+                <p className="cam-dark" style={place(pane)}>
+                  {t(eye === "opening" ? "cam.opening" : eye === "refused" ? "cam.refused" : "cam.none")}
+                </p>
+              )}
+              <button type="button" className="cam-shutter" style={place(aimSpots(l).shutter)} disabled={busy || eye !== "open"} onClick={() => void shoot()} aria-label={t("cam.shoot")} data-key="shutter" />
+              <button type="button" className="cam-tag" style={place(aimSpots(l).album)} disabled={busy} onClick={toAlbum} data-key="album">
+                <span style={{ top: 31 * room.u, height: 11 * room.u }}>{tags[0]}</span>
+              </button>
+              <button
+                type="button"
+                className="cam-tag"
+                style={place(aimSpots(l).flip)}
+                disabled={busy || eye === "opening"}
+                onClick={() => setFacing((f) => (f === "user" ? "environment" : "user"))}
+                data-key="flip"
+              >
+                <span style={{ top: 31 * room.u, height: 11 * room.u }}>{tags[1]}</span>
+              </button>
+            </>
+          )}
+          {scene === "shot" && out && (
+            <>
+              <p role="status" className="cam-line" style={place({ x: 101, y: shotSpots(l).said, w: speech, h: 19 })}>
+                {says}
+              </p>
+              <p className="cam-line cam-day" style={place(shotSpots(l).date)}>
+                {day}
+              </p>
+            </>
+          )}
+          {scene === "choose" && (
+            <>
+              <div
+                ref={sliderRef}
+                className={"cam-drag" + (axis ? ` ${axis}` : "")}
+                style={place(pane)}
+                role="slider"
+                tabIndex={axis ? 0 : -1}
+                aria-label={t("cam.part")}
+                aria-orientation={axis === "x" ? "horizontal" : "vertical"}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={42}
+                onKeyDown={(e) => {
+                  const by = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
+                  if (!by) return;
+                  e.preventDefault();
+                  slide(alongRef.current + by * 0.05);
+                }}
+                {...onDrag}
+              />
+              <p role="status" className="cam-line" style={place(albumSpots(l).say)}>
+                {woe ? t(woe) : t(axis === "y" ? "cam.drag.y" : axis === "x" ? "cam.drag.x" : "cam.drag.none")}
+              </p>
+            </>
+          )}
+          {scene !== "aim" && (
+            <>
+              <button type="button" className="cam-key" style={place((scene === "shot" ? shotSpots(l) : albumSpots(l)).yes)} disabled={busy} onClick={() => void use()} data-key="yes">
+                {t(busy ? "photo.busy" : scene === "shot" ? "cam.use" : "cam.use.part")}
+              </button>
+              <button
+                type="button"
+                className="cam-key"
+                style={place((scene === "shot" ? shotSpots(l) : albumSpots(l)).no)}
+                disabled={busy}
+                onClick={scene === "shot" ? retake : toAlbum}
+                data-key="no"
+              >
+                {t(scene === "shot" ? "cam.again" : "photo.replace")}
+              </button>
+            </>
+          )}
+        </>
+      )}
+      <input
+        ref={pickRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          const picked = e.target.files?.[0];
+          e.target.value = ""; // the same photo may be chosen twice
+          pickingRef.current = false;
+          if (picked) void open(picked);
+        }}
+      />
+    </div>,
+    document.body,
+  );
+}

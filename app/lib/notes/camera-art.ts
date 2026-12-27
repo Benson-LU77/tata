@@ -1,0 +1,447 @@
+/**
+ * The camera, drawn: its back while you look through it, its front while the
+ * photo comes out, and the album a photo is picked from. Everything here is
+ * in the notebook's dots (two CSS pixels each on a phone) and knows nothing
+ * about cameras: page-camera.tsx says what is being looked at.
+ *
+ * Greys throughout. Amber is you, and what you are about to press.
+ */
+
+import { AMBER_INK, INK } from "../city/sprites/ink";
+import { SPRITES } from "../city/sprites/data";
+import { DOTS_H, DOTS_W } from "./photo";
+
+export type Scene = "aim" | "shot" | "choose";
+/** the screen in dots, and how much of it the phone keeps for itself */
+export type Room = { w: number; h: number; top: number; bottom: number };
+export type Spot = { x: number; y: number; w: number; h: number };
+export type Layout = {
+  /** everything is drawn from here */
+  ox: number;
+  oy: number;
+  /** rows of the picture that are in sight */
+  tall: number;
+  /** what a low screen takes away */
+  less: number;
+};
+
+const WIDE = 197;
+const TALL = 208;
+/** the dots each scene needs at its tallest, and what it can do without */
+const NEED: Record<Scene, { full: number; spare: number }> = {
+  aim: { full: 359, spare: 108 },
+  shot: { full: 362, spare: 55 },
+  choose: { full: 360, spare: 108 },
+};
+/** all three hang from the same height, so the way out never moves */
+const TALLEST = Math.max(...Object.values(NEED).map((n) => n.full));
+/** the least a screen must hold */
+export const LEAST = { w: 180, h: 307 };
+
+export function layOut(scene: Scene, room: Room): Layout {
+  const free = room.h - room.top - room.bottom;
+  const { full, spare } = NEED[scene];
+  const less = Math.min(spare, Math.max(0, full - free));
+  return {
+    ox: Math.floor((room.w - WIDE) / 2),
+    oy: room.top + Math.max(0, Math.floor((free - TALLEST) / 2)),
+    tall: scene === "shot" ? TALL : TALL - less,
+    less,
+  };
+}
+
+/** the frame's place in the window while aiming */
+export const bandAt = (tall: number) => Math.floor((tall - DOTS_H) * 0.42);
+
+/** what can be pressed, and where words go */
+export const CLOSE: Spot = { x: 166, y: 0, w: 22, h: 25 };
+export const aimSpots = ({ less }: Layout) => {
+  const y = 287 - less;
+  return {
+    window: { x: 21, y: 51, w: DOTS_W, h: TALL - less },
+    shutter: { x: 67, y: y - 13, w: 62, h: 62 },
+    album: { x: 24, y, w: 28, h: 28 },
+    flip: { x: 145, y, w: 28, h: 28 },
+  };
+};
+const pair = (y: number) => ({ yes: { x: 18, y, w: 81, h: 25 }, no: { x: 103, y, w: 76, h: 25 } });
+export const shotSpots = ({ less }: Layout) => ({
+  date: { x: 14, y: 171 - headroom(less), w: 160, h: 9 },
+  said: 40 - headroom(less),
+  ...pair(316 - less),
+});
+export const albumSpots = ({ less }: Layout) => ({
+  window: { x: 20, y: 52, w: DOTS_W, h: TALL - less },
+  say: { x: 12, y: 279 - less, w: 173, h: 9 },
+  ...pair(304 - less),
+});
+/** a low screen first closes the gap over your hat, then shortens the lens */
+const headroom = (less: number) => Math.min(23, less);
+
+type Ctx = CanvasRenderingContext2D;
+const [NIGHT, , , DARK, SLATE, MIST, PALE, PAPER, STEEL] = INK;
+const AMBER = "#e8b464";
+const AMBER_LOW = "#b07f3e";
+const AMBER_DEEP = "#7c5a2c";
+const GLEAM = "#fbf5e6";
+
+const R = (c: Ctx, ink: string, x: number, y: number, w: number, h: number) => {
+  c.fillStyle = ink;
+  c.fillRect(x, y, w, h);
+};
+const CORNERS: Record<number, number[]> = { 1: [1], 2: [2, 1], 4: [4, 2, 1, 1], 6: [6, 4, 3, 2, 1, 1] };
+const box = (c: Ctx, ink: string, x: number, y: number, w: number, h: number, round = 4) => {
+  const cut = CORNERS[round];
+  for (let i = 0; i < h; i += 1) {
+    const k = cut[Math.min(i, h - 1 - i)] ?? 0;
+    R(c, ink, x + k, y + i, w - 2 * k, 1);
+  }
+};
+const disc = (c: Ctx, ink: string, x: number, y: number, r: number) => {
+  for (let j = -r; j < r; j += 1) {
+    const w = Math.round(Math.sqrt(r * r - (j + 0.5) ** 2));
+    R(c, ink, x - w, y + j, w * 2, 1);
+  }
+};
+const rows = (c: Ctx, art: string[], ink: string[], x: number, y: number, dot = 2) =>
+  art.forEach((row, j) => {
+    for (let i = 0; i < row.length; i += 1) if (row[i] !== ".") R(c, ink[Number(row[i])], x + i * dot, y + j * dot, dot, dot);
+  });
+const plus = (c: Ctx, ink: string, x: number, y: number, r: number) => {
+  R(c, ink, x, y - r, 1, 2 * r + 1);
+  R(c, ink, x - r, y, 2 * r + 1, 1);
+};
+const gleam = (c: Ctx, ink: string, x: number, y: number, r: number) => {
+  for (let t = 3.35; t < 4.55; t += 0.03) R(c, ink, Math.round(x + Math.cos(t) * r), Math.round(y + Math.sin(t) * r), 2, 1);
+};
+
+/* ── the cat ── */
+const CAT = SPRITES.cat_S_i;
+const CAT_SHUT = CAT.map((row, y) => (y === 5 ? ".044444444440." : y === 6 ? ".041144441140." : row));
+const TAIL = [
+  "..00000......",
+  ".0444440.....",
+  "044444440....",
+  "0440004440...",
+  ".00...0440...",
+  ".......0440..",
+  ".......0480..",
+  ".......0440..",
+  ".......0480..",
+];
+const TAIL_IN = ["......0440...", "......0660...", ".....0660....", ".....000....."];
+const TAIL_OUT = [".......0440..", ".......0660..", "........0660.", ".........000."];
+
+export type Mood = { shut: boolean; wag: boolean };
+
+export function catSits(c: Ctx, x: number, foot: number, mood: Mood, tail: boolean) {
+  if (tail) rows(c, [...TAIL, ...(mood.wag ? TAIL_OUT : TAIL_IN)], INK, x + 22, foot - 6, 1);
+  rows(c, mood.shut ? CAT_SHUT : CAT, INK, x, foot - CAT.length * 2 + 2);
+}
+
+/** holding on to the top of the frame */
+function catHangs(c: Ctx, x: number, edge: number, mood: Mood) {
+  R(c, NIGHT, x - 2, edge - 1, 30, 1);
+  rows(c, (mood.shut ? CAT_SHUT : CAT).slice(0, 9), INK, x, edge - 18);
+  for (const paw of [x - 1, x + 20]) {
+    box(c, NIGHT, paw - 1, edge - 4, 9, 9, 2);
+    box(c, PAPER, paw, edge - 3, 7, 7, 2);
+    R(c, MIST, paw + 2, edge + 1, 1, 3);
+    R(c, MIST, paw + 4, edge + 1, 1, 3);
+  }
+}
+
+/* ── pieces ── */
+export function snow(c: Ctx, w: number, h: number) {
+  R(c, DARK, 0, 0, w, h);
+  const n = Math.round((w * h) / 1400);
+  for (let i = 0; i < n; i += 1) {
+    const big = i % 9 ? 1 : 2;
+    // golden steps: evenly strewn, and in no rows on any screen
+    R(c, i % 4 ? SLATE : MIST, Math.floor(((i * 0.7548777 + 0.31) % 1) * w), Math.floor(((i * 0.5698403 + 0.17) % 1) * h), big, big);
+  }
+}
+
+/** leather: dark, with a slanting weave */
+function hide(c: Ctx, x: number, y: number, w: number, h: number) {
+  R(c, SLATE, x, y, w, h);
+  for (let j = 1; j < h - 1; j += 3)
+    for (let i = j % 2 ? 1 : 3; i < w - 1; i += 4) {
+      R(c, DARK, x + i, y + j, 1, 1);
+      R(c, STEEL, x + i, y + j - 1, 1, 1);
+    }
+  R(c, NIGHT, x, y, w, 1);
+  R(c, DARK, x, y + 1, w, 1);
+  R(c, NIGHT, x, y + h - 1, w, 1);
+}
+
+function shell(c: Ctx, y: number, h: number, band: number, bandH: number) {
+  for (const x of [3, 186]) {
+    box(c, NIGHT, x, y + 14, 8, 14, 2);
+    box(c, MIST, x + 1, y + 15, 6, 11, 2);
+    R(c, PAPER, x + 2, y + 16, 2, 8);
+  }
+  box(c, NIGHT, 9, y + 3, 179, h, 6);
+  box(c, NIGHT, 9, y, 179, h, 6);
+  box(c, MIST, 11, y + 2, 175, h - 4, 6);
+  box(c, PALE, 11, y + 2, 175, h - 7, 6);
+  R(c, PAPER, 17, y + 2, 163, 1);
+  R(c, PAPER, 11, y + 8, 1, h - 22);
+  hide(c, 11, band, 175, bandH);
+  R(c, MIST, 11, band + bandH, 175, 1);
+  R(c, PAPER, 11, band + bandH + 1, 175, 1);
+}
+
+function flashLamp(c: Ctx, x: number, y: number) {
+  box(c, NIGHT, x, y, 32, 20, 4);
+  box(c, MIST, x + 1, y + 1, 30, 17, 4);
+  box(c, PAPER, x + 2, y + 2, 28, 13, 2);
+  for (let i = 0; i < 3; i += 1) R(c, PALE, x + 5, y + 5 + i * 3, 22, 1);
+}
+
+function frame(c: Ctx, x: number, y: number) {
+  R(c, PAPER, x - 1, y - 1, DOTS_W + 2, 1);
+  R(c, PAPER, x - 1, y + DOTS_H, DOTS_W + 2, 1);
+  R(c, PAPER, x - 1, y, 1, DOTS_H);
+  R(c, PAPER, x + DOTS_W, y, 1, DOTS_H);
+  for (const right of [false, true])
+    for (const low of [false, true]) {
+      R(c, AMBER, right ? x + 146 : x - 2, low ? y + 84 : y - 2, 12, 2);
+      R(c, AMBER, right ? x + 156 : x - 2, low ? y + 74 : y - 2, 2, 12);
+    }
+}
+
+export function bubble(c: Ctx, x: number, y: number, w: number, tail: "left" | "right") {
+  box(c, NIGHT, x, y, w, 19, 4);
+  box(c, PAPER, x + 1, y + 1, w - 2, 17, 4);
+  for (let i = 0; i < 5; i += 1) {
+    if (tail === "right") {
+      R(c, NIGHT, x + w - 1, y + 6 + i, 6 - i, 1);
+      R(c, PAPER, x + w - 2, y + 6 + i, 5 - i, 1);
+    } else {
+      R(c, NIGHT, x - 5 + i, y + 6 + i, 6 - i, 1);
+      R(c, PAPER, x - 4 + i, y + 6 + i, 6 - i, 1);
+    }
+  }
+  R(c, NIGHT, tail === "right" ? x + w - 1 : x - 5, y + 5, 6, 1);
+}
+
+/** a key with some height to it; pressed, it loses that height */
+function key(c: Ctx, at: Spot, down: boolean, amber = false, round = 4) {
+  const { x, w } = at;
+  const y = at.y + (down ? 2 : 0);
+  const h = at.h - (down ? 2 : 0);
+  box(c, NIGHT, x, y, w, h, round);
+  if (!down) box(c, amber ? AMBER_LOW : MIST, x + 1, y + 1, w - 2, h - 2, round);
+  box(c, amber ? AMBER : PAPER, x + 1, y + 1, w - 2, h - (down ? 2 : 5), round);
+}
+
+const FLIP = ["...####.....", "..#....#..#.", ".#......###.", ".#.....####.", "............", "............", ".####.....#.", ".###......#.", ".#..#....#..", ".....####..."];
+const PICTURE = ["############", "#..........#", "#.......##.#", "#.......##.#", "#..#.......#", "#.###...#..#", "#######.##.#", "############", "############", "############"];
+const PAW = ["....##....##....", "...####..####...", "...####..####...", ".#..##....##..#.", "###..........###", "###..######..###", ".#..########..#.", "...##########...", "...##########...", "...##########...", "....###..###...."];
+const CROSS = ["##....##", ".##..##.", "..####..", "...##...", "..####..", ".##..##.", "##....##"];
+const HEART = ["##.##", "#####", "#####", ".###.", "..#.."];
+const mark = (c: Ctx, art: string[], ink: string, x: number, y: number) =>
+  art.forEach((row, j) => {
+    for (let i = 0; i < row.length; i += 1) if (row[i] === "#") R(c, ink, x + i, y + j, 1, 1);
+  });
+
+export function closeKey(c: Ctx, at: Spot, down: boolean) {
+  key(c, at, down);
+  mark(c, CROSS, INK[1], at.x + 7, at.y + (down ? 10 : 8));
+}
+const roundKey = (c: Ctx, at: Spot, down: boolean, art: string[], tag: number) => {
+  key(c, at, down, false, 6);
+  mark(c, art, DARK, at.x + 8, at.y + (down ? 9 : 7));
+  const w = Math.ceil(tag) + 6;
+  box(c, DARK, at.x + 14 - Math.floor(w / 2), at.y + 31, w, 11, 2);
+};
+
+/* ── 1 · looking through it ── */
+export function aimStill(c: Ctx, { less }: Layout) {
+  box(c, NIGHT, 20, 23, 36, 18, 4);
+  box(c, MIST, 21, 24, 34, 15, 4);
+  box(c, PAPER, 22, 25, 32, 11, 2);
+  for (let i = 0; i < 3; i += 1) R(c, PALE, 25, 27 + i * 3, 26, 1);
+  box(c, NIGHT, 64, 31, 22, 9, 2);
+  box(c, MIST, 65, 32, 20, 8, 2);
+  R(c, PALE, 66, 32, 18, 1);
+  shell(c, 37, 318 - less, 267 - less, 78);
+  box(c, MIST, 16, 46, 165, TALL + 8 - less);
+  box(c, PAPER, 16, 47, 165, TALL + 8 - less);
+  box(c, NIGHT, 17, 47, 163, TALL + 7 - less);
+}
+
+export function aimLive(
+  c: Ctx,
+  l: Layout,
+  o: { picture: CanvasImageSource | null; mood: Mood; down: string | null; tags: [number, number]; still: boolean },
+) {
+  const s = aimSpots(l);
+  if (o.picture) {
+    c.drawImage(o.picture, s.window.x, s.window.y);
+    frame(c, s.window.x, s.window.y + bandAt(l.tall));
+  }
+  const x = 98;
+  const y = s.shutter.y + 32;
+  const d = o.down === "shutter" ? 2 : 0;
+  disc(c, NIGHT, x, y + 1, 31);
+  disc(c, MIST, x, y, 30);
+  disc(c, PAPER, x, y - 1, 29);
+  disc(c, PALE, x, y + 1, 26);
+  disc(c, NIGHT, x, y, 24);
+  disc(c, o.still ? MIST : AMBER_LOW, x, y, 23);
+  disc(c, o.still ? PALE : AMBER, x, y - 2 + d, 22 - (d ? 1 : 0));
+  gleam(c, o.still ? PAPER : GLEAM, x, y - 2 + d, 18);
+  mark(c, PAW, o.still ? MIST : AMBER_DEEP, x - 8, y - 6 + d);
+  roundKey(c, s.album, o.down === "album", PICTURE, o.tags[0]);
+  roundKey(c, s.flip, o.down === "flip", FLIP, o.tags[1]);
+  catSits(c, 120, 37, o.mood, true);
+}
+
+/* ── 2 · out it comes ── */
+const CARD_H = 126;
+export function shotLive(
+  c: Ctx,
+  l: Layout,
+  o: { photo: CanvasImageSource; out: number; you: string[]; mood: Mood; down: string | null; twinkle: boolean; heart: number | null },
+) {
+  const up = headroom(l.less);
+  const lens = l.less - up; // what the front of the camera gives up
+  const slot = 195 - up;
+  const top = slot - Math.round(CARD_H * o.out);
+  c.save();
+  c.beginPath();
+  c.rect(-400, -400, 1200, 400 + slot);
+  c.clip();
+  box(c, INK[2], 17, top + 3, 171, CARD_H, 2);
+  box(c, NIGHT, 13, top, 171, CARD_H + 2, 2);
+  box(c, PAPER, 14, top + 1, 169, CARD_H, 2);
+  R(c, PALE, 181, top + 5, 2, 116);
+  R(c, PALE, 15, top + CARD_H - 2, 168, 3);
+  R(c, MIST, 19, top + 6, 158, 1);
+  R(c, INK[1], 19, top + 7, 158, 86);
+  c.drawImage(o.photo, 20, top + 8);
+  if (o.heart !== null) mark(c, HEART, AMBER, Math.round(o.heart), top + 103);
+  rows(c, o.you, AMBER_INK, 30, top + 2 - o.you.length * 2);
+  catSits(c, 63, top, o.mood, false);
+  c.restore();
+  if (o.out >= 1) {
+    const [a, b] = o.twinkle ? [3, 2] : [2, 3];
+    for (const [x, y, r] of [[177, 56, a], [189, 80, b], [7, 86, b], [8, 174, a], [190, 166, b]] as const) {
+      plus(c, AMBER, x, y - up, r);
+      R(c, GLEAM, x, y - up, 1, 1);
+    }
+  }
+  const y = slot + 4;
+  shell(c, y, 156 - lens, y + 17, 84 - lens);
+  box(c, NIGHT, 10, y - 5, 177, 9, 2);
+  box(c, MIST, 11, y - 4, 175, 7, 2);
+  R(c, NIGHT, 15, y - 3, 167, 3);
+  R(c, PAPER, 15, y + 1, 167, 1);
+  if (o.out > 0) {
+    R(c, PAPER, 14, y - 5, 169, 2);
+    R(c, PALE, 14, y - 6, 169, 1);
+  }
+  // the lens fills the leather, whatever is left of it
+  const r = 38 - Math.ceil(lens / 2);
+  const cy = y + 17 + Math.round((84 - lens) / 2) + 2;
+  const q = (n: number) => Math.max(1, Math.round((n * r) / 38));
+  disc(c, NIGHT, 98, cy, r);
+  disc(c, MIST, 98, cy - 1, q(37));
+  disc(c, PAPER, 98, cy - 3, q(36));
+  disc(c, PALE, 98, cy - 1, q(33));
+  disc(c, NIGHT, 98, cy - 1, q(29));
+  disc(c, DARK, 98, cy - 1, q(27));
+  disc(c, SLATE, 98, cy + 1, q(22));
+  disc(c, INK[2], 98, cy - 1, q(21));
+  disc(c, DARK, 98, cy + 1, q(15));
+  disc(c, NIGHT, 98, cy - 1, q(14));
+  gleam(c, MIST, 98, cy - 2, q(24));
+  disc(c, PAPER, 98 - q(9), cy - q(10), q(5));
+  R(c, PALE, 98 + q(8), cy + q(7), 3, 3);
+  R(c, MIST, 98 + q(12), cy + q(3), 2, 2);
+  flashLamp(c, 18, y + 24);
+  disc(c, NIGHT, 166, y + 34, 8);
+  disc(c, MIST, 166, y + 33, 7);
+  disc(c, AMBER_LOW, 166, y + 33, 5);
+  disc(c, AMBER, 166, y + 32, 5);
+  R(c, GLEAM, 163, y + 29, 2, 2);
+  mark(c, NAME, PAPER, 156, y + 87 - lens);
+  twoKeys(c, shotSpots(l), o.down);
+}
+/** engraved, so drawn: T A T A */
+const NAME = ["#####..###..#####..###.", "..#...#...#...#...#...#", "..#...#####...#...#####", "..#...#...#...#...#...#", "..#...#...#...#...#...#"];
+
+function twoKeys(c: Ctx, s: ReturnType<typeof pair>, down: string | null) {
+  key(c, s.yes, down === "yes", true);
+  key(c, s.no, down === "no");
+}
+
+/* ── 3 · from the album ── */
+export function albumStill(c: Ctx, { less }: Layout) {
+  box(c, NIGHT, 5, 30, 187, 326 - less, 6);
+  box(c, SLATE, 6, 31, 185, 323 - less, 6);
+  R(c, STEEL, 12, 31, 173, 1);
+  R(c, DARK, 12, 352 - less, 173, 2);
+  box(c, NIGHT, 10, 36, 179, 314 - less);
+  box(c, MIST, 11, 37, 177, 312 - less);
+  box(c, PALE, 11, 37, 176, 309 - less);
+  R(c, MIST, 15, 343 - less, 168, 1);
+  box(c, PAPER, 11, 37, 175, 304 - less);
+  for (let y = 47; y < 336 - less; y += 8) for (let i = 0; i < 21; i += 1) R(c, PALE, 18 + i * 8, y, 1, 1);
+  for (let i = 0; i < 11; i += 1) {
+    const x = 18 + i * 16;
+    box(c, NIGHT, x - 1, 39, 6, 6, 2);
+    box(c, NIGHT, x, 24, 4, 19, 1);
+    R(c, PALE, x + 1, 25, 2, 16);
+    R(c, PAPER, x + 1, 25, 1, 12);
+    R(c, MIST, x + 1, 39, 2, 2);
+  }
+  R(c, MIST, 18, 52, 164, TALL + 4 - less);
+  R(c, NIGHT, 16, 50, 164, TALL + 4 - less);
+  R(c, PAPER, 17, 51, 162, TALL + 2 - less);
+  R(c, NIGHT, 20, 52, DOTS_W, TALL - less);
+  R(c, PAPER, 34, 278 - less, 129, 12);
+}
+
+export function albumLive(
+  c: Ctx,
+  l: Layout,
+  o: { picture: CanvasImageSource; band: number; axis: "x" | "y" | null; at: number; mood: Mood; down: string | null; bob: number },
+) {
+  const s = albumSpots(l);
+  const { x, y } = s.window;
+  c.drawImage(o.picture, x, y);
+  // the corners lie on the photo; the frame lies on them
+  const low = 266 - l.less;
+  for (const [ink, off, n] of [[NIGHT, 0, 22], [PALE, 1, 19], [MIST, 3, 12]] as const)
+    for (let i = 0; i < n; i += 1) {
+      const w = n - i;
+      for (const cx of [13 + off, 184 - off - w]) {
+        R(c, ink, cx, 47 + off + i, w, 1);
+        R(c, ink, cx, low - off - i - 1, w, 1);
+      }
+    }
+  const top = y + o.band;
+  frame(c, x, top);
+  const point = (px: number, py: number, dir: 1 | -1, flat: boolean) => {
+    for (const [ink, extra] of [[NIGHT, 1], [AMBER, 0]] as const)
+      for (let i = 0; i < 6; i += 1) {
+        const half = i + 1 + extra;
+        const a = dir > 0 ? i : 5 - i;
+        if (flat) R(c, ink, px + a - extra, py - half, 1 + 2 * extra, 2 * half);
+        else R(c, ink, px - half, py + a - extra, 2 * half, 1 + 2 * extra);
+      }
+  };
+  if (o.axis === "y") {
+    // no arrow where there is nothing further to see
+    if (o.at > 0 && o.band >= 20) point(98, top - 16 - o.bob, 1, false);
+    if (o.at < 1 && o.band <= l.tall - DOTS_H - 20) point(98, top + DOTS_H + 10 + o.bob, -1, false);
+  } else if (o.axis === "x") {
+    if (o.at > 0) point(x + 5 - o.bob, top + 42, 1, true);
+    if (o.at < 1) point(x + 145 + o.bob, top + 42, -1, true);
+  }
+  catHangs(c, 124, top, o.mood);
+  twoKeys(c, s, o.down);
+}
