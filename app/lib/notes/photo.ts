@@ -124,6 +124,17 @@ export function sheet(w: number, h: number) {
   return { canvas, ctx };
 }
 
+/** a finished drawing, remembered as plain numbers. A sheet that is drawn
+ *  once and looked at for minutes can be emptied under us when a phone resets
+ *  its graphics chip; numbers cannot, so it is laid out afresh every time */
+export function remembered({ canvas, ctx }: ReturnType<typeof sheet>): () => HTMLCanvasElement {
+  const what = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  return () => {
+    ctx.putImageData(what, 0, 0);
+    return canvas;
+  };
+}
+
 const LONGEST = 2048;
 
 /** what is kept: the photo upright and at most 2048 along its longer side.
@@ -145,12 +156,22 @@ export async function keepsake(photo: Blob): Promise<Blob> {
 }
 
 /** one part of a picture, as large as it was taken (2048 at most) */
-export async function clip(from: CanvasImageSource, crop: Crop): Promise<Blob> {
+export async function clip(whole: ImageData | HTMLImageElement, crop: Crop): Promise<Blob> {
+  let from: CanvasImageSource;
+  let { x, y } = crop;
+  if (whole instanceof ImageData) {
+    const [left, top] = [Math.floor(x), Math.floor(y)];
+    const part = sheet(Math.ceil(x + crop.w) - left, Math.ceil(y + crop.h) - top);
+    part.ctx.putImageData(whole, -left, -top);
+    from = part.canvas;
+    x -= left;
+    y -= top;
+  } else from = whole;
   const k = Math.min(1, LONGEST / crop.w);
   const { canvas, ctx } = sheet(Math.max(1, Math.round(crop.w * k)), Math.max(1, Math.round(crop.h * k)));
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(from, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(from, x, y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
   const out = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.95));
   canvas.width = 0;
   if (!out) throw new Error("could not encode");
@@ -173,7 +194,7 @@ export function lightOf(ctx: CanvasRenderingContext2D, w: number, h: number, fin
 }
 
 /** dots → a drawing; `shade` darkens whole rows, for what is outside a frame */
-export function inked(dots: Uint8Array, w: number, shade: (row: number) => number = () => 1): HTMLCanvasElement {
+export function inked(dots: Uint8Array, w: number, shade: (row: number) => number = () => 1) {
   const h = dots.length / w;
   const { canvas, ctx } = sheet(w, h);
   const data = ctx.createImageData(w, h);
@@ -188,7 +209,7 @@ export function inked(dots: Uint8Array, w: number, shade: (row: number) => numbe
     }
   }
   ctx.putImageData(data, 0, 0);
-  return canvas;
+  return { canvas, ctx };
 }
 
 /** the photo as the page shows it */
@@ -198,7 +219,7 @@ export async function drawnDots(photo: Blob): Promise<HTMLCanvasElement> {
   const FINE = 4;
   const big = sheet(DOTS_W * FINE, DOTS_H * FINE);
   big.ctx.drawImage(img, from.x, from.y, from.w, from.h, 0, 0, big.canvas.width, big.canvas.height);
-  return inked(greyDots(lightOf(big.ctx, DOTS_W, DOTS_H, FINE), DOTS_W), DOTS_W);
+  return inked(greyDots(lightOf(big.ctx, DOTS_W, DOTS_H, FINE), DOTS_W), DOTS_W).canvas;
 }
 
 /** the same, as an image address */

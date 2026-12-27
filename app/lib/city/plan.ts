@@ -71,6 +71,18 @@ export function floorsOf(words: number): number {
   return Math.max(1, Math.round(heightOf(words) / 8));
 }
 
+/** how many words the next floor still takes, and how much of it is written */
+export function nextFloor(words: number): { need: number; part: number } {
+  if (words <= 0) return { need: 0, part: 0 };
+  const now = floorsOf(words);
+  let need = 0;
+  while (need <= 800 && floorsOf(words + need) <= now) need += 1;
+  if (need > 800) return { need: 0, part: 1 }; // as high as it goes
+  let done = 0;
+  while (done < words && floorsOf(words - done) >= now) done += 1;
+  return { need, part: done / (done + need) };
+}
+
 /** inverse of the calendar grid: which date sits at (col,row) of a month —
  *  null for cells past the month's last day or before its first */
 export function dateAtCell(month: string, col: number, row: number): string | null {

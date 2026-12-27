@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { PhotoBox } from "../lib/bridge/types";
 import { logDebug } from "../lib/debuglog";
 import { todayStamp } from "../lib/notes/doc-store";
-import { keepsake, photoName, pixelated } from "../lib/notes/photo";
+import { closeEyes, composeYou, type YouLook } from "../lib/city/sprites/compose";
+import { CLOSE, closeKey, keptLive, keptSpots, keptStill, layOut, snow, type Spot } from "../lib/notes/camera-art";
+import { DOTS_H, DOTS_W, keepsake, photoName, pixelated, remembered, sheet } from "../lib/notes/photo";
+import { calm, lineWidth, over, useDotRoom } from "./dot-room";
 
 /** what is known about the open page's photo. "none" is only ever said after
  *  looking: a photo that would not open is "unread", and nothing may be put
@@ -130,10 +133,12 @@ export function usePagePhoto(box: PhotoBox | null, file: string | null) {
 
 class Unopenable extends Error {}
 
-/** the photo as it was taken, over everything else */
+/** the photo as it was taken, on its own page of the album */
 export function PhotoView({
   photo,
   title,
+  day,
+  look,
   fixed,
   busy,
   onReplace,
@@ -145,6 +150,9 @@ export function PhotoView({
   /** null = there is one, but it would not open */
   photo: Blob | null;
   title: string;
+  /** written under it, like on the print */
+  day: string;
+  look: YouLook;
   /** a past day: to be looked at, not changed */
   fixed: boolean;
   busy: boolean;
@@ -155,8 +163,13 @@ export function PhotoView({
   t: (key: string) => string;
 }) {
   const [asking, setAsking] = useState(false);
-  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [shape, setShape] = useState<{ w: number; h: number } | null>(null);
   const selfRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const downRef = useRef<string | null>(null);
+  const askedRef = useRef(0);
+  const room = useDotRoom(selfRef);
 
   useEffect(() => {
     const img = imgRef.current;
@@ -167,8 +180,6 @@ export function PhotoView({
   }, [photo]);
 
   useEffect(() => {
-    // the whole view, not its × : a phone would draw a ring around the button
-    selfRef.current?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation(); // heard first and by nobody else: the book stays open
@@ -178,61 +189,143 @@ export function PhotoView({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
+  const you = useMemo(() => {
+    const awake = composeYou(look).you_S_i;
+    return { awake, shut: closeEyes(awake) };
+  }, [look]);
+  const keys = !fixed;
+  const retryOnly = fixed && !photo;
+  const l = useMemo(() => (room ? layOut("choose", room) : null), [room]);
+  const s = useMemo(
+    () => (l ? keptSpots(l, (photo && shape?.w) || DOTS_W, (photo && shape?.h) || DOTS_H, you.awake.length * 2, fixed && !!photo) : null),
+    [l, photo, shape, you, fixed],
+  );
+
+  useEffect(() => {
+    const c = canvasRef.current?.getContext("2d", { willReadFrequently: true });
+    if (!c || !room || !l || !s) return;
+    const still = sheet(room.w, room.h);
+    snow(still.ctx, room.w, room.h);
+    still.ctx.translate(l.ox, l.oy);
+    keptStill(still.ctx, l, s);
+    const page = remembered(still);
+    const heart = lineWidth(day) / room.u / 2 + 5;
+    const quiet = calm();
+    let shown = "";
+    let raf = 0;
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      const beat = now % 4300;
+      const mood = { shut: !quiet && beat > 4150, wag: false };
+      const blink = !quiet && beat > 1900 && beat < 2040;
+      const down = downRef.current;
+      const key = `${mood.shut},${blink},${down}`;
+      if (key === shown) return;
+      shown = key;
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.drawImage(page(), 0, 0);
+      c.translate(l.ox, l.oy);
+      keptLive(c, s, { you: blink ? you.shut : you.awake, mood, down, keys: keys || retryOnly, heart: photo ? heart : null });
+      closeKey(c, CLOSE, down === "close");
+    };
+    raf = requestAnimationFrame(tick);
+    // emptied by a reset of the graphics chip: drawn again
+    const again = () => {
+      shown = "";
+    };
+    c.canvas.addEventListener("contextrestored", again);
+    window.addEventListener("webglcontextrestored", again, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      c.canvas.removeEventListener("contextrestored", again);
+      window.removeEventListener("webglcontextrestored", again, true);
+    };
+  }, [room, l, s, you, day, keys, retryOnly, photo]);
+
+  const ask = (yes: boolean) => {
+    askedRef.current = performance.now();
+    setAsking(yes);
+  };
+  /** "remove" is asked where "remove" was pressed: a quick second tap of the
+   *  same finger has not answered yet */
+  const settled = () => performance.now() - askedRef.current > 400;
+  const place = (at: Spot) => (room && l ? over(room, l, at) : {});
+  const press = (name: string | null) => {
+    downRef.current = name;
+  };
+
   return createPortal(
     <div
       ref={selfRef}
       tabIndex={-1}
-      className="photo-view"
+      className="camera kept"
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onClick={(e) => {
-        e.stopPropagation(); // the book underneath must not hear this and shut
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onClick={(e) => e.stopPropagation()} // the book underneath must not hear this and shut
+      onPointerDown={(e) => press((e.target as Element).closest<HTMLButtonElement>("button:not(:disabled)")?.dataset.key ?? null)}
+      onPointerUp={() => press(null)}
+      onPointerCancel={() => press(null)}
     >
-      <div className="photo-head">
-        <span>{title}</span>
-        <button type="button" onClick={onClose} aria-label={t("common.close")}>
-          ×
-        </button>
-      </div>
-      {photo ? (
-        // eslint-disable-next-line @next/next/no-img-element -- a local blob, nothing to optimise
-        <img ref={imgRef} alt={title} />
-      ) : (
-        <p>{t("photo.bad.read")}</p>
+      {room && (
+        <canvas ref={canvasRef} width={room.w} height={room.h} style={{ width: room.w * room.u, height: room.h * room.u }} aria-hidden="true" />
       )}
-      {!fixed && asking && <p>{t("photo.sure")}</p>}
-      {!fixed && (
-        <div className="photo-acts">
+      {photo && (
+        // eslint-disable-next-line @next/next/no-img-element -- a local blob, nothing to optimise
+        <img
+          ref={imgRef}
+          alt={title}
+          style={{ ...(s ? place(s.photo) : {}), visibility: shape ? "visible" : "hidden" }}
+          onLoad={(e) => setShape({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+        />
+      )}
+      {s && (
+        <>
+          <button type="button" style={place(CLOSE)} onClick={onClose} aria-label={t("common.close")} data-key="close" />
+          {!photo && (
+            <p className="cam-dark" style={place(s.photo)}>
+              {t("photo.bad.read")}
+            </p>
+          )}
+          {photo && (
+            <p className="cam-line cam-day" style={place(s.date)}>
+              {day}
+            </p>
+          )}
+          {asking && (
+            <p role="status" className="cam-line kept-ask" style={place(s.say)}>
+              {t("photo.sure")}
+            </p>
+          )}
           {asking ? (
             <>
-              <button type="button" onClick={() => setAsking(false)}>
+              <button type="button" className="cam-key" style={place(s.yes)} onClick={() => ask(false)} data-key="yes">
                 {t("photo.sure.no")}
               </button>
-              <button type="button" className="quiet" disabled={busy} onClick={onTakeOff}>
+              <button type="button" className="cam-key" style={place(s.no)} disabled={busy} onClick={() => settled() && onTakeOff()} data-key="no">
                 {t("photo.sure.yes")}
               </button>
             </>
           ) : (
             <>
-              <button type="button" disabled={busy} onClick={photo ? onReplace : onRetry}>
-                {t(busy ? "photo.busy" : photo ? "photo.replace" : "photo.retry")}
-              </button>
-              <button type="button" className="quiet" disabled={busy} onClick={() => setAsking(true)}>
-                {t("photo.remove")}
-              </button>
+              {(keys || retryOnly) && (
+                <button type="button" className="cam-key" style={place(s.yes)} disabled={busy} onClick={photo ? onReplace : onRetry} data-key="yes">
+                  {t(busy ? "photo.busy" : photo ? "photo.replace" : "photo.retry")}
+                </button>
+              )}
+              {keys && (
+                <button type="button" className="cam-key" style={place(s.no)} disabled={busy} onClick={() => settled() && ask(true)} data-key="no">
+                  {t("photo.remove")}
+                </button>
+              )}
+              {retryOnly && (
+                <button type="button" className="cam-key" style={place(s.no)} onClick={onClose} data-key="no">
+                  {t("common.close")}
+                </button>
+              )}
             </>
           )}
-        </div>
-      )}
-      {fixed && !photo && (
-        <div className="photo-acts">
-          <button type="button" onClick={onRetry}>
-            {t("photo.retry")}
-          </button>
-        </div>
+        </>
       )}
     </div>,
     document.body,

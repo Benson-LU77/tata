@@ -1,8 +1,9 @@
 /**
  * The camera, drawn: its back while you look through it, its front while the
- * photo comes out, and the album a photo is picked from. Everything here is
- * in the notebook's dots (two CSS pixels each on a phone) and knows nothing
- * about cameras: page-camera.tsx says what is being looked at.
+ * photo comes out, and the album a photo is picked from; the album page a
+ * day's photo is kept on; and the notebook itself, bound in the same leather.
+ * Everything here is in the notebook's dots (two CSS pixels each on a phone)
+ * and knows nothing about cameras: page-camera.tsx says what is looked at.
  *
  * Greys throughout. Amber is you, and what you are about to press.
  */
@@ -208,6 +209,18 @@ function point(c: Ctx, px: number, py: number, dir: 1 | -1, flat: boolean) {
     }
 }
 
+/** four paper corners holding something down, from (x, y) to (r, b) */
+function corners(c: Ctx, x: number, y: number, r: number, b: number, size: number) {
+  for (const [ink, off, n] of [[NIGHT, 0, size], [PALE, 1, size - 3], [MIST, 3, size - 10]] as const)
+    for (let i = 0; i < n; i += 1) {
+      const w = n - i;
+      for (const cx of [x + off, r - off - w]) {
+        R(c, ink, cx, y + off + i, w, 1);
+        R(c, ink, cx, b - off - i - 1, w, 1);
+      }
+    }
+}
+
 export type Way = { axis: "x" | "y" | null; at: number; band: number; bob: number };
 
 /** which ways the frame can still go; none where there is nothing further */
@@ -270,7 +283,7 @@ const mark = (c: Ctx, art: string[], ink: string, x: number, y: number) =>
 
 export function closeKey(c: Ctx, at: Spot, down: boolean) {
   key(c, at, down);
-  mark(c, CROSS, INK[1], at.x + 7, at.y + (down ? 10 : 8));
+  mark(c, CROSS, INK[1], at.x + (at.w - 8) / 2, at.y + Math.floor((at.h - 9) / 2) + (down ? 2 : 0));
 }
 const roundKey = (c: Ctx, at: Spot, down: boolean, art: string[], tag: number) => {
   key(c, at, down, false, 6);
@@ -337,7 +350,7 @@ export function fitLive(c: Ctx, l: Layout, o: Way & { picture: CanvasImageSource
 export function shotLive(
   c: Ctx,
   l: Layout,
-  o: { photo: CanvasImageSource; out: number; you: string[]; mood: Mood; down: string | null; twinkle: boolean; heart: number | null },
+  o: { photo: CanvasImageSource; dark: number; out: number; you: string[]; mood: Mood; down: string | null; twinkle: boolean; heart: number | null },
 ) {
   const up = headroom(l.less);
   const lens = l.less - up; // what the front of the camera gives up
@@ -355,6 +368,11 @@ export function shotLive(
   R(c, MIST, 19, top + 6, 158, 1);
   R(c, INK[1], 19, top + 7, 158, 86);
   c.drawImage(o.photo, 20, top + 8);
+  if (o.dark > 0) {
+    c.globalAlpha = o.dark;
+    R(c, INK[1], 20, top + 8, DOTS_W, DOTS_H);
+    c.globalAlpha = 1;
+  }
   if (o.heart !== null) mark(c, HEART, AMBER, Math.round(o.heart), top + 103);
   rows(c, o.you, AMBER_INK, 30, top + 2 - o.you.length * 2);
   catSits(c, 63, top, o.mood, false);
@@ -412,7 +430,7 @@ function twoKeys(c: Ctx, s: ReturnType<typeof pair>, down: string | null) {
 }
 
 /* ── 3 · from the album ── */
-export function albumStill(c: Ctx, { less }: Layout) {
+function albumPage(c: Ctx, { less }: Layout) {
   box(c, NIGHT, 5, 30, 187, 326 - less, 6);
   box(c, SLATE, 6, 31, 185, 323 - less, 6);
   R(c, STEEL, 12, 31, 173, 1);
@@ -431,6 +449,11 @@ export function albumStill(c: Ctx, { less }: Layout) {
     R(c, PAPER, x + 1, 25, 1, 12);
     R(c, MIST, x + 1, 39, 2, 2);
   }
+}
+
+export function albumStill(c: Ctx, l: Layout) {
+  const { less } = l;
+  albumPage(c, l);
   R(c, MIST, 18, 52, 164, TALL + 4 - less);
   R(c, NIGHT, 16, 50, 164, TALL + 4 - less);
   R(c, PAPER, 17, 51, 162, TALL + 2 - less);
@@ -448,17 +471,136 @@ export function albumLive(
   c.drawImage(o.picture, x, y);
   // the corners lie on the photo; the frame lies on them
   const low = 266 - l.less;
-  for (const [ink, off, n] of [[NIGHT, 0, 22], [PALE, 1, 19], [MIST, 3, 12]] as const)
-    for (let i = 0; i < n; i += 1) {
-      const w = n - i;
-      for (const cx of [13 + off, 184 - off - w]) {
-        R(c, ink, cx, 47 + off + i, w, 1);
-        R(c, ink, cx, low - off - i - 1, w, 1);
-      }
-    }
+  corners(c, 13, 47, 184, low, 22);
   const top = y + o.band;
   frame(c, x, top);
   arrows(c, l, x, top, o);
   catHangs(c, 124, top, o.mood);
   twoKeys(c, s, o.down);
+}
+
+/* ── 4 · the page a day's photo is kept on ── */
+const EDGE = 5;
+const FOOT = 17;
+/** a picture of any shape, on a card, held to the page; `whole` is a page
+ *  with no keys under it */
+export function keptSpots(l: Layout, sw: number, sh: number, tallYou: number, whole: boolean) {
+  const bottom = (whole ? 334 : 272) - l.less;
+  const room = bottom - 48;
+  const k = Math.min(148 / sw, (room - EDGE - FOOT - CAT_UP) / sh);
+  const w = Math.max(24, Math.round(sw * k));
+  const h = Math.max(12, Math.round(sh * k));
+  const card = { w: w + 2 * EDGE, h: h + EDGE + FOOT };
+  const spare = room - card.h;
+  // whoever has the headroom for it sits on top
+  const up = card.w > 90 && spare >= tallYou ? tallYou : CAT_UP;
+  const x = 98 - Math.floor(card.w / 2);
+  const y = 48 + up + Math.max(0, Math.floor((spare - up) / 2));
+  return {
+    both: up > CAT_UP,
+    card: { x, y, ...card },
+    photo: { x: x + EDGE, y: y + EDGE, w, h },
+    date: { x, y: y + EDGE + h + 4, w: card.w, h: 9 },
+    say: { x: 14, y: 274 - l.less, w: 169, h: 24 },
+    ...pair(304 - l.less),
+  };
+}
+/** the cat's height, sitting */
+const CAT_UP = 26;
+
+export function keptStill(c: Ctx, l: Layout, s: ReturnType<typeof keptSpots>) {
+  albumPage(c, l);
+  const { x, y, w, h } = s.card;
+  R(c, MIST, x + 2, y + 2, w, h);
+  box(c, NIGHT, x - 1, y - 1, w + 2, h + 2, 1);
+  R(c, "#ffffff", x, y, w, h);
+  R(c, PALE, x, y + h - 2, w, 2);
+  R(c, INK[1], s.photo.x - 1, s.photo.y - 1, s.photo.w + 2, s.photo.h + 2);
+  corners(c, x - 4, y - 4, x + w + 4, y + h + 4, 16);
+}
+
+export function keptLive(
+  c: Ctx,
+  s: ReturnType<typeof keptSpots>,
+  o: { you: string[]; mood: Mood; down: string | null; keys: boolean; heart: number | null },
+) {
+  const { x, y, w } = s.card;
+  const cat = s.both ? x + 60 : x + Math.floor(w / 2) - 13;
+  if (s.both) rows(c, o.you, AMBER_INK, x + 26, y + 1 - o.you.length * 2);
+  catSits(c, cat, y - 1, o.mood, false);
+  if (o.heart !== null) mark(c, HEART, AMBER, Math.round(98 + o.heart), s.date.y + 2);
+  if (o.keys) twoKeys(c, s, o.down);
+}
+
+/* ── 5 · the notebook ── */
+/** how far the drawing reaches past the pages, in dots */
+export const BOOK = { side: 6, top: 24, bottom: 17 };
+export const TAB = { x: 5, w: 18, step: 20, h: 15 };
+/** its way out is the camera's, a little lower */
+export const bookClose = (w: number): Spot => ({ x: w - 21, y: -3, w: 20, h: 20 });
+const LID = 6; // where the cover begins; the tabs stand out above it
+
+export function bookStill(c: Ctx, w: number, h: number, tabs: number, current: number) {
+  // the cover: leather all round, metal on the corners it is dropped on
+  const y = LID;
+  const tall = h - LID + 5;
+  box(c, NIGHT, -6, y + 2, w + 12, tall, 6);
+  box(c, NIGHT, -6, y, w + 12, tall, 6);
+  box(c, SLATE, -5, y + 1, w + 10, tall - 2, 6);
+  for (let j = y + 3; j < y + tall - 3; j += 3)
+    for (let i = j % 2 ? -3 : -1; i < w + 3; i += 4) {
+      R(c, DARK, i, j, 1, 1);
+      R(c, STEEL, i, j - 1, 1, 1);
+    }
+  R(c, STEEL, 1, y + 1, w - 2, 1);
+  R(c, DARK, 1, y + tall - 3, w - 2, 2);
+  for (const right of [false, true])
+    for (let i = 0; i < 12; i += 1) {
+      const row = y + tall - 2 - i;
+      const cut = CORNERS[6][i] ?? 0;
+      const n = 13 - i - cut;
+      if (n <= 0) continue;
+      const from = right ? w + 5 - cut - n : -5 + cut;
+      R(c, i < 2 ? STEEL : MIST, from, row, n, 1);
+      R(c, i < 2 ? MIST : PALE, right ? from + n - 2 : from, row, Math.min(2, n), 1);
+      R(c, NIGHT, right ? from - 1 : from + n, row, 1, 1);
+    }
+  // the ribbon hangs out from between the pages
+  const rx = w - 30;
+  for (let i = 0; i < 17; i += 1) {
+    const cut = Math.max(0, i - 12); // the swallow tail
+    for (const [ink, a, b] of [[NIGHT, -1, 9], [AMBER_LOW, 0, 8], [AMBER, 1, 6]] as const) {
+      if (ink !== NIGHT && i > 15) continue;
+      const half = cut ? 4 - cut : 4;
+      R(c, ink, rx + a, h + i, Math.max(0, Math.min(b, half + (ink === NIGHT ? 1 : 0)) - a), 1);
+      const right = Math.max(a, 8 - half - (ink === NIGHT ? 1 : 0));
+      R(c, ink, rx + right, h + i, Math.max(0, b - right), 1);
+    }
+  }
+  // the pages, a few of them showing at the foot and the fore-edge
+  const top = TAB.h;
+  box(c, NIGHT, -2, top - 1, w + 4, h - top + 3, 2);
+  box(c, MIST, -1, top, w + 2, h - top + 1, 2);
+  for (const [ink, less] of [[PAPER, 1], [MIST, 2], [PAPER, 3], [MIST, 4]] as const) box(c, ink, -1, top, w + 2 - less, h - top + 1 - less, 2);
+  for (let i = 0; i < tabs; i += 1) {
+    const x = TAB.x + i * TAB.step;
+    const on = i === current;
+    const up = on ? 0 : 2;
+    box(c, NIGHT, x, up, TAB.w, TAB.h + 4 - up, 2);
+    box(c, on ? PAPER : MIST, x + 1, up + 1, TAB.w - 2, TAB.h + 3 - up, 2);
+    if (!on) box(c, PALE, x + 1, up + 1, TAB.w - 2, TAB.h - up - 2, 2);
+    if (on) R(c, AMBER, x + 2, 1, TAB.w - 4, 2);
+  }
+  box(c, NIGHT, -1, top - 1, w - 2, 3, 1);
+  box(c, PAPER, -1, top, w - 3, h - top - 4, 2);
+  // the open one is the same sheet as the page
+  if (current >= 0 && current < tabs) R(c, PAPER, TAB.x + current * TAB.step + 1, top - 2, TAB.w - 2, 4);
+  // somebody walked over the last page
+  for (const [px, py] of [[w - 28, h - 22], [w - 44, h - 15]] as const) if (h > 190) mark(c, PRINT, PALE, px, py);
+}
+const PRINT = ["...##..##..", "...##..##..", "##.......##", "##..###..##", "...#####...", "..#######..", "..#######..", "...##.##..."];
+
+export function bookLive(c: Ctx, w: number, mood: Mood | null, down: boolean) {
+  if (mood) catSits(c, w - 60, LID + 1, mood, true);
+  closeKey(c, bookClose(w), down);
 }

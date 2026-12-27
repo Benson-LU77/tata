@@ -9,10 +9,11 @@
  * The drawing is camera-art.ts; the buttons are real ones lying on top of it.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { closeEyes, composeYou, type YouLook } from "../lib/city/sprites/compose";
 import { logDebug } from "../lib/debuglog";
+import { calm, lineWidth, over, useDotRoom } from "./dot-room";
 import {
   aimLive,
   aimSpots,
@@ -26,18 +27,16 @@ import {
   fitLive,
   fitSpots,
   layOut,
-  LEAST,
   shotLive,
   shotSpots,
   snow,
   type Mood,
-  type Room,
   type Spot,
 } from "../lib/notes/camera-art";
-import { chosen, clip, decode, DOTS_H, DOTS_W, dotMap, greyDots, inked, lightOf, sheet, toneOf, type Tone } from "../lib/notes/photo";
+import { chosen, clip, decode, DOTS_H, DOTS_W, dotMap, greyDots, inked, lightOf, remembered, sheet, toneOf, type Tone } from "../lib/notes/photo";
 
 /** a whole picture, of which the page gets a part */
-type Taken = { from: HTMLCanvasElement | HTMLImageElement; sw: number; sh: number; light: Float32Array; w: number; h: number };
+type Taken = { from: ImageData | HTMLImageElement; sw: number; sh: number; light: Float32Array; w: number; h: number };
 type Step = { at: "aim" } | ({ at: "fit" } & Taken) | ({ at: "shot"; born: number } & Taken) | ({ at: "choose" } & Taken);
 
 /** faces are above the middle of an upright photo, and in the middle of a wide one */
@@ -48,22 +47,8 @@ type Eye = "opening" | "open" | "refused" | "none";
 
 const PRINT_MS = 750;
 const DIM = 0.42;
-const calm = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? true;
-
-/** the largest dot this screen can be drawn in */
-function dotFor(w: number, h: number): number {
-  if (w >= LEAST.w * 3 && h >= 400 * 3) return 3;
-  return [2, 1.5, 1].find((u) => w >= LEAST.w * u && h >= LEAST.h * u) ?? 1;
-}
-
-let ruler: CanvasRenderingContext2D | null = null;
-/** the width of a line in the page's letters, in CSS pixels */
-function lineWidth(text: string): number {
-  ruler ??= document.createElement("canvas").getContext("2d");
-  if (!ruler) return text.length * 12;
-  ruler.font = '12px "Cubic 11", "Silkscreen", monospace';
-  return ruler.measureText(text).width;
-}
+/** a print comes out dark and clears in a few steps */
+const CLEAR_MS = 700;
 
 export function PageCamera({
   title,
@@ -89,9 +74,9 @@ export function PageCamera({
   const [woe, setWoe] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [out, setOut] = useState(false); // the photo has come all the way out
-  const [room, setRoom] = useState<(Room & { u: number }) | null>(null);
 
   const selfRef = useRef<HTMLDivElement | null>(null);
+  const room = useDotRoom(selfRef);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pickRef = useRef<HTMLInputElement | null>(null);
@@ -107,24 +92,6 @@ export function PageCamera({
 
   const scene = step.at;
   const l = useMemo(() => (room ? layOut(scene === "fit" ? "aim" : scene, room) : null), [scene, room]);
-
-  /* ── the screen, in dots ── */
-  useLayoutEffect(() => {
-    const el = selfRef.current;
-    if (!el) return;
-    el.focus({ preventScroll: true });
-    const measure = () => {
-      const css = getComputedStyle(el);
-      const top = parseFloat(css.paddingTop) || 0;
-      const bottom = parseFloat(css.paddingBottom) || 0;
-      const { clientWidth: w, clientHeight: h } = el;
-      const u = dotFor(w, h - top - bottom);
-      setRoom({ u, w: Math.ceil(w / u), h: Math.ceil(h / u), top: Math.ceil(top / u), bottom: Math.ceil(bottom / u) });
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -181,6 +148,8 @@ export function PageCamera({
       else void video?.play().catch(() => {});
     };
     document.addEventListener("visibilitychange", back);
+    // a reset of the graphics chip leaves the lens running but showing nothing
+    window.addEventListener("webglcontextrestored", reopen, true);
     const input = pickRef.current;
     const nothingPicked = () => {
       pickingRef.current = false;
@@ -190,6 +159,7 @@ export function PageCamera({
     return () => {
       gone = true;
       document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("webglcontextrestored", reopen, true);
       input?.removeEventListener("cancel", nothingPicked);
       for (const track of stream?.getTracks() ?? []) track.stop();
       if (video) video.srcObject = null;
@@ -220,6 +190,7 @@ export function PageCamera({
     still.ctx.translate(l.ox, l.oy);
     if (scene === "aim" || scene === "fit") aimStill(still.ctx, l);
     if (scene === "choose") albumStill(still.ctx, l);
+    const backdrop = remembered(still);
 
     const FINE = 2;
     const pane = sheet(DOTS_W * FINE, l.tall * FINE);
@@ -244,7 +215,7 @@ export function PageCamera({
       tone = tone
         ? { lo: tone.lo + (now.lo - tone.lo) * 0.25, span: tone.span + (now.span - tone.span) * 0.25 }
         : now;
-      seen = inked(greyDots(light, DOTS_W, tone), DOTS_W, (row) => (row >= band && row < band + DOTS_H ? 1 : DIM));
+      seen = inked(greyDots(light, DOTS_W, tone), DOTS_W, (row) => (row >= band && row < band + DOTS_H ? 1 : DIM)).canvas;
       return seen;
     };
     const lensWay = () => {
@@ -252,7 +223,7 @@ export function PageCamera({
       return video?.videoWidth ? chosen(video.videoWidth, video.videoHeight, l.tall, alongRef.current) : { axis: null, band: 0 };
     };
 
-    let cut: { key: string; art: HTMLCanvasElement } | null = null;
+    let cut: { key: string; art: () => HTMLCanvasElement } | null = null;
     /** the part that is kept; in the album with what lies around it, dimmed */
     const partOf = (s: Taken, around: boolean) => {
       const where = chosen(s.sw, s.sh, l.tall, alongRef.current);
@@ -271,12 +242,12 @@ export function PageCamera({
         const mine = toneOf(kept);
         cut = {
           key,
-          art: around
+          art: remembered(around
             ? inked(greyDots(part(l.tall, 0), DOTS_W, mine), DOTS_W, (y) => (y >= where.band && y < where.band + DOTS_H ? 1 : DIM))
-            : inked(greyDots(kept, DOTS_W, mine), DOTS_W),
+            : inked(greyDots(kept, DOTS_W, mine), DOTS_W)),
         };
       }
-      return { ...where, art: cut.art };
+      return { ...where, art: cut.art() };
     };
 
     const quiet = calm();
@@ -289,10 +260,12 @@ export function PageCamera({
       dirtyRef.current = false;
       last = now;
       const beat = now % 4300;
-      const mood: Mood = { shut: !quiet && beat > 4150, wag: !quiet && now % 2600 > 1900 };
+      const since = now - flashRef.current;
+      // nobody keeps their eyes open in a flash
+      const mood: Mood = { shut: !quiet && (beat > 4150 || since < 420), wag: !quiet && now % 2600 > 1900 };
       const down = downRef.current;
       c.setTransform(1, 0, 0, 1, 0, 0);
-      c.drawImage(still.canvas, 0, 0);
+      c.drawImage(backdrop(), 0, 0);
       c.translate(l.ox, l.oy);
       const speech = Math.ceil(units(says)) + 20;
       const at = alongRef.current;
@@ -309,6 +282,7 @@ export function PageCamera({
         const part = quiet ? 1 : Math.min(1, Math.max(0, Math.floor(((now - step.born) / PRINT_MS) * 18)) / 18);
         shotLive(c, l, {
           photo: partOf(step, false).art,
+          dark: quiet ? 0 : Math.max(0, Math.ceil((1 - (now - step.born - PRINT_MS) / CLEAR_MS) * 5)) / 6,
           out: part,
           you: !quiet && beat > 1900 && beat < 2040 ? you.shut : you.awake,
           mood,
@@ -325,7 +299,6 @@ export function PageCamera({
         albumLive(c, l, { picture: p.art, band: p.band, axis: p.axis, at, mood, down, bob });
       }
       closeKey(c, CLOSE, down === "close");
-      const since = now - flashRef.current;
       if (!quiet && since < 180) {
         c.setTransform(1, 0, 0, 1, 0, 0);
         c.globalAlpha = since < 60 ? 0.9 : since < 120 ? 0.55 : 0.2;
@@ -376,8 +349,12 @@ export function PageCamera({
       // as it was seen: the front lens shows a mirror, so a mirror is kept
       if (mirrored) ctx.setTransform(-1, 0, 0, 1, sw, 0);
       ctx.drawImage(video, 0, 0, sw, sh);
+      // from here on it is only numbers: nothing can empty it before it is saved
+      const taken: Taken = { from: ctx.getImageData(0, 0, sw, sh), sw, sh, ...dotMap(canvas, sw, sh) };
+      canvas.width = 0;
+      // not one dot differs from the next: that is no picture, however dark the room
+      if (taken.light.every((v) => v === taken.light[0])) throw new Error("the lens showed nothing");
       flashRef.current = performance.now();
-      const taken: Taken = { from: canvas, sw, sh, ...dotMap(canvas, sw, sh) };
       // it waits to be framed; one that fits as it is goes straight to print
       if (chosen(sw, sh, l.tall, 0).axis) setStep({ at: "fit", ...taken });
       else print(taken);
@@ -447,7 +424,7 @@ export function PageCamera({
 
   /* ── laying the buttons over their drawings ── */
   const place = (s: Spot): CSSProperties =>
-    room && l ? { left: (l.ox + s.x) * room.u, top: (l.oy + s.y) * room.u, width: s.w * room.u, height: s.h * room.u } : {};
+    room && l ? over(room, l, s) : {};
   const press = (name: string | null) => {
     downRef.current = name;
     dirtyRef.current = true;

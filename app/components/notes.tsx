@@ -22,12 +22,13 @@ import { countWords, displayFile } from "../lib/city/metrics";
 import { ARCHIVE_PX, STAR_PAL } from "../lib/game/star";
 import { TOOL_PAL, TOOL_PX } from "../lib/game/icons";
 import { PixelIcon } from "./pixel-icon";
-import { floorsOf } from "../lib/city/plan";
+import { nextFloor } from "../lib/city/plan";
 import { wordWatts } from "../lib/game/watts";
 import { MarkdownEditor } from "./editor";
 import type { EditorApi } from "./editor";
 import { createDocStore, isSealed, newNoteName, todayStamp } from "../lib/notes/doc-store";
 import { PageTurn } from "./page-turn";
+import { BookArt } from "./book-art";
 import { DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { PageCamera } from "./page-camera";
 import { PhotoView, usePagePhoto } from "./page-photo";
@@ -720,6 +721,8 @@ export function NotesPanel({
     ? t("photo.of").replace("{day}", photoDay)
     : t("photo.ofpage");
 
+  const floor = nextFloor(written);
+
   return (
     <aside
       className={"notes-panel" + (notebookSkin ? " notebook" : "") + (closing ? " closing" : "")}
@@ -985,6 +988,12 @@ export function NotesPanel({
       )}
       {view === "edit" && (!notebookSkin || bookOpen) && (
         <div className={"notes-editor size-" + fontSize}>
+          {notebookSkin && (
+            <BookArt
+              tabs={Math.min(5, 1 + (recent?.length ?? 0))}
+              current={1 + (recent ?? []).findIndex((f) => f === activeFile) || -1}
+            />
+          )}
           <button
             type="button"
             className="book-close"
@@ -1081,14 +1090,7 @@ export function NotesPanel({
                   if (written <= 0) return t("notes.blank");
                   const w = written;
                   // the exact price of the next floor, spelled out
-                  const f = floorsOf(w);
-                  let need = 0;
-                  for (let probe = w + 1; probe <= w + 800; probe += 1) {
-                    if (floorsOf(probe) > f) {
-                      need = probe - w;
-                      break;
-                    }
-                  }
+                  const { need } = floor;
                   return [
                     `${w}${t("notes.wordunit")}`,
                     need > 0 && !sealed ? `${t("notes.floor.pre")}${need}${t("notes.floor.post")}` : "",
@@ -1188,6 +1190,10 @@ export function NotesPanel({
               </button>
             )}
           </div>
+          {/* the same price as a row of windows: one floor's worth, lit so far */}
+          <div className="floor-lamps" aria-hidden="true">
+            {!sealed && <i style={{ width: `${floor.part * 100}%` }} />}
+          </div>
           {backlinks && backlinks.length > 0 && (
             <div className="notes-backlinks">
               <span>{t("notes.backlinks")}</span>
@@ -1284,6 +1290,8 @@ export function NotesPanel({
         <PhotoView
           photo={photo.here?.is === "there" ? photo.here.photo : null}
           title={photoTitle}
+          day={prettyName(activeFile, lang).replace(/ · .*$/, "")}
+          look={look}
           fixed={sealed}
           busy={photo.busy}
           onReplace={pickPhoto}

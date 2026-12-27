@@ -1,6 +1,6 @@
 /** What the frame shows is what is kept: the promise of the camera, in numbers. */
 import { describe, expect, it } from "vitest";
-import { albumSpots, aimSpots, CLOSE, layOut, LEAST, shotSpots, type Room, type Scene, type Spot } from "../camera-art";
+import { albumSpots, aimSpots, CLOSE, keptSpots, layOut, LEAST, shotSpots, type Room, type Scene, type Spot } from "../camera-art";
 import { chosen, DOTS_H, DOTS_W } from "../photo";
 
 const SHAPE = DOTS_W / DOTS_H;
@@ -76,5 +76,28 @@ describe("the camera on a screen", () => {
         expect(l.tall).toBeGreaterThanOrEqual(DOTS_H);
       }
     }
+  });
+});
+
+describe("the page a photo is kept on", () => {
+  const rooms: Room[] = [
+    { w: LEAST.w, h: LEAST.h, top: 0, bottom: 0 },
+    { w: 188, h: 334, top: 13, bottom: 2 },
+    { w: 197, h: 426, top: 33, bottom: 19 },
+  ];
+  it("holds a picture of any shape, whole, clear of the words and the keys", () => {
+    for (const room of rooms)
+      for (const [w, h] of [[156, 84], [3024, 4032], [4032, 3024], [1179, 2556], [6000, 1500]])
+        for (const whole of [false, true]) {
+          const l = layOut("choose", room);
+          const s = keptSpots(l, w, h, 46, whole);
+          expect(s.card.x).toBeGreaterThanOrEqual(15);
+          expect(s.card.x + s.card.w).toBeLessThanOrEqual(182);
+          expect(s.card.y).toBeGreaterThanOrEqual(48 + 26); // the cat's headroom
+          expect(s.date.y + s.date.h).toBeLessThanOrEqual(s.card.y + s.card.h);
+          if (!whole) expect(s.card.y + s.card.h).toBeLessThanOrEqual(s.say.y);
+          expect(s.say.y + s.say.h).toBeLessThanOrEqual(s.yes.y);
+          if (s.photo.w > 24 && s.photo.h > 12) expect(Math.abs(s.photo.w - (s.photo.h * w) / h)).toBeLessThan(1 + w / h);
+        }
   });
 });
