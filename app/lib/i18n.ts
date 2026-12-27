@@ -29,8 +29,8 @@ export function saveLang(lang: Lang): void {
 export const STRINGS: Record<Lang, Record<string, string>> = {
   en: {
     /* topbar */
-    "topbar.hum.on": "City hum",
-    "topbar.hum.mute": "Mute hum",
+    "topbar.hum.on": "Background sound",
+    "topbar.hum.mute": "Mute background sound",
     "topbar.search": "Search",
     "topbar.depot": "Depot",
     "topbar.settings": "Settings",
@@ -114,7 +114,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "depot.unit.w": "W",
 
     /* settings */
-    "settings.chime": "Settle chime",
+    "settings.chime": "Sound effects",
     "settings.language": "Language",
     "shortcuts.pan": "pan the city",
     "topbar.registry": "Registry",
@@ -408,8 +408,8 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
   },
   zh: {
     /* topbar */
-    "topbar.hum.on": "城市嗡鳴",
-    "topbar.hum.mute": "靜音嗡鳴",
+    "topbar.hum.on": "背景音",
+    "topbar.hum.mute": "關閉背景音",
     "topbar.search": "搜尋",
     "topbar.depot": "補給站",
     "topbar.settings": "設定",
@@ -555,7 +555,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "depot.unit.w": "W",
 
     /* settings */
-    "settings.chime": "沉降提示音",
+    "settings.chime": "音效",
     "settings.language": "語言",
     "shortcuts.pan": "移動城市",
     "topbar.registry": "名冊",
