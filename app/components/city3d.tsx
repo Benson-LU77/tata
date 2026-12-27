@@ -15,6 +15,7 @@ import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/comp
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
 import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, PHASE_PER_UNIT, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
 import { chaseStep, idleChase } from "../lib/city/chase";
+import { HALVE_BELOW, baseGrain, grainFor } from "../lib/city/grain";
 import type { ChaseState } from "../lib/city/chase";
 import { clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
 import type { Creature, CreatureExtras } from "../lib/city/residents";
@@ -49,7 +50,6 @@ function prefersReducedMotion(): boolean {
   }
   return reducedMotionCache;
 }
-const VIRTUAL_H = 432;
 /** the sky was composed on a screen this many virtual pixels tall; its
  *  discs and trails keep that size however fine the grid becomes */
 const SKY_H = 350;
@@ -818,9 +818,10 @@ void main() {
   vec4 clip = projectionMatrix * viewMatrix * anchor;
   vec2 pix = (clip.xy / clip.w * 0.5 + 0.5) * uRes;
   float kf = aParam.x * uPxY / max(aRect.w, 1.0);
-  // past the widest stop a whole pixel would leave a tree taller than the
-  // towers: out there sprites shrink too, by clean halves and thirds
-  float k = kf < 0.4 ? 1.0 / floor(1.0 / max(kf, 0.05) + 0.5)
+  // the grain gets finer with distance (grain.ts), so this is nearly always
+  // one or more; where it can go no finer, sprites shrink by clean halves
+  // and thirds, or a tree would stand taller than the towers
+  float k = kf < ${HALVE_BELOW.toFixed(2)} ? 1.0 / floor(1.0 / max(kf, 0.05) + 0.5)
     : max(1.0, uSnap > 0.5 ? floor(kf + 0.5) : kf); // same floor both ways: no pop as a zoom starts
   vec2 corner = vec2(position.x + 0.5, position.y);
   vec2 sz = aRect.zw * k;
@@ -1768,7 +1769,6 @@ export function City3D({
       const dpr = Math.min(window.devicePixelRatio || 1, 3);
       const dw = Math.max(1, Math.floor(canvas.clientWidth * dpr));
       const dh = Math.max(1, Math.floor(canvas.clientHeight * dpr));
-      const S = Math.max(2, Math.floor(dh / VIRTUAL_H + 0.15));
       const rendererSize = new THREE.Vector2();
       h.renderer.getSize(rendererSize);
       if (rendererSize.x !== dw || rendererSize.y !== dh) {
@@ -1828,6 +1828,7 @@ export function City3D({
           : null;
       const lens = writing ? null : span;
       const near = lens ? lens.near : view;
+      const S = grainFor(dh, dpr, near);
       const room = lens ? Math.max(lens.far, view) / near : 1;
       const density = dh / S / near; // drawn pixels to a world unit
       const even = (n: number) => Math.ceil(n / 2) * 2 + 2; // and one to spare all round
@@ -1982,8 +1983,10 @@ export function City3D({
       h.renderer.setRenderTarget(h.rt);
       h.renderer.render(h.scene, eye);
       // the sky hangs still behind the glass: drawn to the screen's measure
-      const kw = Math.ceil(dw / S);
-      const kh = Math.ceil(dh / S);
+      // and at one grain, or every zoom would reshuffle the stars
+      const K = baseGrain(dh);
+      const kw = Math.ceil(dw / K);
+      const kh = Math.ceil(dh / K);
       if (h.skyRt.width !== kw || h.skyRt.height !== kh) h.skyRt.setSize(kw, kh);
       qu.uMode.value = 1;
       (qu.uRes.value as THREE.Vector2).set(kw, kh);
@@ -2008,7 +2011,7 @@ export function City3D({
       (lu.uOut.value as THREE.Vector2).set(dw, dh);
       (lu.uCentre.value as THREE.Vector2).set(midX, midY);
       lu.uScale.value = scale;
-      lu.uUnit.value = S;
+      lu.uUnit.value = K;
       h.renderer.setRenderTarget(null);
       h.renderer.setViewport(0, 0, dw, dh);
       h.renderer.render(h.lensScene, h.quantCam);
