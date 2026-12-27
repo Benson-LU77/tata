@@ -16,7 +16,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import { logDebug } from "./lib/debuglog";
 import type { VaultBridge } from "./lib/bridge/types";
 import { cityCache } from "./lib/drafts";
-import { bestStreakOf, earnedWatts, favourPick, levelFromWatts, levelProgress, orderBonus, skylineCap, streakBonus, streakOf, workOrders } from "./lib/game/watts";
+import { bestStreakOf, earnedWatts, favourPick, levelFromWatts, levelProgress, orderBonus, skylineCap, streakBonus, streakOf, weekBonus, weekGoal, workOrders } from "./lib/game/watts";
 import { dateAtCell, floorsOf } from "./lib/city/plan";
 import { CATALOG, DEMO_STREET, EMPTY_STATE, cachedGameState, dailyOrnaments, demoGameState, isMovable, loadGameState, saveGameState } from "./lib/game/shop";
 import { ORNAMENTS_PX, SPRITES } from "./lib/city/sprites/data";
@@ -497,7 +497,7 @@ export default function Home() {
 
 
   const earnedDerived = useMemo(
-    () => earnedWatts(metrics) + orderBonus(metrics) + streakBonus(metrics),
+    () => earnedWatts(metrics) + orderBonus(metrics) + streakBonus(metrics) + weekBonus(metrics),
     [metrics],
   );
   // the iron rule, enforced: deleting notes in the vault never shrinks the
@@ -508,6 +508,7 @@ export default function Home() {
   const levelCap = skylineCap(level);
   const bestStreak = useMemo(() => bestStreakOf(metrics), [metrics]);
   const orders = useMemo(() => workOrders(metrics, today), [metrics, today]);
+  const week = useMemo(() => weekGoal(metrics, today), [metrics, today]);
   const allPages = useMemo(() => metrics.map((m) => m.file), [metrics]);
   /** pages that link to the one being written */
   const backlinks = useMemo(() => {
@@ -3127,6 +3128,10 @@ export default function Home() {
               <b>+{o.bonus}</b>
             </span>
           ))}
+          <span className={week.done ? "done" : ""}>
+            {week.done ? "■" : "□"} {t("order.week." + week.goal)} {Math.min(week.nights, week.goal)}/{week.goal}{" "}
+            <b>+{week.bonus}</b>
+          </span>
         </div>
         {booted && (() => {
           const mid = new Date(nowTick);

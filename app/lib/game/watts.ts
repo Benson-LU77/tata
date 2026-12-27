@@ -47,6 +47,49 @@ export function streakBonus(metrics: NoteMetric[]): number {
   return total;
 }
 
+/* ---------- the week — for those who do not write every night ---------- */
+
+/** what a week pays once it has this many written nights, in all. They need
+ *  not be in a row, and past the last step there is nothing to chase */
+const WEEK_STEPS = [
+  { nights: 2, total: 30 },
+  { nights: 3, total: 60 },
+];
+
+/** the Monday a date belongs to: weeks run as the city's calendar does. No
+ *  week at all for what is not a date: `today` is blank on the first render */
+function mondayOf(date: string): string {
+  const d = new Date(date + "T00:00:00Z");
+  if (Number.isNaN(d.getTime())) return "";
+  return new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
+}
+
+const weekPay = (nights: number) =>
+  WEEK_STEPS.reduce((pay, s) => (nights >= s.nights ? s.total : pay), 0);
+
+/** derived over all history, like the rest: another night never lowers it */
+export function weekBonus(metrics: NoteMetric[]): number {
+  const weeks = new Map<string, number>();
+  for (const date of new Set(metrics.map((m) => m.date))) {
+    const monday = mondayOf(date);
+    if (monday) weeks.set(monday, (weeks.get(monday) ?? 0) + 1);
+  }
+  let total = 0;
+  for (const nights of weeks.values()) total += weekPay(nights);
+  return total;
+}
+
+/** this week, as the depot shows it: the step you are on, what it adds, and
+ *  once the last one is reached, what the week came to */
+export function weekGoal(metrics: NoteMetric[], date: string): { nights: number; goal: number; bonus: number; done: boolean } {
+  const monday = mondayOf(date);
+  const nights = [...new Set(metrics.map((m) => m.date))].filter((d) => monday && mondayOf(d) === monday).length;
+  const last = WEEK_STEPS[WEEK_STEPS.length - 1];
+  const next = WEEK_STEPS.find((s) => nights < s.nights);
+  if (!next) return { nights, goal: last.nights, bonus: last.total, done: true };
+  return { nights, goal: next.nights, bonus: next.total - weekPay(nights), done: false };
+}
+
 /** cost to go from level n to n+1 — early levels come fast, later ones slow */
 export function levelCost(n: number): number {
   return Math.round(70 * n ** 1.6);
