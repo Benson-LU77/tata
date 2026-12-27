@@ -19,7 +19,7 @@ import { logDebug } from "../lib/debuglog";
 import { loadConfig } from "../lib/obsidian";
 import { migrateLegacyDraft } from "../lib/drafts";
 import { countWords, displayFile } from "../lib/city/metrics";
-import { CABINET_ICON } from "../lib/game/icons";
+import { ARCHIVE_PX, STAR_PAL } from "../lib/game/star";
 import { PixelIcon } from "./pixel-icon";
 import { floorsOf } from "../lib/city/plan";
 import { wordWatts } from "../lib/game/watts";
@@ -117,6 +117,7 @@ export function NotesPanel({
   onActiveFile,
   onPutAway,
   requestArchive,
+  words,
   t,
 }: {
   open: boolean;
@@ -155,6 +156,8 @@ export function NotesPanel({
   onPutAway?: (file: string | null) => void;
   /** bumped by the compass: open the book straight onto the archive */
   requestArchive?: number;
+  /** words per page, by vault path */
+  words?: ReadonlyMap<string, number>;
   t: (key: string) => string;
 }) {
   const [view, setView] = useState<View>("edit");
@@ -859,7 +862,10 @@ export function NotesPanel({
       {view === "edit" && notebookSkin && archiveOpen && !bookOpen && (
         <div className="archive-stand" role="dialog" aria-label={t("notes.archive")}>
           <div className="archive-head">
-            <strong>{t("notes.archive")}</strong>
+            <strong className="panel-mark">
+              <PixelIcon rows={ARCHIVE_PX} dot={2} pal={STAR_PAL} />
+              {t("notes.archive")}
+            </strong>
             <button
               type="button"
               className="archive-close"
@@ -884,7 +890,10 @@ export function NotesPanel({
               )
               .map(([month, files]) => (
                 <div key={month || "loose"} className="archive-month">
-                  <em>{month || t("notes.archive.loose")}</em>
+                  <em>
+                    {month || t("notes.archive.loose")}
+                    <small>{files.length}{t("archive.pages")}</small>
+                  </em>
                   {files
                     .sort((a, b) => (displayFile(a) < displayFile(b) ? 1 : -1))
                     .map((f) => (
@@ -897,7 +906,8 @@ export function NotesPanel({
                           void openNote(f);
                         }}
                       >
-                        {prettyName(f, lang)}
+                        <span>{prettyName(f, lang)}</span>
+                        {(words?.get(f) ?? 0) > 0 && <small>{words?.get(f)}{t("archive.words")}</small>}
                       </button>
                     ))}
                 </div>
@@ -957,7 +967,7 @@ export function NotesPanel({
                     aria-label={t("notes.archive")}
                     title={t("notes.archive")}
                   >
-                    <PixelIcon rows={CABINET_ICON} size={18} />
+                    <PixelIcon rows={ARCHIVE_PX} dot={1} pal={STAR_PAL} />
                   </button>
                   {archiveOpen && (
                     <div className="notes-archive" role="dialog" aria-label={t("notes.archive")}>

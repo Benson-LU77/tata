@@ -718,7 +718,7 @@ a.panel-export { display: block; text-align: center; text-decoration: none; }
   left: 50% !important;
   top: 42% !important;
   bottom: auto !important;
-  transform: translate(-50%, -50%) scale(2) !important;
+  transform: translate(-50%, -50%) scale(1.5) !important; /* three whole pixels to the dot */
   z-index: 40;
   pointer-events: none; /* the show is not interactive */
   transition: transform .4s ease, opacity .5s ease;
@@ -745,9 +745,11 @@ a.panel-export { display: block; text-align: center; text-decoration: none; }
 }
 .tour-veil--out { opacity: 0; pointer-events: none; }
 .dpad--tour .dpad-btn .depot-thumb { transition: transform .35s ease, filter .35s ease; }
-.dpad--tour .tour-hi .depot-thumb {
-  transform: scale(1.5);
-  filter: drop-shadow(0 0 10px rgba(224, 168, 79, .95));
+.dpad--tour .dpad-btn { filter: brightness(.55); }
+.dpad--tour .dpad-btn.tour-hi { filter: drop-shadow(0 0 8px rgba(224, 168, 79, .8)); }
+.dpad--tour .tour-hi .dpad-name { color: var(--amber); opacity: 1; }
+@media (max-height: 700px) {
+  .dpad--tour { top: 37% !important; } /* clear of the talk below it */
 }
 
 /* the sealed letter that opens the whole city */
@@ -762,7 +764,11 @@ a.panel-export { display: block; text-align: center; text-decoration: none; }
 .mail-veil .mail-drop { margin: auto; }
 /* the global depot-thumb rule floats every PixelIcon absolutely —
    neutralised here like everywhere else, or the envelope drifts off */
-.mail-drop .depot-thumb { position: static; transform: none; }
+.mail-drop .depot-thumb { position: static; transform: none; margin-top: -96px; } /* the drawing's own headroom */
+.mail-drop--opening { cursor: default; animation-play-state: paused !important; }
+.mail-drop > span { transition: opacity .2s ease; }
+.mail-drop--opening > span { opacity: 0; }
+.mail-veil--out { opacity: 0; pointer-events: none; transition: opacity .35s ease; }
 .mail-drop {
   background: transparent;
   border: 0;
@@ -2055,6 +2061,14 @@ label.panel-export {
   background: var(--p6, #c9ccd2);
   text-align: center;
 }
+.welcome-card { animation: letter-unfold .55s cubic-bezier(.22, .8, .3, 1) both; }
+/* it grows out of the sheet that just left the envelope; the overhang at
+   the end is its shadow */
+@keyframes letter-unfold {
+  from { clip-path: inset(24% 25% 44% 25%); }
+  to { clip-path: inset(0 -14px -16px 0); }
+}
+@media (prefers-reduced-motion: reduce) { .welcome-card { animation: none; } }
 .welcome-card .depot-thumb { position: static; transform: none; margin: 0 auto 18px; display: block; }
 .welcome-card p {
   font: 400 12px/2 var(--mono);
@@ -2895,52 +2909,85 @@ label.panel-export {
 .dpad {
   position: absolute;
   z-index: 10;
-  left: clamp(28px, 4vw, 56px);
-  bottom: calc(clamp(24px, 4.5vh, 44px) + env(safe-area-inset-bottom, 0px));
-  width: 148px;
-  height: 148px;
+  left: clamp(64px, 5vw, 88px);
+  bottom: calc(clamp(40px, 6vh, 60px) + env(safe-area-inset-bottom, 0px));
+  width: 184px;
+  height: 184px;
 }
-.dpad > .depot-thumb {
-  position: absolute;
-  inset: 0;
-  transform: none;
-  opacity: .92;
-  image-rendering: pixelated;
-}
+.dpad > .depot-thumb { inset: 0; transform: none; opacity: 1; }
+/* a seat is a round plate with a drawing on it: both share one centre */
 .dpad-btn {
   position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 52px;
+  height: 52px;
   padding: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
 }
-.dpad-btn .depot-thumb { position: static; transform: none; opacity: .8; }
-.dpad-btn:hover .depot-thumb {
+.dpad-btn .depot-thumb {
+  left: 50%;
+  top: 50%;
+  right: auto;
+  transform: translate(-50%, -50%);
   opacity: 1;
-  filter: drop-shadow(0 0 6px rgba(224, 168, 79, .55));
 }
+.dpad-btn:hover .depot-thumb { filter: brightness(1.18); }
+.dpad-btn:active .depot-thumb { filter: brightness(1.35); translate: 0 2px; }
 .dpad-btn:focus-visible { outline: 2px solid var(--amber, #e0a84f); outline-offset: 2px; }
-.dpad-up { top: -8px; left: 50%; transform: translateX(-50%); }
-.dpad-down { bottom: -8px; left: 50%; transform: translateX(-50%); }
-.dpad-left { left: -8px; top: 50%; transform: translateY(-50%); }
-.dpad-right { right: -8px; top: 50%; transform: translateY(-50%); }
-.dpad-core { left: 50%; top: 50%; transform: translate(-50%, -50%); }
-.dpad-core .unread-dot { position: absolute; top: 2px; right: 2px; }
+/* 70px from the middle: the seats sit on the ring itself */
+.dpad-up { top: -4px; left: 66px; }
+.dpad-down { top: 136px; left: 66px; }
+.dpad-left { top: 66px; left: -4px; }
+.dpad-right { top: 66px; left: 136px; }
+.dpad-core { top: 64px; left: 64px; width: 56px; height: 56px; }
+.dpad-core .unread-dot { position: absolute; z-index: 1; top: 4px; right: 4px; border-radius: 0; }
+/* a seat says its name only while the guide is pointing at it; the rest of
+   the time the drawing is enough, and the city shows through */
+.dpad-name {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 3px);
+  transform: translateX(-50%);
+  font: 400 12px/1 var(--pixel);
+  letter-spacing: 0;
+  white-space: nowrap;
+  color: var(--v7);
+  pointer-events: none;
+  opacity: 0;
+  text-shadow:
+    1px 0 var(--v0), -1px 0 var(--v0), 0 1px var(--v0), 0 -1px var(--v0),
+    1px 1px var(--v0), -1px 1px var(--v0), 1px -1px var(--v0), -1px -1px var(--v0);
+}
+.dpad-up .dpad-name { top: auto; bottom: calc(100% + 3px); }
+.dpad-core .dpad-name { top: calc(100% - 1px); }
 @media (max-width: 900px) {
-  /* native 148px only — a resized ring throws the pixel sprites off-grid.
-     The compass anchors bottom-center, the phone's thumb row. */
+  /* The dial anchors bottom-center, the phone's thumb row. */
   .dpad {
     left: 50%;
     transform: translateX(-50%);
-    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(34px + env(safe-area-inset-bottom, 0px));
   }
 }
 
+/* every panel wears the mark of the seat that opened it */
+.panel-heading .panel-mark,
+.archive-stand .archive-head .panel-mark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  color: var(--v7);
+}
+.panel-mark .depot-thumb { position: static; transform: none; opacity: 1; flex: none; }
+.archive-stand .archive-month em { display: flex; justify-content: space-between; }
+.archive-stand .archive-month button { display: flex; justify-content: space-between; gap: 12px; }
+.archive-stand .archive-month small {
+  flex: none;
+  font: inherit;
+  letter-spacing: 0;
+  color: var(--v5);
+}
 
 /* pixel tabs on the book's top edge: a fresh page, and the way home */
 .tab-plus:disabled {
@@ -3748,7 +3795,7 @@ label.panel-export {
 
 /* a picked tower's label stands above the open compass, not on it */
 @media (max-width: 900px) {
-  .compass-open .pick-chip { bottom: calc(184px + env(safe-area-inset-bottom, 0px)); }
+  .compass-open .pick-chip { bottom: calc(230px + env(safe-area-inset-bottom, 0px)); }
 }
 
 /* the phone's star is centre-stage; the desktop base above puts it in
@@ -3785,8 +3832,27 @@ label.panel-export {
   .kb-open .notebook .book-page-right { padding-top: 4px; }
 }
 
-/* a spoken line folds into even halves — never one character left behind */
-.bubble-line { text-wrap: balance; }
+/* one box for the whole conversation: it never changes size or place while
+   somebody is talking. It holds 24 characters of 13px, or as many whole ones
+   as a narrower phone has room for, so a full line meets both margins */
+.bubble-line { text-wrap: wrap; }
+.city-bubble--docked {
+  --say: 312px;
+  box-sizing: border-box;
+  width: calc(var(--say) + 30px); /* 14 of padding and the border, each side */
+  min-width: 0;
+  max-width: none;
+  left: round(down, calc(50% - var(--say) / 2 - 15px), 1px);
+  transform: none;
+  animation-name: bubble-rise;
+}
+@media (max-width: 375px) { .city-bubble--docked { --say: 299px; } }
+@media (max-width: 362px) { .city-bubble--docked { --say: 286px; } }
+@media (max-width: 340px) { .city-bubble--docked { --say: 260px; } }
+@keyframes bubble-rise {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
 
 /* the shelves slide under the heading's rule and the counter's edge,
    not into a cut in mid-air */

@@ -13,6 +13,7 @@ import { SPRITE_WORLD_H, spriteHeight } from "../lib/city/sprites/data";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
+import { approachFocus, approachWalk, FOCUS_VIEW, OVERTURE_MS, MEET_GAP, PHASE_PER_UNIT, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
 import { creaturesFor, poseAt } from "../lib/city/residents";
 import type { Creature, CreatureExtras } from "../lib/city/residents";
 import { CELL } from "../lib/city/plan";
@@ -61,9 +62,10 @@ const YAW_DETENT = Math.PI / 4;
 const VIEW_STOPS = [64, 42.9, 28.6, 21.4, 14.3, 10.7, 7.1];
 const VIEW_DEFAULT = VIEW_STOPS[2];
 /** where the opening sets you down, from the newest month's corner: on its
- *  south kerb. You stroll west while the crane comes down (about `walk`),
- *  and meet the guide at `x`, between the phone booth and the food cart */
-const OVERTURE_STREET = { x: 12.6, z: 20.4, walk: 6.2 };
+ *  south kerb, between the phone booth and the food cart */
+const OVERTURE_STREET = { x: 12.6, z: 20.4 };
+/** crossing a street to somebody: brisk, but with both feet on the ground */
+const YOUR_SPEED = 2;
 const VIEW_MIN = VIEW_STOPS[VIEW_STOPS.length - 1];
 
 const QUANT_FRAG = `
@@ -83,6 +85,9 @@ uniform float uFog;
 uniform float uTime;
 uniform float uMoon;  // real lunar phase 0..1 (0 = new, 0.5 = full)
 uniform float uLevel; // constellations lit, one per level, never dark
+uniform float uMode;  // 0 the city, 1 the sky behind it
+uniform vec4 uLens;   // picture to screen: scale, then offset
+uniform vec2 uGrid;   // keeps the dither nailed to the ground as it slides
 uniform vec2 uSky;    // owned sky: x sister planet, y periodic comet
 
 float bayer(vec2 p) {
@@ -104,7 +109,8 @@ float hash21(vec2 p) {
 }
 
 void main() {
-  vec4 src = texture2D(uScene, vUv);
+  vec2 suv = vUv * uLens.xy + uLens.zw; // where on the SCREEN this pixel lands
+  vec4 src = uMode > 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : texture2D(uScene, vUv);
   vec3 c = src.rgb;
   // alpha-tag channel: hand-drawn pixels carry their palette index in
   // alpha ((i+0.5)/32, i 0..9 grey, 10..19 the amber ramp) and skip the
@@ -115,8 +121,8 @@ void main() {
       // stone: buildings pick their ink too, but sea fog still takes the
       // far ones and the hour still lifts them
       float lv = float(ti - 20);
-      float bandS = smoothstep(0.38, 0.6, vUv.y) * (1.0 - smoothstep(0.62, 0.88, vUv.y));
-      lv = mix(lv, max(lv, 5.0), uFog * bandS * 0.85) + uFog * bandS * bayer(floor(vUv * uRes));
+      float bandS = smoothstep(0.38, 0.6, suv.y) * (1.0 - smoothstep(0.62, 0.88, suv.y));
+      lv = mix(lv, max(lv, 5.0), uFog * bandS * 0.85) + uFog * bandS * bayer(floor(vUv * uRes) + uGrid);
       int si = int(clamp(floor(lv + 0.5), 0.0, 9.0));
       vec3 st = uStone[0];
       for (int i = 0; i < 10; i++) { if (i == si) st = uStone[i]; }
@@ -136,6 +142,8 @@ void main() {
     return;
   }
   if (lum < 0.035) {
+    // nothing here but space: left clear, the sky is laid in behind
+    if (uMode < 0.5) { gl_FragColor = vec4(0.0); return; }
     // deep space — composed in virtual-pixel space so it stays chunky
     vec2 vp = floor(vUv * uRes);
     vec2 skyRes = uRes * (uSkyH / uRes.y);
@@ -146,7 +154,7 @@ void main() {
 
     // the galaxy: a rich diagonal river of dust and stars, flowing
     vec2 gdir = normalize(vec2(0.42, 1.0));
-    float gd = abs(dot(vUv - vec2(0.5, 0.62), gdir));
+    float gd = abs(dot(suv - vec2(0.5, 0.62), gdir));
     float gband = smoothstep(0.34, 0.0, gd);
     vec2 cell = floor((vp + gdir * uTime * 2.2) / 3.0);
     float gn = hash21(cell) * 0.6 + hash21(cell + 31.0) * 0.4;
@@ -168,7 +176,7 @@ void main() {
     }
 
     // a far gas giant, top left — it rotates
-    vec2 pd = (vUv - vec2(0.16, 0.78)) * skyRes;
+    vec2 pd = (suv - vec2(0.16, 0.78)) * skyRes;
     float pdist = length(pd);
     float ring = abs(length(pd / vec2(1.0, 0.42)) - 9.5);
     if (ring < 1.3 && pdist > 4.6) lum = 0.5 - ring * 0.18;
@@ -190,7 +198,7 @@ void main() {
       vec2 a = vec2(0.15 + hash21(vec2(cyc, 1.0)) * 0.7, 0.95);
       vec2 dir2 = normalize(vec2(0.55, -1.0));
       vec2 head = a + dir2 * (ct / 0.9) * 0.5;
-      vec2 rel = (vUv - head) * skyRes;
+      vec2 rel = (suv - head) * skyRes;
       float along = dot(rel, -dir2);
       float off = abs(dot(rel, vec2(-dir2.y, dir2.x)));
       if (off < 0.8 && along > 0.0 && along < 7.0) {
@@ -205,7 +213,7 @@ void main() {
       vec2 a2 = vec2(0.9 - hash21(vec2(cyc2, 2.0)) * 0.65, 0.92);
       vec2 dir3 = normalize(vec2(-0.5, -1.0));
       vec2 head2 = a2 + dir3 * (ct2 / 0.8) * 0.42;
-      vec2 rel2 = (vUv - head2) * skyRes;
+      vec2 rel2 = (suv - head2) * skyRes;
       float along2 = dot(rel2, -dir3);
       float off2 = abs(dot(rel2, vec2(-dir3.y, dir3.x)));
       if (off2 < 0.7 && along2 > 0.0 && along2 < 5.5) {
@@ -224,7 +232,7 @@ void main() {
       for (int si = 0; si < 5; si++) {
         float fs = float(si);
         vec2 off4 = (vec2(hash21(vec2(fi * 7.0 + fs, 3.0)), hash21(vec2(fs, fi * 11.0 + 5.0))) - 0.5) * 0.07;
-        vec2 dpx = (vUv - (cc + off4)) * skyRes;
+        vec2 dpx = (suv - (cc + off4)) * skyRes;
         float ax = abs(dpx.x);
         float ay = abs(dpx.y);
         if (ax < 0.9 && ay < 0.9) lum = max(lum, 0.9);
@@ -234,7 +242,7 @@ void main() {
 
     // a bought neighbour: pale banded disc, no ring, minding its own orbit
     if (uSky.x > 0.5) {
-      vec2 sd = (vUv - vec2(0.60, 0.93)) * skyRes;
+      vec2 sd = (suv - vec2(0.60, 0.93)) * skyRes;
       float sdist = length(sd);
       if (sdist < 4.2) {
         float slat = sd.y / 4.2;
@@ -252,7 +260,7 @@ void main() {
         vec2 a3 = vec2(-0.05, 0.55 + hash21(vec2(cyc3, 9.0)) * 0.35);
         vec2 pos3 = mix(a3, vec2(1.05, a3.y + 0.25), cp);
         pos3.y += sin(cp * 3.14159) * 0.06;
-        vec2 rel3 = (vUv - pos3) * skyRes;
+        vec2 rel3 = (suv - pos3) * skyRes;
         vec2 tdir = normalize(vec2(1.0, 0.22));
         float along3 = dot(rel3, -tdir);
         float off5 = abs(dot(rel3, vec2(-tdir.y, tdir.x)));
@@ -265,7 +273,7 @@ void main() {
 
     // the moon, in tonight's real phase — drawn last, it owns its pixels
     {
-      vec2 mdp = (vUv - vec2(0.84, 0.84)) * skyRes;
+      vec2 mdp = (suv - vec2(0.84, 0.84)) * skyRes;
       float mdist = length(mdp);
       if (mdist < 6.0) {
         float nx = mdp.x / 6.0;
@@ -281,14 +289,42 @@ void main() {
     }
   }
   // sea fog: the far blocks half-dissolve into a pale band
-  float band = smoothstep(0.38, 0.6, vUv.y) * (1.0 - smoothstep(0.62, 0.88, vUv.y));
+  float band = smoothstep(0.38, 0.6, suv.y) * (1.0 - smoothstep(0.62, 0.88, suv.y));
   lum = mix(lum, max(lum, 0.17), uFog * band);
-  float d = bayer(floor(vUv * uRes)) * (1.0 / float(STEPS));
+  float d = bayer(floor(vUv * uRes) + uGrid) * (1.0 / float(STEPS));
   float t = clamp(pow(lum, 0.6) + d, 0.0, 0.999);
   int idx = int(t * float(STEPS));
   vec3 outc = uPal[0];
   for (int i = 0; i < STEPS; i++) { if (i == idx) outc = uPal[i]; }
   gl_FragColor = vec4(outc, 1.0);
+}
+`;
+
+/**
+ * The last step: lay the city over the sky, at whole device pixels when the
+ * camera rests and between them when it moves. The pictures are drawn on a
+ * pixel grid that never leaves the ground; only this step slides and scales,
+ * so a pan is smooth and a push in does not redraw every edge on the way.
+ */
+const LENS_FRAG = `
+precision highp float;
+uniform sampler2D uCity;
+uniform sampler2D uSkyTex;
+uniform vec2 uCityRes;
+uniform vec2 uSkyRes;
+uniform vec2 uOut;     // device pixels
+uniform vec2 uCentre;  // the city pixel at the middle of the screen
+uniform float uScale;  // device pixels to a city pixel
+uniform float uUnit;   // device pixels to a sky pixel
+varying vec2 vUv;
+void main() {
+  vec2 at = vUv * uOut;
+  vec2 t = uCentre + (at - uOut * 0.5) / uScale - 0.5;
+  // hard-edged pixels, blended only across the one device pixel they share
+  vec2 f = clamp((fract(t) - 0.5) * max(uScale, 1.0) + 0.5, 0.0, 1.0);
+  vec4 c = texture2D(uCity, (floor(t) + f + 0.5) / uCityRes);
+  vec3 sky = texture2D(uSkyTex, (floor(at / uUnit) + 0.5) / uSkyRes).rgb;
+  gl_FragColor = vec4(c.rgb + sky * (1.0 - c.a), 1.0);
 }
 `;
 
@@ -330,6 +366,7 @@ varying vec3 vTint;
 varying vec3 vInfo;
 uniform float uFloorH;
 uniform float uSkin;
+uniform vec2 uGrid; // the picture's place on the ground's pixel grid, mod 4
 uniform float uTime;
 uniform float uWx;
 
@@ -365,7 +402,7 @@ void main() {
     // what a street lamp does to the ground: a pool, thinning at its rim
     if (!top) discard;
     float r = length(vLocal.xz) / (vSize.x * 0.5);
-    float weave = mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0);
+    float weave = mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y) + uGrid.x + uGrid.y, 2.0);
     if (r > 1.0 || (r > 0.62 && weave < 0.5)) discard;
     gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + (r < 0.34 ? 6.0 : 5.0) + 0.5) / 32.0);
     return;
@@ -688,6 +725,12 @@ type Handles = {
   scene: THREE.Scene;
   camera: THREE.OrthographicCamera;
   rt: THREE.WebGLRenderTarget;
+  /** what the scene is drawn through: the view plus a margin, on the pixel grid */
+  eye: THREE.OrthographicCamera;
+  cityRt: THREE.WebGLRenderTarget;
+  skyRt: THREE.WebGLRenderTarget;
+  lensScene: THREE.Scene;
+  lensMat: THREE.ShaderMaterial;
   quantScene: THREE.Scene;
   quantCam: THREE.OrthographicCamera;
   quantMat: THREE.ShaderMaterial;
@@ -771,7 +814,7 @@ void main() {
   // past the widest stop a whole pixel would leave a tree taller than the
   // towers: out there sprites shrink too, by clean halves and thirds
   float k = kf < 0.4 ? 1.0 / floor(1.0 / max(kf, 0.05) + 0.5)
-    : uSnap > 0.5 ? max(1.0, floor(kf + 0.5)) : kf;
+    : max(1.0, uSnap > 0.5 ? floor(kf + 0.5) : kf); // same floor both ways: no pop as a zoom starts
   vec2 corner = vec2(position.x + 0.5, position.y);
   vec2 sz = aRect.zw * k;
   vec2 p = pix + vec2((corner.x - 0.5) * sz.x, corner.y * sz.y);
@@ -842,6 +885,7 @@ export function City3D({
   encounterApproach,
   overture,
   overtureGo,
+  overtureFocus,
   wonder,
   ornaments,
   onEncounterMeet,
@@ -887,6 +931,8 @@ export function City3D({
   /** open on a far overview and glide down to street level (~5s) */
   overture?: boolean;
   overtureGo?: boolean;
+  /** close right in on you (the guided opening) or stop at street height */
+  overtureFocus?: boolean;
   wonder?: boolean;
   /** street ornaments standing in the city: sprite id + world spot */
   ornaments?: { id: string; x: number; z: number }[];
@@ -1099,23 +1145,28 @@ export function City3D({
     // stood instead of hurrying back to where time says they should be.
     const shifts = shiftRef.current;
     const poses = h.creatures.map((c) => poseAt(c, pl, t + (shifts.get(c.key) ?? 0)));
-    // the ceremony's opening mark: your ring anchors to the city's
-    // centre the first frame the cast exists — the crane lands on you
-    if (centreAnchorRef.current) {
-      const you0 = h.creatures.find((cc) => cc.kind === "you");
-      if (you0) {
-        centreAnchorRef.current = false;
-        // the ceremony lands on the newest month's front street: the camera
-        // looks from the south-east, so there is only sea before you and no
-        // tower can stand in the way. The guide comes along the same street.
-        const front = pl.blocks[pl.blocks.length - 1];
-        const tx = front.x + OVERTURE_STREET.x + OVERTURE_STREET.walk;
-        const tz = front.z + OVERTURE_STREET.z;
+    // the opening: you are on the newest month's front street — the camera
+    // looks from the south-east, so there is only sea before you and no tower
+    // can stand in the way. You stroll into frame on cue; once the camera
+    // rests, your own round picks up from that very spot.
+    const stop = overtureStopRef.current;
+    if (stop) {
+      const yi = h.creatures.findIndex((cc) => cc.kind === "you");
+      const tw = overtureTweenRef.current;
+      // held a moment past the end, until whatever comes next takes over:
+      // the round resuming for three frames was a stride out of nowhere
+      if (yi >= 0 && (overtureHoldRef.current || tw?.sweep || now < overtureEndRef.current + 250)) {
+        const left = overtureHoldRef.current ? Infinity : (overtureEndRef.current - now) / 1000;
+        poses[yi] = { ...heroAt(left, stop, camYaw), y: 0 };
+        overtureHeroRef.current = { x: poses[yi].x, z: poses[yi].z };
+      } else if (yi >= 0) {
+        overtureStopRef.current = null;
+        const you0 = h.creatures[yi];
         let bestS = 0;
         let bestD = Infinity;
         for (let s2 = 0; s2 < 130; s2 += 0.25) {
           const p = poseAt(you0, pl, t + s2);
-          const d = (p.x - tx) ** 2 + (p.z - tz) ** 2;
+          const d = (p.x - stop.x) ** 2 + (p.z - stop.z) ** 2;
           if (d < bestD) {
             bestD = d;
             bestS = s2;
@@ -1123,12 +1174,8 @@ export function City3D({
         }
         shiftRef.current.set(you0.key, bestS);
         const p0 = poseAt(you0, pl, t + bestS);
-        // the leftover ride is small (a ring already runs these streets)
-        offsetRef.current.set(you0.key, { x: tx - p0.x, z: tz - p0.z });
-        // the wide shot holds the whole city; the crane drifts to you on
-        // its way down and arrives with you in frame — no pan afterwards
-        overturePanRef.current = { x: tx - OVERTURE_STREET.walk - centerRef.current.x, z: tz - centerRef.current.z };
-        panTargetRef.current = null;
+        offsetRef.current.set(you0.key, { x: stop.x - p0.x, z: stop.z - p0.z });
+        poses[yi] = { ...p0, x: stop.x, z: stop.z };
       }
     }
     const offs = offsetRef.current;
@@ -1139,8 +1186,11 @@ export function City3D({
       h.creatures.forEach((c, i) => {
         const o = offs.get(c.key);
         if (!o) return;
-        o.x *= decay;
-        o.z *= decay;
+        // shed only while walking: somebody standing still must stand still
+        if (poses[i].moving) {
+          o.x *= decay;
+          o.z *= decay;
+        }
         if (o.x * o.x + o.z * o.z < 0.01) {
           offs.delete(c.key);
           return;
@@ -1193,16 +1243,17 @@ export function City3D({
       if (yIdx0 >= 0) {
         if (!wonderPosRef.current) {
           const yp0 = poses[yIdx0];
+          wonderT0Ref.current = t;
           wonderPosRef.current = { x: yp0.x, z: yp0.z };
           panTargetRef.current = {
             x: yp0.x - centerRef.current.x,
             z: yp0.z - centerRef.current.z,
           };
-          overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_STOPS[4], dur: 1100 };
+          if (Math.abs(viewRef.current - VIEW_STOPS[4]) > 0.1)
+            overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_STOPS[4], dur: 1100 };
         }
         const wp = wonderPosRef.current;
-        const seq = Math.floor((t % 3.0) / 0.75); // front, left, front, right
-        const off = seq === 1 ? -1.35 : seq === 3 ? 1.35 : 0;
+        const off = wonderLook(Math.max(0, t - wonderT0Ref.current));
         poses[yIdx0] = { ...poses[yIdx0], x: wp.x, z: wp.z, facing: camYaw + off, moving: false, phase: 0 };
       }
     }
@@ -1225,19 +1276,19 @@ export function City3D({
       if (yIdx >= 0) {
         if (enc.phase === "walk" && tIdx >= 0 && enc.approach) {
           // the guide crosses the street to YOU — you stand and watch.
-          // He aims at your LEFT side, not at you: stopping on the walk
-          // line put him behind your sprite and the speaker disappeared
-          const gap = 1.0;
+          // Straight along the paving, and he stops a clear width short:
+          // angling round to your side took him through the bench and
+          // left him standing in the planter
           const wp = wonderPosRef.current;
           const yp = wp ? { ...poses[yIdx], x: wp.x, z: wp.z } : poses[yIdx];
           const sideYaw = settledYawRef.current;
           const side = {
-            x: yp.x + -Math.cos(sideYaw) * 1.3,
-            z: yp.z + Math.sin(sideYaw) * 1.3,
+            x: yp.x + ((-Math.sin(sideYaw) - Math.cos(sideYaw)) / Math.SQRT2) * MEET_GAP,
+            z: yp.z + ((-Math.cos(sideYaw) + Math.sin(sideYaw)) / Math.SQRT2) * MEET_GAP,
           };
           enc.you = { x: yp.x, z: yp.z };
           const d0 = Math.hypot(enc.target.x - side.x, enc.target.z - side.z);
-          if (d0 <= gap + 0.05) {
+          if (d0 < 0.01) {
             enc.phase = "meet";
             enc.meetAt = { ...enc.you };
             if (!enc.notified) {
@@ -1246,15 +1297,15 @@ export function City3D({
               onMeetRef.current({ key: tc.key, kind: tc.kind, seed: tc.seed });
             }
           } else {
-            const mv = step(enc.target, side, 2.2);
+            const mv = step(enc.target, side, enc.speed);
             enc.target = { x: mv.x, z: mv.z };
-            poses[tIdx] = { x: mv.x, y: poses[tIdx].y, z: mv.z, facing: mv.facing, moving: true, phase: t * 6.5 };
+            poses[tIdx] = { x: mv.x, y: poses[tIdx].y, z: mv.z, facing: mv.facing, moving: true, phase: phaseToGo(Math.hypot(mv.x - side.x, mv.z - side.z)) };
           }
-          const nearNow = Math.hypot(enc.target.x - yp.x, enc.target.z - yp.z) < 3.2;
           poses[yIdx] = {
             ...yp,
-            // the turn is the beat: face the lens until they're close
-            facing: nearNow
+            // the turn is the beat: somebody called, so you look round
+            // as the camera does
+            facing: enc.blend > 0.35
               ? Math.atan2(enc.target.x - yp.x, enc.target.z - yp.z)
               : settledYawRef.current,
             moving: false,
@@ -1276,11 +1327,11 @@ export function City3D({
                     z: enc.target.z - (dz0 / d0) * gap,
                   };
           }
-          const mv = step(enc.you, enc.stopAt, 2.4);
+          const mv = step(enc.you, enc.stopAt, YOUR_SPEED);
           enc.you = { x: mv.x, z: mv.z };
           const arrived =
             mv.done || Math.hypot(enc.target.x - mv.x, enc.target.z - mv.z) <= gap + 0.05;
-          poses[yIdx] = { x: mv.x, y: 0, z: mv.z, facing: mv.facing, moving: !arrived, phase: t * 6.5 };
+          poses[yIdx] = { x: mv.x, y: 0, z: mv.z, facing: mv.facing, moving: !arrived, phase: t * YOUR_SPEED * PHASE_PER_UNIT };
           if (arrived) {
             enc.phase = "meet";
             enc.meetAt = { ...enc.you };
@@ -1353,9 +1404,8 @@ export function City3D({
             ...home,
             x: lx,
             z: lz,
-            facing: k > 0.96 ? home.facing : Math.atan2(home.x - lx, home.z - lz),
-            moving: k < 1,
-            phase: t * 6.5,
+            facing: Math.hypot(home.x - lx, home.z - lz) < 0.05 ? home.facing : Math.atan2(home.x - lx, home.z - lz),
+            moving: home.moving || Math.hypot(home.x - lx, home.z - lz) > 0.05,
           };
           if (k >= 1 && enc.blend <= 0.01) encRef.current = null;
         }
@@ -1371,12 +1421,13 @@ export function City3D({
             ...sched,
             x: enc.target.x + (sched.x - enc.target.x) * e2,
             z: enc.target.z + (sched.z - enc.target.z) * e2,
-            facing: k > 0.96 ? sched.facing : Math.atan2(sched.x - enc.target.x, sched.z - enc.target.z),
-            moving: k < 1,
-            phase: t * 6.5,
+            facing: Math.hypot(sched.x - enc.target.x, sched.z - enc.target.z) < 0.05 || k > 0.96 ? sched.facing : Math.atan2(sched.x - enc.target.x, sched.z - enc.target.z),
+            moving: sched.moving || (k < 0.96 && Math.hypot(sched.x - enc.target.x, sched.z - enc.target.z) > 0.05),
           };
-        } else {
-          // the interlocutor stops and gives you their attention
+        } else if (!(enc.phase === "walk" && enc.approach)) {
+          // the interlocutor stops and gives you their attention — but not
+          // the guide on the way over: this used to replace the walk with a
+          // standing pose every single frame, and Ash slid down the street
           poses[tIdx] = {
             x: enc.target.x,
             y: poses[tIdx].y,
@@ -1454,9 +1505,9 @@ export function City3D({
       // wardrobe variety: each resident keeps one of twelve looks for life
       const look2 = c.kind === "person" ? `npc${c.seed % CITIZENS.length}` : c.kind;
       const encScale =
-        enc && (c.kind === "you" || c.key === enc.key) ? 1 + 0.7 * enc.blend : 1;
+        enc && !enc.approach && (c.kind === "you" || c.key === enc.key) ? 1 + 0.7 * enc.blend : 1;
       // two people talking are the scene: no tower may stand in front of them
-      const front = encScale > 1 ? 2 : 0;
+      const front = enc && enc.blend > 0 && (c.kind === "you" || c.key === enc.key) ? 2 : 0;
       let sname = `${look2}_${dir}_${frame}`;
       // standing people facing you blink now and then
       if (
@@ -1487,7 +1538,7 @@ export function City3D({
       if (em && em.key === c.key && now < em.until) {
         place(em.icon, p.x, p.y + SPRITE_WORLD_H[c.kind] * encScale + 0.15, p.z, spriteHeight(em.icon), 0, front);
       }
-      if (enc && enc.phase === "walk" && c.key === enc.key) {
+      if (enc && enc.phase === "walk" && c.key === enc.key && !(em && em.key === c.key && now < em.until)) {
         place("emote_notice", p.x, p.y + SPRITE_WORLD_H[c.kind] * encScale + 0.15, p.z, spriteHeight("emote_notice"), 0, front);
       }
       const q = stateRef.current.quest;
@@ -1536,6 +1587,27 @@ export function City3D({
     }
     const seeds = weatherSeedsRef.current;
     const t = now / 1000;
+    // Zooming in must not make the weather fall faster: a drop keeps its size
+    // and its pace on SCREEN, so everything about it is measured in views.
+    // The clock is summed frame by frame — rescaling a running total would
+    // send every flake jumping each time the camera moves.
+    const cam = h.camera;
+    const u = (cam.top - cam.bottom) / VIEW_DEFAULT;
+    const fall = weatherFallRef.current;
+    const dtW = Math.max(0, Math.min(0.1, t - fall.t));
+    fall.t = t;
+    // on a scripted move the snow rides with the lens; otherwise it belongs
+    // to the street and the street slides under it
+    const ride = overtureHoldRef.current || Boolean(overtureTweenRef.current?.sweep);
+    if (fall.seen && !ride) {
+      fall.x += (viewCenterRef.current.x - fall.cx) / u;
+      fall.z += (viewCenterRef.current.z - fall.cz) / u;
+    }
+    fall.seen = true;
+    fall.cx = viewCenterRef.current.x;
+    fall.cz = viewCenterRef.current.z;
+    fall.rain += dtW * 11;
+    fall.snow += dtW * 1.3;
     const H = 15;
     const m = new THREE.Matrix4();
     // Weather falls around the camera, not over the whole city. Spread over
@@ -1543,32 +1615,30 @@ export function City3D({
     // in is six drops an island — and because the seeds never change, the
     // few islands that won the draw rain forever while their neighbours stay
     // dry. So: a window sized to the view, centred on where the camera looks.
-    // Each drop keeps a fixed world column and wraps at the window's edge,
-    // so panning slides the window across the rain rather than the rain
-    // across the ground.
-    const cam = h.camera;
-    const viewW = cam.right - cam.left;
-    const viewD = (cam.top - cam.bottom) / Math.sin(ELEVATION);
+    // Each drop keeps its column and wraps at the window's edge, so panning
+    // slides the window across the rain, not the rain across the ground.
+    const viewW = (cam.right - cam.left) / u;
+    const viewD = VIEW_DEFAULT / Math.sin(ELEVATION);
     const side = Math.min(90, Math.max(36, Math.hypot(viewW, viewD) * 1.05));
-    const half = side / 2;
-    const x0 = viewCenterRef.current.x - half;
-    const z0 = viewCenterRef.current.z - half;
-    const wrap = (v: number, lo: number) => lo + ((((v - lo) % side) + side) % side);
+    const wrap = (v: number) => (((v % side) + side) % side) - side / 2;
+    const { x: ox, z: oz } = fall;
+    const cx = viewCenterRef.current.x;
+    const cz = viewCenterRef.current.z;
     for (let i = 0; i < WEATHER_N; i += 1) {
       const sx = seeds[i * 3] * 1024;
       const sz = seeds[i * 3 + 1] * 1024;
       const ph = seeds[i * 3 + 2];
       if (w === "rain") {
-        const y = H - ((t * 11 + ph * H * 5) % H);
-        m.makeScale(0.05, 0.62, 0.05); // one pixel wide, eight long
-        m.setPosition(wrap(sx + y * 0.06, x0), y, wrap(sz, z0));
+        const y = H - ((fall.rain + ph * H * 5) % H);
+        m.makeScale(0.05 * u, 0.62 * u, 0.05 * u); // one pixel wide, eight long
+        m.setPosition(cx + wrap(sx + y * 0.06 - ox) * u, y * u, cz + wrap(sz - oz) * u);
       } else {
-        const y = H - ((t * 1.3 + ph * H * 2) % H);
-        m.makeScale(0.09, 0.09, 0.09);
+        const y = H - ((fall.snow + ph * H * 2) % H);
+        m.makeScale(0.09 * u, 0.09 * u, 0.09 * u);
         m.setPosition(
-          wrap(sx + Math.sin(t * 0.8 + ph * 6.28) * 0.6, x0),
-          y,
-          wrap(sz + Math.cos(t * 0.6 + ph * 6.28) * 0.6, z0),
+          cx + wrap(sx + Math.sin(t * 0.8 + ph * 6.28) * 0.6 - ox) * u,
+          y * u,
+          cz + wrap(sz + Math.cos(t * 0.6 + ph * 6.28) * 0.6 - oz) * u,
         );
       }
       h.weatherMesh.setMatrixAt(i, m);
@@ -1638,17 +1708,12 @@ export function City3D({
         applyWeather(0);
       }
 
-      // sizing: integer pixel scale in device pixels, exact letterbox
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // sizing: a drawn pixel is a whole number of the screen's own. On a 3x
+      // phone that needs the real density — at 2x it came out four and a half
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
       const dw = Math.max(1, Math.floor(canvas.clientWidth * dpr));
       const dh = Math.max(1, Math.floor(canvas.clientHeight * dpr));
-      const S = Math.max(2, Math.floor(dh / VIRTUAL_H));
-      const vw = Math.max(1, Math.floor(dw / S));
-      const vh = Math.max(1, Math.floor(dh / S));
-      if (h.rt.width !== vw || h.rt.height !== vh) {
-        h.rt.setSize(vw, vh);
-        (h.quantMat.uniforms.uRes.value as THREE.Vector2).set(vw, vh);
-      }
+      const S = Math.max(2, Math.floor(dh / VIRTUAL_H + 0.15));
       const rendererSize = new THREE.Vector2();
       h.renderer.getSize(rendererSize);
       if (rendererSize.x !== dw || rendererSize.y !== dh) {
@@ -1659,14 +1724,31 @@ export function City3D({
       // decoupled from city size (an endless city must not shrink its cast)
       const writing = stateRef.current.writeMode;
       const overTw = overtureTweenRef.current;
-      if (overTw) {
-        const p = Math.min(1, (performance.now() - overTw.t0) / overTw.dur);
+      const viewBefore = viewRef.current;
+      if (overtureHoldRef.current && overtureFromRef.current) {
+        panRef.current.x = overtureFromRef.current.x - centerRef.current.x;
+        panRef.current.z = overtureFromRef.current.z - centerRef.current.z;
+      }
+      // the frame's own clock, not the moment this line happens to run
+      const twP = overTw ? Math.min(1, Math.max(0, now - overTw.t0) / overTw.dur) : 0;
+      const mark = overtureStopRef.current;
+      if (overTw?.sweep && overtureFromRef.current && mark) {
+        const p = twP;
+        // it settles on your mark and you walk the last steps into the shot:
+        // chasing you instead, it stopped dead the moment you did
+        const shot = prefersReducedMotion()
+          ? { ...mark, view: overTw.to }
+          : overtureShot(p, overtureFromRef.current, mark);
+        panRef.current.x = shot.x - centerRef.current.x;
+        panRef.current.z = shot.z - centerRef.current.z;
+        const wide = overTw.to / FOCUS_VIEW; // a tour-less visit stops further out
+        viewRef.current = Math.max(shot.view, FOCUS_VIEW * wide);
+        if (p >= 1) overtureTweenRef.current = null;
+        animating = true;
+      } else if (overTw) {
+        const p = twP;
         const eased = p < 0.5 ? 2 * p * p : 1 - ((2 - 2 * p) ** 2) / 2;
         viewRef.current = overTw.from + (overTw.to - overTw.from) * eased;
-        if (overTw.crane && overturePanRef.current) {
-          panRef.current.x = overturePanRef.current.x * eased;
-          panRef.current.z = overturePanRef.current.z * eased;
-        }
         if (p >= 1) overtureTweenRef.current = null;
         animating = true;
       } else if (viewGoalRef.current !== null) {
@@ -1678,9 +1760,28 @@ export function City3D({
         }
         animating = true;
       }
+      const zooming = Math.abs(viewRef.current - viewBefore) > 1e-4;
       // writing is a close-up of one building, never a city-wide letterbox
       const view = writing ? 15 : viewRef.current;
-      const aspect = vw / vh;
+      const aspect = dw / dh;
+      // a scripted zoom is drawn once, at the finer end's density, and the
+      // lens does the moving; a free zoom redraws, as before
+      const span = overTw
+        ? { near: Math.min(overTw.from, overTw.to), far: Math.max(overTw.from, overTw.to) }
+        : overtureHoldRef.current
+          ? { near: overtureNearRef.current, far: SWEEP_VIEW }
+          : null;
+      const lens = writing ? null : span;
+      const near = lens ? lens.near : view;
+      const room = lens ? Math.max(lens.far, view) / near : 1;
+      const density = dh / S / near; // drawn pixels to a world unit
+      const even = (n: number) => Math.ceil(n / 2) * 2 + 2; // and one to spare all round
+      const vw = even((dw / S) * room);
+      const vh = even((dh / S) * room);
+      if (h.rt.width !== vw || h.rt.height !== vh) {
+        h.rt.setSize(vw, vh);
+        h.cityRt.setSize(vw, vh);
+      }
       h.camera.left = (-view * aspect) / 2;
       h.camera.right = (view * aspect) / 2;
       h.camera.top = view / 2 + view * 0.14;
@@ -1692,16 +1793,23 @@ export function City3D({
       // writing mode always outranks the street
       const encC = encRef.current;
       if (encC && !writing) {
-        const goal = encC.phase === "meet" ? 1 : encC.phase === "walk" ? 0.35 : 0;
-        encC.blend += (goal - encC.blend) * Math.min(0.16, dt / 320);
+        // somebody walking up to you is the thing to watch: the camera turns
+        // to them and comes back with them
+        const goal = encC.phase === "meet" || (encC.phase === "walk" && encC.approach) ? 1 : encC.phase === "walk" ? 0.35 : 0;
+        // eased at both ends: the camera leans in, it does not lunge
+        const dtB = Math.min(0.1, dt / 1000);
+        const w0 = encC.approach ? 3.6 : 5.2;
+        encC.blendV += (w0 * w0 * (goal - encC.blend) - 2 * w0 * encC.blendV) * dtB;
+        encC.blend = Math.min(1, Math.max(0, encC.blend + encC.blendV * dtB));
         if (encC.blend > 0.005) {
           // the world keeps its size — only the camera drifts to frame
           // the pair; the two speakers themselves grow instead
           const anchor = encC.meetAt ?? encC.you;
-          const midX = (anchor.x + encC.target.x) / 2;
-          const midZ = (anchor.z + encC.target.z) / 2;
-          cx = cx + (midX - cx) * encC.blend;
-          cz = cz + (midZ - cz) * encC.blend;
+          const mid = encC.approach
+            ? approachFocus(encC.target, anchor)
+            : { x: (anchor.x + encC.target.x) / 2, z: (anchor.z + encC.target.z) / 2 };
+          cx = cx + (mid.x - cx) * encC.blend;
+          cz = cz + (mid.z - cz) * encC.blend;
           animating = true;
         }
       }
@@ -1715,28 +1823,48 @@ export function City3D({
       );
       h.camera.lookAt(cx, 0, cz);
       h.camera.updateProjectionMatrix();
+      h.camera.updateMatrixWorld(); // taps are read through this one; it is never rendered
       viewCenterRef.current.x = cx;
       viewCenterRef.current.z = cz;
 
-      // sub-pixel snap: cancel the fractional part of the camera centre in
-      // virtual-pixel space via the projection matrix (the camera itself
-      // never moves), so panning cannot shimmer the pixel grid. Skipped
-      // while the yaw glide or zoom ease is in flight.
-      if (
+      // draw on a pixel grid that is fixed to the ground: the eye stands on
+      // whole pixels and the leftover fraction goes to the lens, so nothing
+      // in the picture re-rounds itself while the camera slides
+      const steady =
         Math.abs(yawRef.current - yawTargetRef.current) < 1e-4 &&
-        viewGoalRef.current === null &&
-        (!encRef.current || encRef.current.blend < 0.01 || encRef.current.blend > 0.99)
-      ) {
-        h.camera.updateMatrixWorld();
-        const me = h.camera.matrixWorld.elements;
-        const wppX = (h.camera.right - h.camera.left) / vw;
-        const wppY = (h.camera.top - h.camera.bottom) / vh;
-        const px = (cx * me[0] + cz * me[2]) / wppX;
-        const py = (cx * me[4] + cz * me[6]) / wppY;
-        const fx = px - Math.floor(px);
-        const fy = py - Math.floor(py);
-        h.camera.projectionMatrix.elements[12] -= (fx * 2) / vw;
-        h.camera.projectionMatrix.elements[13] -= (fy * 2) / vh;
+        (lens !== null || (viewGoalRef.current === null && !zooming));
+      const eye = h.eye;
+      eye.position.copy(h.camera.position);
+      eye.quaternion.copy(h.camera.quaternion);
+      const lift = view * 0.14;
+      eye.left = -vw / 2 / density;
+      eye.right = vw / 2 / density;
+      eye.top = lift + vh / 2 / density;
+      eye.bottom = lift - vh / 2 / density;
+      eye.updateProjectionMatrix();
+      eye.updateMatrixWorld();
+      let fx = 0;
+      let fy = 0;
+      let gx = 0;
+      let gy = 0;
+      if (steady) {
+        const me = eye.matrixWorld.elements;
+        const px = (cx * me[0] + cz * me[2]) * density;
+        const py = (cx * me[4] + cz * me[6] + lift) * density;
+        fx = px - Math.floor(px);
+        fy = py - Math.floor(py);
+        eye.projectionMatrix.elements[12] += (fx * 2) / vw;
+        eye.projectionMatrix.elements[13] += (fy * 2) / vh;
+        eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
+        gx = (((Math.floor(px) - vw / 2) % 4) + 4) % 4;
+        gy = (((Math.floor(py) - vh / 2) % 4) + 4) % 4;
+      }
+      const scale = (S * near) / view; // device pixels to a drawn one
+      let midX = vw / 2 + fx;
+      let midY = vh / 2 + fy;
+      if (scale === S) {
+        midX = (Math.round(midX * S - dw / 2) + dw / 2) / S;
+        midY = (Math.round(midY * S - dh / 2) + dh / 2) / S;
       }
 
       // the city keeps local time: palette lifts toward a pale day and
@@ -1753,16 +1881,16 @@ export function City3D({
           if (h2 < 22) return 1.1 - ((h2 - 19) / 3) * 0.1;
           return 1.0;
         };
-        const lift = liftAt(hour);
-        if (Math.abs(lift - dayLiftRef.current) > 0.004) {
-          dayLiftRef.current = lift;
+        const daylight = liftAt(hour);
+        if (Math.abs(daylight - dayLiftRef.current) > 0.004) {
+          dayLiftRef.current = daylight;
           const colors = h.quantMat.uniforms.uPal.value as THREE.Color[];
           basePalRef.current.forEach((c, i2) => {
-            colors[i2].copy(c).multiplyScalar(i2 === 0 ? 1 : lift);
+            colors[i2].copy(c).multiplyScalar(i2 === 0 ? 1 : daylight);
           });
           const stone = h.quantMat.uniforms.uStone.value as THREE.Color[];
           STONE_INK.forEach((c, i2) => {
-            stone[i2].setStyle(c, THREE.LinearSRGBColorSpace).multiplyScalar(i2 === 9 ? 1 : lift);
+            stone[i2].setStyle(c, THREE.LinearSRGBColorSpace).multiplyScalar(i2 === 9 ? 1 : daylight);
           });
         }
       }
@@ -1772,9 +1900,8 @@ export function City3D({
       if (h.spriteMat) {
         const su = h.spriteMat.uniforms;
         (su.uRes.value as THREE.Vector2).set(vw, vh);
-        su.uPxY.value = vh / view;
-        const settled =
-          Math.abs(yawRef.current - yawTargetRef.current) < 1e-4 && viewGoalRef.current === null;
+        su.uPxY.value = density;
+        const settled = steady;
         su.uSnap.value = settled ? 1 : 0;
         if (settled) settledYawRef.current = yawRef.current;
         (su.uCamOff.value as THREE.Vector3)
@@ -1795,14 +1922,41 @@ export function City3D({
       // tonight's real moon — synodic month from the Jan 2000 new moon
       h.quantMat.uniforms.uMoon.value =
         (((now + performance.timeOrigin - 947182440000) % 2551442877) + 2551442877) % 2551442877 / 2551442877;
+      const qu = h.quantMat.uniforms;
+      (h.buildingMat!.uniforms.uGrid.value as THREE.Vector2).set(gx, gy);
       h.renderer.setRenderTarget(h.rt);
-      h.renderer.render(h.scene, h.camera);
-      h.renderer.setRenderTarget(null);
-      const ox = Math.floor((dw - vw * S) / 2);
-      const oy = Math.floor((dh - vh * S) / 2);
-      h.renderer.setViewport(ox, oy, vw * S, vh * S);
+      h.renderer.render(h.scene, eye);
+      // the sky hangs still behind the glass: drawn to the screen's measure
+      const kw = Math.ceil(dw / S);
+      const kh = Math.ceil(dh / S);
+      if (h.skyRt.width !== kw || h.skyRt.height !== kh) h.skyRt.setSize(kw, kh);
+      qu.uMode.value = 1;
+      (qu.uRes.value as THREE.Vector2).set(kw, kh);
+      (qu.uLens.value as THREE.Vector4).set(1, 1, 0, 0);
+      (qu.uGrid.value as THREE.Vector2).set(0, 0);
+      h.renderer.setRenderTarget(h.skyRt);
       h.renderer.render(h.quantScene, h.quantCam);
+      qu.uMode.value = 0;
+      (qu.uRes.value as THREE.Vector2).set(vw, vh);
+      (qu.uLens.value as THREE.Vector4).set(
+        (vw * scale) / dw,
+        (vh * scale) / dh,
+        0.5 - (midX * scale) / dw,
+        0.5 - (midY * scale) / dh,
+      );
+      (qu.uGrid.value as THREE.Vector2).set(gx, gy);
+      h.renderer.setRenderTarget(h.cityRt);
+      h.renderer.render(h.quantScene, h.quantCam);
+      const lu = h.lensMat.uniforms;
+      (lu.uCityRes.value as THREE.Vector2).set(vw, vh);
+      (lu.uSkyRes.value as THREE.Vector2).set(kw, kh);
+      (lu.uOut.value as THREE.Vector2).set(dw, dh);
+      (lu.uCentre.value as THREE.Vector2).set(midX, midY);
+      lu.uScale.value = scale;
+      lu.uUnit.value = S;
+      h.renderer.setRenderTarget(null);
       h.renderer.setViewport(0, 0, dw, dh);
+      h.renderer.render(h.lensScene, h.quantCam);
       return animating;
     },
     [applyInstances, applyCreatures, applyWeather],
@@ -1828,6 +1982,7 @@ export function City3D({
     meetAt: { x: number; z: number } | null;
     stopAt: { x: number; z: number } | null;
     blend: number;
+    blendV: number;
     notified: boolean;
     lastT: number;
     /* goodbye bookkeeping: when the stroll apart began, and from where */
@@ -1835,6 +1990,8 @@ export function City3D({
     leaveFrom: { x: number; z: number } | null;
     /** they walk to you instead of you to them */
     approach: boolean;
+    /** how fast they cross */
+    speed: number;
   } | null>(null);
   /* per-creature schedule shifts — the "walk on from here" memory */
   const shiftRef = useRef<Map<string, number>>(new Map());
@@ -1845,21 +2002,27 @@ export function City3D({
   const offsetPrevTRef = useRef(0);
   const approachRef = useRef(false);
   approachRef.current = Boolean(encounterApproach);
-  /* the overture: hold the overview while the veil is still up, then a
-     scripted 5s crane shot down to street level — the old exponential
-     ease spent itself behind the veil and nobody ever saw it */
+  /* the overture: hold still while the veil is up, then sweep the city and
+     close in on you (lib/city/overture) */
   const overtureDoneRef = useRef(false);
   const overtureHoldRef = useRef(false);
-  const centreAnchorRef = useRef(false);
-  const overtureTweenRef = useRef<{ t0: number; from: number; to: number; dur: number; crane?: boolean } | null>(null);
-  /** where the opening crane comes to rest, relative to the city's centre */
-  const overturePanRef = useRef<{ x: number; z: number } | null>(null);
+  /** when the opening's camera comes to rest, on the frame clock */
+  const overtureEndRef = useRef(0);
+  const overtureTweenRef = useRef<{ t0: number; from: number; to: number; dur: number; sweep?: boolean } | null>(null);
+  /** the opening's marks: where the sweep starts, where you stop, where you are */
+  /** how close the opening will end up, which decides how finely it is drawn */
+  const overtureNearRef = useRef(FOCUS_VIEW);
+  const overtureFromRef = useRef<{ x: number; z: number } | null>(null);
+  const overtureStopRef = useRef<{ x: number; z: number } | null>(null);
+  const overtureHeroRef = useRef<{ x: number; z: number } | null>(null);
+  const weatherFallRef = useRef({ t: 0, rain: 0, snow: 0, x: 0, z: 0, cx: 0, cz: 0, seen: false });
   /* the wonder beat: you stop, face the lens, look around — the camera
      steps in close, and your frozen spot is where the guide finds you */
   const wonderRef = useRef(false);
   wonderRef.current = Boolean(wonder);
   const ornamentsRef = useRef<{ id: string; x: number; z: number }[]>([]);
   ornamentsRef.current = ornaments ?? [];
+  const wonderT0Ref = useRef(0);
   const wonderPosRef = useRef<{ x: number; z: number } | null>(null);
   const wonderPrevRef = useRef(false);
   useEffect(() => {
@@ -1869,7 +2032,8 @@ export function City3D({
       wonderPosRef.current = null; // captured fresh on the next frame
       loopRef.current?.();
     }
-    if (!wonder && was) {
+    // somebody is walking over: the camera stays where it is until they leave
+    if (!wonder && was && !approachRef.current) {
       overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 900 };
       loopRef.current?.();
     }
@@ -1881,17 +2045,23 @@ export function City3D({
     if (!overtureDoneRef.current) {
       if (stateRef.current.plan.blocks.length === 0) return;
       overtureDoneRef.current = true;
-      viewRef.current = clampView(VIEW_STOPS[0] * 1.5);
+      const blocks = stateRef.current.plan.blocks;
+      const front = blocks[blocks.length - 1];
+      const stop = { x: front.x + OVERTURE_STREET.x, z: front.z + OVERTURE_STREET.z };
+      overtureStopRef.current = stop;
+      overtureHeroRef.current = stop;
+      overtureFromRef.current = sweepFrom(blocks, (b) => ({ x: b.x + 10.5, z: b.z + 9 }), stop);
+      viewRef.current = SWEEP_VIEW;
       viewGoalRef.current = null;
+      panTargetRef.current = null;
+      overtureNearRef.current = overtureFocus ? FOCUS_VIEW : VIEW_DEFAULT;
       overtureHoldRef.current = true;
-      // the crane shot lands at the city's centre — so should you.
-      // The cast may not exist yet: flag it, the loop captures it.
-      centreAnchorRef.current = true;
       loopRef.current?.();
     }
     if (overtureGo && overtureHoldRef.current) {
       overtureHoldRef.current = false;
-      overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 5000, crane: true };
+      overtureEndRef.current = performance.now() + OVERTURE_MS;
+      overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: overtureFocus ? FOCUS_VIEW : VIEW_DEFAULT, dur: OVERTURE_MS, sweep: true };
       loopRef.current?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1914,19 +2084,27 @@ export function City3D({
       const tOff = offsetRef.current.get(target.key);
       const tp0 = poseAt(target, stateRef.current.plan, now + (shiftRef.current.get(target.key) ?? 0));
       const tp = { ...tp0, x: tp0.x + (tOff?.x ?? 0), z: tp0.z + (tOff?.z ?? 0) };
-      const start = encRef.current?.you ?? (() => {
+      // you have been standing still, wondering: that spot, not where your
+      // round would have taken you by now
+      const start = (approachRef.current && wonderPosRef.current) || (encRef.current?.you ?? (() => {
         const yOff = offsetRef.current.get(you.key);
         const yp = poseAt(you, stateRef.current.plan, now + (shiftRef.current.get(you.key) ?? 0));
         return { x: yp.x + (yOff?.x ?? 0), z: yp.z + (yOff?.z ?? 0) };
-      })();
+      })());
+      let speed = 0;
       if (approachRef.current) {
         // the guide enters from the screen's upper-left and walks down
-        // for about five seconds — a visible arrival, not a teleport
+        // — a visible arrival, not a teleport
         const yaw = settledYawRef.current;
         const ulx = (-Math.sin(yaw) - Math.cos(yaw)) / Math.SQRT2;
         const ulz = (-Math.cos(yaw) + Math.sin(yaw)) / Math.SQRT2;
-        tp.x = start.x + ulx * 11;
-        tp.z = start.z + ulz * 11;
+        // from just past the edge of the picture, however wide that is
+        const cam = h.camera;
+        const walk = approachWalk((cam.right - cam.left) / 2);
+        const reach = walk.reach;
+        speed = walk.speed;
+        tp.x = start.x + ulx * reach;
+        tp.z = start.z + ulz * reach;
       }
       encRef.current = {
         key: encounterKey,
@@ -1936,14 +2114,19 @@ export function City3D({
         meetAt: null,
         stopAt: null,
         blend: encRef.current?.blend ?? 0,
+        blendV: 0,
         notified: false,
         lastT: now,
         leftAt: null,
         leaveFrom: null,
         approach: approachRef.current,
+        speed,
       };
     } else if (encRef.current && encRef.current.phase !== "leave") {
       encRef.current.phase = "leave";
+      // the guide has said goodbye: the shot opens back up to the street
+      if (encRef.current.approach && viewGoalRef.current === null)
+        overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 1800 };
     }
     loopRef.current?.();
   }, [encounterKey]);
@@ -1975,6 +2158,35 @@ export function City3D({
       depthBuffer: true,
     });
 
+    const cityRt = new THREE.WebGLRenderTarget(320, 270, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+    });
+    const skyRt = new THREE.WebGLRenderTarget(320, 270, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: false,
+    });
+    const lensMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uCity: { value: cityRt.texture },
+        uSkyTex: { value: skyRt.texture },
+        uCityRes: { value: new THREE.Vector2(320, 270) },
+        uSkyRes: { value: new THREE.Vector2(320, 270) },
+        uOut: { value: new THREE.Vector2(320, 270) },
+        uCentre: { value: new THREE.Vector2(160, 135) },
+        uScale: { value: 1 },
+        uUnit: { value: 1 },
+      },
+      vertexShader:
+        "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+      fragmentShader: LENS_FRAG,
+      depthTest: false,
+    });
+    const lensScene = new THREE.Scene();
+    lensScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), lensMat));
+
     const quantScene = new THREE.Scene();
     const quantCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const pal = ["#06070a", "#0d0f13", "#171a20", "#2a2e36", "#4a4f59", "#8b9099", "#c9ccd2", "#f2f3f5"];
@@ -1997,6 +2209,9 @@ export function City3D({
         uMoon: { value: 0 },
         uLevel: { value: 1 },
         uSky: { value: new THREE.Vector2(0, 0) },
+        uMode: { value: 0 },
+        uLens: { value: new THREE.Vector4(1, 1, 0, 0) },
+        uGrid: { value: new THREE.Vector2(0, 0) },
       },
       vertexShader:
         "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
@@ -2009,6 +2224,11 @@ export function City3D({
       scene,
       camera,
       rt,
+      eye: camera.clone(),
+      cityRt,
+      skyRt,
+      lensScene,
+      lensMat,
       quantScene,
       quantCam,
       quantMat,
@@ -2039,7 +2259,7 @@ export function City3D({
       weatherMesh: null,
       beam: null,
       buildingMat: new THREE.ShaderMaterial({
-        uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uTime: { value: 0 }, uWx: { value: 0 } },
+        uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uGrid: { value: new THREE.Vector2(0, 0) }, uTime: { value: 0 }, uWx: { value: 0 } },
         vertexShader: BUILDING_VERT,
         fragmentShader: BUILDING_FRAG,
       }),
@@ -2107,6 +2327,9 @@ export function City3D({
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       renderer.dispose();
       rt.dispose();
+      cityRt.dispose();
+      skyRt.dispose();
+      lensMat.dispose();
       hRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

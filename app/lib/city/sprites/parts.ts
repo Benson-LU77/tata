@@ -107,25 +107,6 @@ const LEGS: Record<Dir, Record<Beat, string[]>> = {
   },
 };
 
-/** what shows under a hem that reaches the ground */
-const FEET: Record<Dir, Record<Beat, string[]>> = {
-  S: {
-    i: ["....03300330...."],
-    a: ["....08300000...."],
-    b: ["....00000830...."],
-  },
-  N: {
-    i: ["....03300330...."],
-    a: ["....03300000...."],
-    b: ["....00000330...."],
-  },
-  E: {
-    i: [".....0338300...."],
-    a: ["...0330..0380..."],
-    b: ["...0380..0330..."],
-  },
-};
-
 /* ------------------------------------------------------------- outfits */
 
 export type OutfitId = "coat" | "dress" | "robe" | "overalls" | "uniform" | "smock";
@@ -134,8 +115,10 @@ type Outfit = {
   art: Record<Dir, Patch>;
   /** sleeves in their own cloth; omitted = same as the coat */
   sleeve?: [light: string, base: string, shade: string];
-  /** the hem hides the legs — only feet show */
-  long?: boolean;
+  /** a skirt: bare legs under it, and a hem that swings with the stride.
+   *  It stops at the knee — cut to the ground it hid the walk entirely,
+   *  and whoever wore it glided */
+  hem?: Record<Dir, Record<"a" | "b", string>>;
 };
 
 const OUTFITS: Record<OutfitId, Outfit> = {
@@ -182,19 +165,21 @@ const OUTFITS: Record<OutfitId, Outfit> = {
   },
   /* fitted bodice, sash, a skirt with folds */
   dress: {
-    long: true,
+    hem: {
+      S: { a: ".077767767660_..", b: ".._077767767660." },
+      E: { a: "..0777677660....", b: "..0777677660...." },
+      N: { a: ".._077767767660.", b: ".077767767660_.." },
+    },
     art: {
       S: {
         top: 14,
         rows: [
           "...0tt7557cs0...",
           "....0ttcccs0....",
-          "....0tccccs0....",
           "....07777760....",
           "....0ttcccs0....",
           "...0ttcsccss0...",
           "...0tcccscsc0...",
-          "..0ttcsccscss0..",
           "..077767767660..",
         ],
       },
@@ -203,13 +188,11 @@ const OUTFITS: Record<OutfitId, Outfit> = {
         rows: [
           "....0ttcc70.....",
           "....0tcccc0.....",
-          "....0tcccs0.....",
           "....0777760.....",
           "....0tcccs0.....",
           "...0ttcscss0....",
           "...0tccsccs0....",
-          "..0ttcsccscs0...",
-          "..07776776660...",
+          "...077677660....",
         ],
       },
       N: {
@@ -217,12 +200,10 @@ const OUTFITS: Record<OutfitId, Outfit> = {
         rows: [
           "...0tttccccs0...",
           "....0ttcccs0....",
-          "....0tccccs0....",
           "....07766760....",
           "....0t7667s0....",
           "...0ttc67css0...",
           "...0tcccscsc0...",
-          "..0ttcsccscss0..",
           "..077767767660..",
         ],
       },
@@ -230,19 +211,21 @@ const OUTFITS: Record<OutfitId, Outfit> = {
   },
   /* a long star-watcher's robe, pale border down the front */
   robe: {
-    long: true,
+    hem: {
+      S: { a: "..0555555550_...", b: "..._0555555550.." },
+      E: { a: "..0555555550....", b: "..0555555550...." },
+      N: { a: "..._0555555550..", b: "..0555555550_..." },
+    },
     art: {
       S: {
         top: 14,
         rows: [
           "...0tt5885cs0...",
           "....0tc55cs0....",
-          "....0tc55cs0....",
           "....05555550....",
           "....0tc55cs0....",
           "....0tc55cs0....",
           "...0ttc55css0...",
-          "...0tcc55ccs0...",
           "...0555555550...",
         ],
       },
@@ -251,12 +234,10 @@ const OUTFITS: Record<OutfitId, Outfit> = {
         rows: [
           "....0ttcc50.....",
           "....0tccc50.....",
-          "....0tccc50.....",
           "....0555550.....",
           "....0tcccc50....",
           "....0tcccs50....",
           "...0ttcccs50....",
-          "...0tccccs50....",
           "...055555550....",
         ],
       },
@@ -265,12 +246,10 @@ const OUTFITS: Record<OutfitId, Outfit> = {
         rows: [
           "...0tttccccs0...",
           "....0ttcccs0....",
-          "....0tccccs0....",
           "....05555550....",
           "....0tcsccs0....",
           "....0tcsccs0....",
           "...0ttcsccss0...",
-          "...0tccsccss0...",
           "...0555555550...",
         ],
       },
@@ -1520,9 +1499,11 @@ function drawFigure(spec: FigureSpec, dir: Dir, beat: Beat): string[] {
   const hair = PART_BY_ID.get(spec.hair);
   const acc = PART_BY_ID.get(spec.acc);
 
-  if (outfit.long) stamp(grid, { top: 23, rows: FEET[dir][beat] });
-  else stamp(grid, { top: 20, rows: LEGS[dir][beat] });
+  const legs = LEGS[dir][beat];
+  // bare legs are the ink of the hands: trouser grey vanished into the street
+  stamp(grid, { top: 20, rows: outfit.hem ? legs.map((r) => r.replace(/[348]/g, (c) => (c === "4" ? "6" : "9"))) : legs });
   stamp(grid, outfit.art[dir]);
+  if (outfit.hem && beat !== "i") stamp(grid, { top: 20, rows: [outfit.hem[dir][beat]] });
   if (acc && !acc.over) stamp(grid, acc.art[dir]);
   stamp(grid, ARMS[dir][beat]);
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { City3D } from "./components/city3d";
+import { OVERTURE_MS } from "./lib/city/overture";
 import { NotesPanel } from "./components/notes";
 import { Hum } from "./lib/hum";
 import { planCity } from "./lib/city/plan";
@@ -25,6 +26,7 @@ import type { CreatureKind } from "./lib/city/residents";
 import { creaturesFor } from "./lib/city/residents";
 import { hash32 } from "./lib/city/layout";
 import { MirrorPanel } from "./components/mirror";
+import { SpokenLine } from "./components/spoken-line";
 import { composeCitizens, professionOf } from "./lib/city/npc";
 import {
   COMMISSION_CATALOG,
@@ -38,7 +40,9 @@ import { PET_ACTIONS, QUEST_LINES } from "./lib/game/bonds-lines";
 import { repliesFor, closerFor, type ReplyDef } from "./lib/game/replies";
 import { nativeAvailable } from "./lib/bridge/native";
 import { allShadows } from "./lib/bridge/shadow";
-import { iconOf, BACKPACK_ICON, MIRROR_ICON, COMPASS_RING, DEPOT_PX, REGISTRY_PX, CABINET_ICON, MAIL_ICON, PAGE_TO_BUILDING } from "./lib/game/icons";
+import { ARCHIVE_PX, BAG_PX, DIAL_PX, MIRROR_PX, PLATE_CORE_PX, PLATE_PX, ROLL_PX, SHOP_PX, STAR_PAL, STAR_PX } from "./lib/game/star";
+import { mailFrameAt, mailFrames } from "./lib/game/letter";
+import { iconOf, PAGE_TO_BUILDING } from "./lib/game/icons";
 import { AMBER_PAL, PixelIcon } from "./components/pixel-icon";
 import { composeYou } from "./lib/city/sprites/compose";
 import { INK } from "./lib/city/sprites/ink";
@@ -51,21 +55,10 @@ const MAIL_PAL = [...INK.slice(0, 10), "#e0a84f", "#9a6a2a", "#f6d08a"];
 
 /** frozen archetype verdicts — module-level so render stays pure while the
  *  map quietly grows; persisted to localStorage after each plan */
-/* the compass draws in the city's own greys */
-const BOOK_PAL_PAGE = ["#06070a", "#0d0f13", "#171a20", "#2a2e36", "#4a4f59", "#8b9099", "#e0a84f", "#f2f3f5"];
-
 /* screenshot mode: set true to hide the 「這是示範城市 ← 回到你的城市」
    bar (appears after 先讓我逛逛 / a cancelled walk-over / the 90s
    failsafe, as .demo-exit fixed at top calc(96px + safe-area)). */
 const DEMO_EXIT_HIDDEN = false;
-
-/* the tour scales the ring to 2.6x — the core's dark backing plate reads
-   as a stray square at that size, so the lesson uses a plateless ring */
-const COMPASS_RING_TOUR = COMPASS_RING.map((row, y) =>
-  y >= 13 && y <= 26 ? row.slice(0, 12) + row.slice(12, 28).replace(/[01]/g, ".") + row.slice(28) : row,
-);
-/* same story for the core icon: its black grid-lines read as a slab at 2.6x */
-const REGISTRY_TOUR = REGISTRY_PX.map((r) => r.replace(/0/g, "."));
 
 const ARCH_PINS: Record<string, number> = (() => {
   if (typeof window === "undefined") return {};
@@ -78,19 +71,6 @@ const ARCH_PINS: Record<string, number> = (() => {
 
 const HUM_KEY = "yeyufm.hum";
 const CHIME_KEY = "yeyufm.chime";
-
-/* a nine-pixel compass rose for the summon button */
-const COMPASS_ROSE = [
-  "....6....",
-  "....6....",
-  "..6.6.6..",
-  "...666...",
-  "66655666.",
-  "...666...",
-  "..6.6.6..",
-  "....6....",
-  "....6....",
-];
 
 export default function Home() {
   const [metrics, setMetrics] = useState<NoteMetric[]>([]);
@@ -146,6 +126,23 @@ export default function Home() {
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   /* the welcome arrives as sealed mail — the card waits inside */
   const [mailOpened, setMailOpened] = useState(false);
+  /** which picture of the letter being opened is up; 0 is still sealed */
+  const [mailStep, setMailStep] = useState(0);
+  const mailOpening = mailStep > 0;
+  useEffect(() => {
+    if (!mailOpening) return;
+    let raf = 0;
+    let t0 = -1;
+    const tick = (now: number) => {
+      if (t0 < 0) t0 = now;
+      const k = mailFrameAt(now - t0);
+      setMailStep(k);
+      if (k >= mailFrames().length - 1) setMailOpened(true);
+      else raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [mailOpening]);
   /* during the demo tour, the guide crosses the street to you */
   const [tourApproach, setTourApproach] = useState(false);
   const [tourWonder, setTourWonder] = useState(false);
@@ -1303,20 +1300,22 @@ export default function Home() {
     }
     tourHoldRef.current = true;
     const ids: number[] = [];
-    // the clock starts when the veil lifts: the crane shot descends for
-    // 5s; then you stop, the camera steps in, and you look around for a
-    // beat before wondering aloud — only when the line has faded do you
+    // the clock starts when the veil lifts: the camera sweeps the city and
+    // closes in on you; you stop and look around for a beat before
+    // wondering aloud — only when the line has faded do you
     // turn back to the street, and the neighbour crosses over
-    ids.push(window.setTimeout(() => setTourWonder(true), 5000));
+    ids.push(window.setTimeout(() => setTourWonder(true), OVERTURE_MS + 60));
     ids.push(
       window.setTimeout(() => {
         setBubble({
           key: "you:0",
           name: t("bubble.you"),
           text: t("tour.walk"),
-          until: Date.now() + 3200,
+          // outlasts the wait on purpose: the call replaces it. Expiring on
+          // the same tick used to wipe the call off the screen too
+          until: Date.now() + 8000,
         });
-      }, 8200),
+      }, OVERTURE_MS + 900),
     );
     ids.push(
       window.setTimeout(() => {
@@ -1326,7 +1325,15 @@ export default function Home() {
         setTourWonder(false);
         setTourApproach(true);
         setEncounterKey("person:0");
-      }, 11600),
+        // a voice first, then the camera turns to see whose it is
+        setEmote({ key: "person:0", icon: "emote_wave", until: Date.now() + 5600 });
+        setBubble({
+          key: "person:0",
+          name: nameOf("person", hash32("person:0")),
+          text: t("tour.call"),
+          until: Date.now() + 12000,
+        });
+      }, OVERTURE_MS + 3300),
     );
     // failsafe: if the guide never reached you, the way home shows up —
     // but never mid-ceremony over a conversation that IS happening
@@ -1511,6 +1518,9 @@ export default function Home() {
       setReplayDate(null);
     };
   }, [replayOn, metrics, today]);
+
+  /** how long each page is — the archive says so beside its date */
+  const wordsByFile = useMemo(() => new Map(metrics.map((m) => [m.file, m.words])), [metrics]);
 
   /* the star was tapped: the compass takes centre stage and the guide
      names each of its points in turn — the show runs itself, and only
@@ -2143,6 +2153,7 @@ export default function Home() {
             encounterApproach={tourApproach}
             overture={demoParam || isDemoCity}
             overtureGo={introDone}
+            overtureFocus={!demoRoam}
             wonder={tourWonder}
             ornaments={ornaments}
             onEncounterMeet={onEncounterMeet}
@@ -2245,12 +2256,12 @@ export default function Home() {
             className="city-bubble city-bubble--docked"
             aria-live="polite"
             onClick={() => {
-              if (tourHoldRef.current) return; // the opening is not skippable
               // during the compass lesson, any tap is "next"
               if (tourNextRef.current) {
                 tourNextRef.current();
                 return;
               }
+              if (tourHoldRef.current) return; // the opening is not skippable
               // during a meeting the bubble itself turns the page;
               // outside one, a tap simply puts the notice away
               if (encounterKey) advanceEncounter();
@@ -2258,7 +2269,7 @@ export default function Home() {
             }}
           >
             <strong>{bubble.name}</strong>
-            <span className="bubble-line">{bubble.text}</span>
+            <SpokenLine text={bubble.text} />
             {bubble.choices && (
               <div className="bubble-choices">
                 {bubble.choices.map((c) => (
@@ -2286,18 +2297,20 @@ export default function Home() {
           </button>
         )}
 
-        {welcomeOpen && introDone && !mailOpened && (
-          <div className="mail-veil">
+        {welcomeOpen && introDone && (
+          <div className={"mail-veil" + (mailOpened ? " mail-veil--out" : "")} aria-hidden={mailOpened}>
             <button
               type="button"
-              className="mail-drop"
+              className={"mail-drop" + (mailStep > 0 ? " mail-drop--opening" : "")}
               aria-label={t("welcome.mail")}
+              disabled={mailStep > 0}
               onClick={() => {
                 hum().click();
-                setMailOpened(true);
+                if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setMailOpened(true);
+                setMailStep(1);
               }}
             >
-              <PixelIcon rows={MAIL_ICON} dot={4} pal={MAIL_PAL} />
+              <PixelIcon rows={mailFrames()[mailStep]} dot={4} pal={MAIL_PAL} />
               <span>{t("welcome.mail")}</span>
             </button>
           </div>
@@ -2482,7 +2495,7 @@ export default function Home() {
           aria-label={t("compass.aria")}
           aria-expanded={compassOpen}
         >
-          <PixelIcon rows={COMPASS_ROSE} size={22} />
+          <PixelIcon rows={STAR_PX} dot={2} pal={STAR_PAL} />
         </button>
         {isDemoCity && !demoExitVisible && (
           <div
@@ -2513,7 +2526,7 @@ export default function Home() {
           aria-label={t("topbar.settings")}
           onClickCapture={() => setCompassOpen(false)}
         >
-          <PixelIcon rows={tourShowcase ? COMPASS_RING_TOUR : COMPASS_RING} size={148} pal={BOOK_PAL_PAGE} />
+          <PixelIcon rows={DIAL_PX} dot={2} pal={STAR_PAL} />
           <button
             type="button"
             className={"dpad-btn dpad-up" + (tourHi === 0 ? " tour-hi" : "")}
@@ -2524,7 +2537,9 @@ export default function Home() {
             title={t("today.title")}
             aria-label={t("notes.today")}
           >
-            <PixelIcon rows={BACKPACK_ICON} size={24} />
+            <PixelIcon rows={PLATE_PX} dot={2} pal={STAR_PAL} />
+            <PixelIcon rows={BAG_PX} dot={2} pal={STAR_PAL} />
+            <span className="dpad-name" aria-hidden="true">{t("star.bag")}</span>
           </button>
           <button
             type="button"
@@ -2536,7 +2551,9 @@ export default function Home() {
             aria-label={t("notes.archive")}
             title={t("notes.archive")}
           >
-            <PixelIcon rows={CABINET_ICON} size={20} />
+            <PixelIcon rows={PLATE_PX} dot={2} pal={STAR_PAL} />
+            <PixelIcon rows={ARCHIVE_PX} dot={2} pal={STAR_PAL} />
+            <span className="dpad-name" aria-hidden="true">{t("star.archive")}</span>
           </button>
           <button
             type="button"
@@ -2548,7 +2565,9 @@ export default function Home() {
             aria-label={t("registry.mirror")}
             title={t("registry.mirror")}
           >
-            <PixelIcon rows={MIRROR_ICON} size={20} />
+            <PixelIcon rows={PLATE_PX} dot={2} pal={STAR_PAL} />
+            <PixelIcon rows={MIRROR_PX} dot={2} pal={STAR_PAL} />
+            <span className="dpad-name" aria-hidden="true">{t("mirror.title")}</span>
           </button>
           <button
             type="button"
@@ -2560,7 +2579,9 @@ export default function Home() {
             aria-label={t("topbar.depot")}
             title={t("topbar.depot")}
           >
-            <PixelIcon rows={DEPOT_PX} size={20} />
+            <PixelIcon rows={PLATE_PX} dot={2} pal={STAR_PAL} />
+            <PixelIcon rows={SHOP_PX} dot={2} pal={STAR_PAL} />
+            <span className="dpad-name" aria-hidden="true">{t("topbar.depot")}</span>
           </button>
           <button
             type="button"
@@ -2577,7 +2598,9 @@ export default function Home() {
             {!tourShowcase && (game.letters ?? []).some((l) => !l.read) && (
               <span className="unread-dot" aria-hidden="true" />
             )}
-            <PixelIcon rows={tourShowcase ? REGISTRY_TOUR : REGISTRY_PX} size={18} />
+            <PixelIcon rows={PLATE_CORE_PX} dot={2} pal={STAR_PAL} />
+            <PixelIcon rows={ROLL_PX} dot={2} pal={STAR_PAL} />
+            <span className="dpad-name" aria-hidden="true">{t("topbar.registry")}</span>
           </button>
         </nav>
         </>
@@ -2750,6 +2773,7 @@ export default function Home() {
       <NotesPanel
         onPutAway={onPutAway}
         requestArchive={requestArchive}
+        words={wordsByFile}
         open={writeOpen}
         onClose={closeWrite}
         onPin={pinSentence}
@@ -2781,7 +2805,10 @@ export default function Home() {
         inert={!dexOpen}
       >
         <div className="panel-heading">
-          <span>{t("registry.title")}</span>
+          <span className="panel-mark">
+            <PixelIcon rows={ROLL_PX} dot={2} pal={STAR_PAL} />
+            {t("registry.title")}
+          </span>
           <button type="button" onClick={() => setDexOpen(false)} aria-label={t("common.close")}>
             ×
           </button>
@@ -2947,7 +2974,10 @@ export default function Home() {
         inert={!shopOpen}
       >
         <div className="panel-heading">
-          <span>{t("topbar.depot")}</span>
+          <span className="panel-mark">
+            <PixelIcon rows={SHOP_PX} dot={2} pal={STAR_PAL} />
+            {t("topbar.depot")}
+          </span>
           <button type="button" onClick={() => setShopOpen(false)} aria-label={t("common.close")}>
             ×
           </button>

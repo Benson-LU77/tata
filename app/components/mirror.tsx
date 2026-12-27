@@ -12,6 +12,8 @@ import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { COAT_INKS, composeYou, type YouLook } from "../lib/city/sprites/compose";
 import { FIGURE_H, FIGURE_W, PARTS, type PartSlot } from "../lib/city/sprites/parts";
 import { AMBER_INK } from "../lib/city/sprites/ink";
+import { MIRROR_PX, STAR_PAL } from "../lib/game/star";
+import { PixelIcon } from "./pixel-icon";
 
 const SLOTS: PartSlot[] = ["hat", "hair", "acc"];
 
@@ -107,7 +109,10 @@ export function MirrorPanel({
   return (
     <aside className="settings-panel mirror-panel" aria-label={t("mirror.title")} aria-hidden={!open} inert={!open}>
       <div className="panel-heading">
-        <span>{t("mirror.title")}</span>
+        <span className="panel-mark">
+          <PixelIcon rows={MIRROR_PX} dot={2} pal={STAR_PAL} />
+          {t("mirror.title")}
+        </span>
         {/* the purse, in view while the wardrobe quotes its prices */}
         <b className="mirror-watts">{watts} W</b>
         <button type="button" onClick={onClose} aria-label={t("common.close")}>

@@ -38,15 +38,27 @@ export function PixelIcon({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const colors = pal ?? INK;
-    ctx.clearRect(0, 0, w, h);
-    for (let y = 0; y < h; y += 1) {
-      for (let x = 0; x < w; x += 1) {
-        const ch = rows[y][x];
-        if (ch === "." || ch === undefined) continue;
-        ctx.fillStyle = colors[ch.charCodeAt(0) - 48] ?? colors[4];
-        ctx.fillRect(x, y, 1, 1);
+    const paint = () => {
+      ctx.clearRect(0, 0, w, h);
+      for (let y = 0; y < h; y += 1) {
+        for (let x = 0; x < w; x += 1) {
+          const ch = rows[y][x];
+          if (ch === "." || ch === undefined) continue;
+          ctx.fillStyle = colors[ch.charCodeAt(0) - 48] ?? colors[4];
+          ctx.fillRect(x, y, 1, 1);
+        }
       }
-    }
+    };
+    paint();
+    // a GPU reset blanks every canvas, and this one is only drawn once: when
+    // the city gets its context back (heard on the way down, the event does
+    // not bubble) or this canvas does, draw it again
+    window.addEventListener("webglcontextrestored", paint, true);
+    canvas.addEventListener("contextrestored", paint);
+    return () => {
+      window.removeEventListener("webglcontextrestored", paint, true);
+      canvas.removeEventListener("contextrestored", paint);
+    };
   }, [rows, pal]);
   return (
     <canvas

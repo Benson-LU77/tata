@@ -8,6 +8,7 @@
 
 import type { CityPlan } from "./plan";
 import { CELL } from "./plan";
+import { PHASE_PER_UNIT } from "./overture";
 import { rng, hash32 } from "./layout";
 
 export type CreatureKind = "person" | "cat" | "bird" | "dog" | "you";
@@ -191,18 +192,20 @@ export function poseAt(c: Creature, plan: CityPlan, tSec: number): Pose {
       t,
       true,
     );
-    return { ...p, y: 0, phase: t * 6.5 };
+    return { ...p, y: 0, phase: t * 1.1 * PHASE_PER_UNIT };
   }
 
+  // a stroll, and the feet keep to it: the phase is the distance walked
+  const speed = 1 + rand() * 0.5;
   const p = loopPose(
     cx,
     cz,
     BLOCK_SPAN_X / 2 + MARGIN,
     BLOCK_SPAN_Z / 2 + MARGIN,
-    1.4 + rand() * 0.9,
+    speed,
     0.3,
     t,
     rand() < 0.5,
   );
-  return { ...p, y: 0, phase: t * 7 };
+  return { ...p, y: 0, phase: t * speed * PHASE_PER_UNIT };
 }
