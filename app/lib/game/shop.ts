@@ -90,6 +90,12 @@ export function dailyOrnaments(now: number): ShopItem[] {
 /** street pieces and the big standing things can be carried to a new spot */
 export const isMovable = (item: ShopItem): boolean => Boolean(item.daily || item.movable);
 
+/** the camera can go and look at it: it stands (or walks, or flies) somewhere,
+ *  and is there most of the time. Not the comet, not the fireworks */
+export const canVisit = (item: ShopItem, months: number): boolean =>
+  (item.kind === "decor" || item.kind === "creature") &&
+  item.id !== "comet" && item.id !== "fireworks" && (item.id !== "viaduct" || months > 1);
+
 export type Weather = "none" | "rain" | "snow" | "fog";
 
 import { logDebug } from "../debuglog";

@@ -18,7 +18,7 @@ import type { VaultBridge } from "./lib/bridge/types";
 import { cityCache } from "./lib/drafts";
 import { bestStreakOf, earnedWatts, favourPick, levelFromWatts, levelProgress, orderBonus, skylineCap, streakBonus, streakOf, weekBonus, weekGoal, workOrders } from "./lib/game/watts";
 import { dateAtCell, floorsOf } from "./lib/city/plan";
-import { CATALOG, DEMO_STREET, EMPTY_STATE, cachedGameState, dailyOrnaments, demoGameState, isMovable, loadGameState, saveGameState } from "./lib/game/shop";
+import { CATALOG, DEMO_STREET, EMPTY_STATE, cachedGameState, dailyOrnaments, demoGameState, canVisit, isMovable, loadGameState, saveGameState } from "./lib/game/shop";
 import { ORNAMENTS_PX, SPRITES } from "./lib/city/sprites/data";
 import type { GameState } from "./lib/game/shop";
 import { daysBetween, greet, tierOf, nameOf, lineFor, lineId, markSaid, tierName, errandId, errandSaid, errandMark, type Tier, type Topic } from "./lib/game/bonds";
@@ -123,6 +123,8 @@ export default function Home() {
   const searchDocsRef = useRef(new Map<string, { mtime: number; text: string }>());
   const [monthIx, setMonthIx] = useState(-1);
   const [goMonth, setGoMonth] = useState<{ x: number; z: number; n: number } | null>(null);
+  /** something from the depot the camera should go and look at */
+  const [visit, setVisit] = useState<{ id: string; n: number } | null>(null);
   const [requestSetup, setRequestSetup] = useState(0);
   const [zen, setZen] = useState(false);
   const [ceremony, setCeremony] = useState<{ file: string; n: number; from?: number } | null>(null);
@@ -2204,6 +2206,7 @@ export default function Home() {
             weather={effectiveWeather}
             writeMode={writeOpen}
             goMonth={goMonth}
+            visit={visit}
             ceremony={ceremony}
             levelCap={levelCap}
             level={level}
@@ -3359,12 +3362,29 @@ export default function Home() {
             const movable = owned && isMovable(cat);
             const name = t("shop." + cat.id + ".name") !== "shop." + cat.id + ".name" ? t("shop." + cat.id + ".name") : cat.name;
             const line = t("shop." + cat.id + ".line") !== "shop." + cat.id + ".line" ? t("shop." + cat.id + ".line") : cat.line;
+            const standing = owned && !stashed && canVisit(cat, cityPlan.blocks.length);
+            const goSee = () => {
+              setShopOpen(false);
+              setVisit((v) => ({ id: cat.id, n: (v?.n ?? 0) + 1 }));
+            };
             return (
-              <div className="depot-counter">
+              <div className={"depot-counter" + (standing ? " roomy" : "")}>
                 <div className="counter-words">
                   <strong>{name}</strong>
                   <em>{line}</em>
                 </div>
+                {standing && (
+                  <button
+                    type="button"
+                    className="move-chip"
+                    onClick={() => {
+                      hum().click();
+                      goSee();
+                    }}
+                  >
+                    {t("depot.visit")}
+                  </button>
+                )}
                 {movable && !stashed && (
                   <button
                     type="button"
@@ -3378,7 +3398,11 @@ export default function Home() {
                     {t("depot.move")}
                   </button>
                 )}
-                <button type="button" className="counter-act" disabled={!clickable} onClick={() => buy(cat.id)}>
+                <button type="button" className="counter-act" disabled={!clickable} onClick={() => {
+                  buy(cat.id);
+                  // just bought: come and see where it went
+                  if (!owned && !demoRef.current && canVisit(cat, cityPlan.blocks.length)) goSee();
+                }}>
                   {active
                     ? t("depot.state.tonight")
                     : owned

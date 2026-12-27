@@ -1598,6 +1598,11 @@ label.panel-export {
   cursor: default;
 }
 .depot-counter .move-chip { position: static; flex: none; }
+/* in the city already: the words take a line of their own, the verbs the next */
+.depot-counter.roomy { flex-wrap: wrap; }
+.depot-counter.roomy .counter-words { flex: 1 0 100%; }
+.depot-counter.roomy .move-chip { min-height: 36px; }
+.depot-counter.roomy .counter-act { margin-left: auto; }
 
 .depot-note {
   margin: 0;

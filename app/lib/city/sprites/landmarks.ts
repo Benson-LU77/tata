@@ -1030,6 +1030,11 @@ export const tramLine = (block: { x: number; z: number }) => ({ mid: block.x + 1
  *  the thing's middle on the ground, so many drawn pixels up */
 export type Perch = { x: number; z: number; up: number };
 
+/** the same place on the screen once the camera has gone round by this much */
+export const turned = <P extends { x: number; z: number }>(p: P, by: number): P => ({
+  ...p, x: p.x * Math.cos(by) + p.z * Math.sin(by), z: p.z * Math.cos(by) - p.x * Math.sin(by),
+});
+
 /** the empty chair at the end of the back row, seen from here. The other
  *  corner's drawing is a mirror image, so there it is the other end */
 export function cinemaSeat(yaw: number): Perch {

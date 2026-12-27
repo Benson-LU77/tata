@@ -12,7 +12,7 @@ import { buildAtlas } from "../lib/city/sprites/atlas";
 import { SPRITE_WORLD_H, TEXEL, spriteHeight } from "../lib/city/sprites/data";
 import {
   type Perch, BURSTS, BURST_SIZE, BURST_STEPS, CINEMA_FRAMES, TRAM_VIEWS, TRAM_WIRE,
-  burstName, cinemaFrame, cinemaSeen, cinemaSeat, fireworkAt, tramAt, tramLine, tramSeen, tramWindow,
+  burstName, cinemaFrame, cinemaSeen, cinemaSeat, fireworkAt, tramAt, tramLine, tramSeen, tramWindow, turned,
 } from "../lib/city/sprites/landmarks";
 import {
   CAROUSEL_FRAMES, GANTRY_OFF, STEAM_FRAMES, type Seen,
@@ -903,6 +903,8 @@ type Handles = {
   animSpots: {
     /** something you can go to: which one */
     id?: OutingId;
+    /** what it is called at the depot, when that is not its id */
+    goods?: string;
     x: number;
     y: number;
     z: number;
@@ -1043,6 +1045,7 @@ export function City3D({
   weather,
   writeMode,
   goMonth,
+  visit,
   ceremony,
   levelCap,
   level,
@@ -1081,6 +1084,8 @@ export function City3D({
   /** writing mode: frame a close-up of the focus lot, not the whole city */
   writeMode: boolean;
   goMonth: { x: number; z: number; n: number } | null;
+  /** something from the depot to go and look at */
+  visit?: { id: string; n: number } | null;
   /** a new structure just settled — beam of amber light + camera glide.
    *  `from` replays the storeys written since the book was opened */
   ceremony: { file: string; n: number; from?: number } | null;
@@ -1173,6 +1178,8 @@ export function City3D({
   const outingRef = useRef<Outing | null>(null);
   /** the camera goes along on the tram, until a finger moves it */
   const alongRef = useRef(false);
+  /** what the camera went to look at: a mark hangs over it for a moment */
+  const visitRef = useRef<{ id: string; since: number; at: { x: number; y: number; z: number } | null } | null>(null);
   /** when the last flight somebody asked for began */
   const flightRef = useRef<number | null>(null);
   /** the balloon comes down for you, and the dome opens for you: 0 to 1 */
@@ -1344,6 +1351,81 @@ export function City3D({
     return animating;
   }, []);
 
+  /** the camera goes round. While you are up on something in view, it goes round
+   *  that, and not round the middle of the screen: it stays where it was */
+  const turnTo = useCallback((yaw: number) => {
+    const by = yaw - yawRef.current;
+    yawRef.current = yaw;
+    const out = outingRef.current;
+    const h = hRef.current;
+    if (!h || !out || out.phase === "home" || overhead(out.id)) return;
+    const spot = h.animSpots.find((s) => s.id === out.id);
+    const at = out.bench ?? spot;
+    if (!at) return;
+    const d = out.bench ? undefined : spot?.drift?.(lastDrawRef.current / 1000);
+    const x = at.x + (d?.x ?? 0) - centerRef.current.x;
+    const z = at.z + (d?.z ?? 0) - centerRef.current.z;
+    if (Math.hypot(panRef.current.x - x, panRef.current.z - z) > viewRef.current * 0.7) return;
+    const round = (p: { x: number; z: number }) => {
+      const r = turned({ x: p.x - x, z: p.z - z }, by);
+      return { x: x + r.x, z: z + r.z };
+    };
+    panRef.current = round(panRef.current);
+    if (panTargetRef.current) panTargetRef.current = round(panTargetRef.current);
+    const pinch = pinchRef.current;
+    if (pinch) {
+      const p = round({ x: pinch.px, z: pinch.pz });
+      pinch.px = p.x;
+      pinch.pz = p.z;
+    }
+  }, []);
+
+  /** where the camera has to be for that to be in the middle: aimed at its top
+   *  half, not at its feet, however high up it is */
+  const lookingAt = useCallback((at: { x: number; y: number; z: number }) => {
+    const lift = ((at.y - Math.min(at.y / 2, 2)) * Math.cos(ELEVATION)) / Math.sin(ELEVATION);
+    return {
+      x: at.x - Math.sin(yawRef.current) * lift - centerRef.current.x,
+      z: at.z - Math.cos(yawRef.current) * lift - centerRef.current.z,
+    };
+  }, []);
+
+  /** where something from the depot is right now, and how high it reaches. Of
+   *  several, the one nearest to where the camera is looking */
+  const goodsAt = useCallback((id: string, t: number): { x: number; y: number; z: number } | null => {
+    const h = hRef.current;
+    if (!h) return null;
+    const { plan: pl } = stateRef.current;
+    const tall = (name: string) => ((h.spriteFrames[name]?.h ?? 0) * TEXEL) / Math.cos(ELEVATION);
+    const kind = ({ cats: "cat", dog: "dog", birds: "bird" } as Record<string, string>)[id];
+    if (kind) {
+      const c = h.creatures.filter((k) => k.kind === kind).pop();
+      if (!c) return null;
+      const p = poseAt(c, pl, t + (shiftRef.current.get(c.key) ?? 0));
+      const off = offsetRef.current.get(c.key);
+      return { x: p.x + (off?.x ?? 0), y: p.y + (SPRITE_WORLD_H[kind === "bird" ? "ship" : kind] ?? 1), z: p.z + (off?.z ?? 0) };
+    }
+    const first = pl.blocks[0];
+    if (id === "harbor") return first ? { x: first.x - CELL * 2.2, y: 2, z: first.z + 3 * CELL } : null;
+    if (id === "viaduct") return pl.blocks[1] ? { x: (first.x + 7 * CELL + pl.blocks[1].x) / 2, y: 2.6, z: first.z + 3 * CELL } : null;
+    const from = viewCenterRef.current;
+    const near = <P extends { x: number; z: number }>(all: P[]) =>
+      all.reduce<P | null>((a, b) => (a && Math.hypot(a.x - from.x, a.z - from.z) <= Math.hypot(b.x - from.x, b.z - from.z) ? a : b), null);
+    const orn = ornamentsRef.current.find((o) => o.id === id);
+    if (orn) return { x: orn.x, y: tall(`orn_${id}`), z: orn.z };
+    const tree = id === "trees" && near(h.trees.filter((s) => s.name.startsWith("tree_")));
+    if (tree) return { x: tree.x, y: tall(tree.name), z: tree.z };
+    const spot = near(h.animSpots.filter((s) => (s.goods ?? s.id) === id));
+    if (!spot) return null;
+    const d = spot.drift?.(t);
+    // some are drawn in layers, one over the other: the highest counts
+    const top = Math.max(...h.animSpots.filter((s) => (s.goods ?? s.id) === id && s.x === spot.x && s.z === spot.z).map((s) => {
+      const seen = s.seen?.(settledYawRef.current, t);
+      return tall(seen?.name ?? s.frames[0]) + (((seen?.lift ?? 0) - (seen?.foot ?? 0)) * TEXEL) / Math.cos(ELEVATION);
+    }));
+    return { x: spot.x + (d?.x ?? 0), y: spot.y + (d?.y ?? 0) + top, z: spot.z + (d?.z ?? 0) };
+  }, []);
+
   const applyCreatures = useCallback((now: number) => {
     const h = hRef.current;
     if (!h || !h.spriteMesh || !h.spriteRect || !h.spriteParam || h.creatures.length === 0)
@@ -1405,8 +1487,8 @@ export function City3D({
             const d = sky.drift!(t);
             const lift = ((sky.y + d.y) * Math.cos(ELEVATION)) / Math.sin(ELEVATION) * 0.6;
             panTargetRef.current = {
-              x: sky.x + d.x - Math.sin(camYaw) * lift - centerRef.current.x,
-              z: sky.z + d.z - Math.cos(camYaw) * lift - centerRef.current.z,
+              x: sky.x + d.x - Math.sin(yawRef.current) * lift - centerRef.current.x,
+              z: sky.z + d.z - Math.cos(yawRef.current) * lift - centerRef.current.z,
             };
           }
         }
@@ -1786,17 +1868,21 @@ export function City3D({
       const d0 = thing.drift?.(t);
       const s2 = Math.sin(ELEVATION);
       const c2 = Math.cos(ELEVATION);
-      const ax = Math.sin(camYaw);
-      const az = Math.cos(camYaw);
+      // the drawing was picked for the angle the camera last rested at, but it
+      // faces wherever the camera is now: your place on it goes round too
+      const yaw = yawRef.current;
+      const at = turned(on, yaw - camYaw);
+      const ax = Math.sin(yaw);
+      const az = Math.cos(yaw);
       const up = (on.up + above) * TEXEL;
       const near = ((thing.seen?.(camYaw, t).foot ?? 0) * TEXEL) / s2;
       // slid along the line of sight, which moves nothing in the picture
-      const d = c2 * c2 * (near - on.x * ax - on.z * az) + c2 * 0.1 * side - up * s2;
+      const d = c2 * c2 * (near - at.x * ax - at.z * az) + c2 * 0.1 * side - up * s2;
       place(
         name,
-        thing.x + (d0?.x ?? 0) + on.x + ax * d,
+        thing.x + (d0?.x ?? 0) + at.x + ax * d,
         (up + d * s2) / c2 + thing.y + (d0?.y ?? 0),
-        thing.z + (d0?.z ?? 0) + on.z + az * d,
+        thing.z + (d0?.z ?? 0) + at.z + az * d,
         (h.spriteFrames[name]?.h ?? 0) * TEXEL,
         mirror,
         name.startsWith("hero_") ? 1 : 0,
@@ -1939,6 +2025,21 @@ export function City3D({
       const nm = gust && h.spriteFrames[tr.name + "_b"] ? tr.name + "_b" : tr.name;
       place(nm, tr.x, 0, tr.z, spriteHeight(tr.name), tr.mirror, 0);
     }
+    // there it is, the thing you asked to see
+    const visit = visitRef.current;
+    if (visit) {
+      if (visit.since < 0) visit.since = t;
+      const at = visit.at ?? goodsAt(visit.id, t);
+      if (!at || t - visit.since > 5) visitRef.current = null;
+      else if (!visit.at) {
+        // on the move: the camera keeps up with it for as long as that lasts
+        panTargetRef.current = lookingAt(at);
+      }
+      if (at && visitRef.current && t - visit.since > 0.6) {
+        const bob = Math.floor((t - visit.since) * 2.5) % 2;
+        place("emote_here", at.x, at.y + 0.25 + bob * 2 * TEXEL, at.z, spriteHeight("emote_here"), 0, 0);
+      }
+    }
     // fixed-point animations: water, boats, lanterns, the hourly bell
     for (const sp of h.animSpots) {
       const fi = sp.pick(t);
@@ -1950,9 +2051,9 @@ export function City3D({
         const near = (v.foot * TEXEL) / Math.sin(ELEVATION);
         place(
           v.name,
-          sp.x + (d?.x ?? 0) + Math.sin(camYaw) * near,
+          sp.x + (d?.x ?? 0) + Math.sin(yawRef.current) * near,
           sp.y + (d?.y ?? 0) + ((v.lift ?? 0) * TEXEL) / Math.cos(ELEVATION),
-          sp.z + (d?.z ?? 0) + Math.cos(camYaw) * near,
+          sp.z + (d?.z ?? 0) + Math.cos(yawRef.current) * near,
           spriteHeight(v.name), v.mirror, 0,
         );
         continue;
@@ -1964,7 +2065,7 @@ export function City3D({
     rect.needsUpdate = true;
     param.needsUpdate = true;
     return true;
-  }, []);
+  }, [goodsAt, lookingAt]);
 
   const applyWeather = useCallback((now: number) => {
     const h = hRef.current;
@@ -2058,7 +2159,7 @@ export function City3D({
       const dt = Math.min(600, now - lastDrawRef.current);
       const dy = yawTargetRef.current - yawRef.current;
       if (Math.abs(dy) > 0.001) {
-        yawRef.current += dy * (1 - Math.exp(-dt / 140));
+        turnTo(yawRef.current + dy * (1 - Math.exp(-dt / 140)));
         animating = true;
       } else {
         yawRef.current = yawTargetRef.current;
@@ -2361,7 +2462,7 @@ export function City3D({
       h.renderer.render(h.lensScene, h.quantCam);
       return animating;
     },
-    [applyInstances, applyCreatures, applyWeather],
+    [applyInstances, applyCreatures, applyWeather, turnTo],
   );
 
   const loop = useCallback(() => {
@@ -3034,7 +3135,7 @@ export function City3D({
           // breathes once in a long while — barely, like a real bulb
           const wire = Math.abs(Math.round(lx * 37 + lz * 91));
           spots.push({
-            x: lx, y: 0, z: lz,
+            goods: "lamps", x: lx, y: 0, z: lz,
             frames: ["lamp", "lamp_dim"],
             pick: (t) => ((Math.floor(t * 2) * 7919 + wire * 104729) % 997 < 12 ? 1 : 0),
           });
@@ -3115,7 +3216,7 @@ export function City3D({
         fz = forcedF.z;
       }
       spots.push({
-        x: fx, y: 0, z: fz + 0.7, // drawn from the basin's front lip
+        goods: "fountain", x: fx, y: 0, z: fz + 0.7, // drawn from the basin's front lip
         frames: ["fountain_a", "fountain_b", "fountain_c"],
         pick: (t) => Math.floor(t * 5) % 3,
       });
@@ -3154,7 +3255,7 @@ export function City3D({
     if (decor.windmill && plan.blocks.length > 0) {
       const at = standOn("windmill", 0, 2.25);
       spots.push({
-        x: at.x, y: 0, z: at.z,
+        goods: "windmill", x: at.x, y: 0, z: at.z,
         frames: ["mill_a", "mill_b", "mill_c", "mill_d"],
         pick: (t) => Math.floor(t * 3) % 4,
       });
@@ -3457,6 +3558,36 @@ export function City3D({
     loop();
   }, [goMonth, loop]);
 
+  /* something from the depot: over to it, and close enough to see it */
+  useEffect(() => {
+    const h = hRef.current;
+    if (!visit || !h) return;
+    const { plan: pl } = stateRef.current;
+    const t = lastDrawRef.current / 1000;
+    const yaw = yawRef.current;
+    alongRef.current = false;
+    if (visit.id === "aurora" || visit.id === "sister") {
+      // up in the sky: the far shore, with nothing but sky behind it
+      const b = pl.bounds;
+      const far = [[b.minX, b.minZ], [b.minX, b.maxZ], [b.maxX, b.minZ], [b.maxX, b.maxZ]]
+        .sort((p, q) => p[0] * Math.sin(yaw) + p[1] * Math.cos(yaw) - q[0] * Math.sin(yaw) - q[1] * Math.cos(yaw))[0];
+      panTargetRef.current = { x: far[0] - centerRef.current.x, z: far[1] - centerRef.current.z };
+      loop();
+      return;
+    }
+    const at = goodsAt(visit.id, t);
+    if (!at) return;
+    // what moves is looked for again every frame; the rest stays put
+    const moves = ["cats", "dog", "birds", "balloon", "tram"].includes(visit.id);
+    visitRef.current = { id: visit.id, since: -1, at: moves ? null : at };
+    panTargetRef.current = lookingAt(at);
+    if (viewRef.current > VIEW_DEFAULT * 1.05) {
+      viewGoalRef.current = null;
+      overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 1100 };
+    }
+    loop();
+  }, [visit, loop, goodsAt, lookingAt]);
+
   /* level up: a growth wave rolls out from the newest block */
   useEffect(() => {
     if (prevCapRef.current !== null && levelCap > prevCapRef.current && plan.blocks.length > 0) {
@@ -3638,15 +3769,27 @@ export function City3D({
         }
         // two-finger twist steers the camera
         const ang = Math.atan2(b.y - a.y, b.x - a.x);
-        yawRef.current = pinch.yaw + (ang - pinch.ang);
+        turnTo(pinch.yaw + (ang - pinch.ang));
         yawTargetRef.current = yawRef.current;
         // and the centroid drags the city, like any map
         const cx = (a.x + b.x) / 2;
         const cy = (a.y + b.y) / 2;
         const dcx = cx - pinch.cx;
         const dcy = cy - pinch.cy;
+        if (alongRef.current) {
+          // two fingers never turn on the spot: a small slide does not mean
+          // you want the camera to stop going along
+          if (Math.hypot(dcx, dcy) < 40) {
+            loop();
+            return;
+          }
+          Object.assign(pinch, { cx, cy, px: panRef.current.x, pz: panRef.current.z });
+          alongRef.current = false;
+          return;
+        }
         panTargetRef.current = null;
         alongRef.current = false;
+        visitRef.current = null;
         const h2 = hRef.current;
         const world = h2 ? (h2.camera.right - h2.camera.left) / (canvasRef.current?.clientWidth ?? 1) : 0.1;
         const yaw2 = yawRef.current;
@@ -3664,6 +3807,7 @@ export function City3D({
           if (drag.pan) {
             panTargetRef.current = null;
             alongRef.current = false;
+            visitRef.current = null;
             const h = hRef.current;
             const world = h ? (h.camera.right - h.camera.left) / (canvasRef.current?.clientWidth ?? 1) : 0.1;
             const yaw = yawRef.current;
@@ -3674,7 +3818,7 @@ export function City3D({
             panRef.current.x = drag.px - (dx * Math.cos(yaw) + dy * Math.sin(yaw)) * world;
             panRef.current.z = drag.pz - (dy * Math.cos(yaw) - dx * Math.sin(yaw)) * world;
           } else {
-            yawRef.current = drag.yaw - dx * 0.008;
+            turnTo(drag.yaw - dx * 0.008);
             yawTargetRef.current = yawRef.current;
           }
           loop();
@@ -3691,7 +3835,7 @@ export function City3D({
         onHover(hit, event.clientX, event.clientY);
       }
     },
-    [loop, onHover, raycast, clampView],
+    [loop, onHover, raycast, clampView, turnTo],
   );
 
   /** nearest resident within tap radius, in screen space — sprite quads
@@ -3946,6 +4090,7 @@ export function City3D({
     (dxScreen: number, dzScreen: number) => {
       panTargetRef.current = null;
       alongRef.current = false;
+      visitRef.current = null;
       const h = hRef.current;
       const canvas = canvasRef.current;
       const world = h && canvas ? (h.camera.right - h.camera.left) / canvas.clientWidth : 0.1;
