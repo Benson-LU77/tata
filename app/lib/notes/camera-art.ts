@@ -480,16 +480,15 @@ export function albumLive(
 }
 
 /* ── 4 · the page a day's photo is kept on ── */
-const EDGE = 5;
+const EDGE = 4;
 const FOOT = 17;
-/** a picture of any shape, on a card, held to the page; `whole` is a page
- *  with no keys under it */
-export function keptSpots(l: Layout, sw: number, sh: number, tallYou: number, whole: boolean) {
+/** the photo on a card, held to the page; `whole` is a page with no keys
+ *  under it */
+export function keptSpots(l: Layout, tallYou: number, whole: boolean) {
   const bottom = (whole ? 334 : 272) - l.less;
   const room = bottom - 48;
-  const k = Math.min(148 / sw, (room - EDGE - FOOT - CAT_UP) / sh);
-  const w = Math.max(24, Math.round(sw * k));
-  const h = Math.max(12, Math.round(sh * k));
+  // the very dots the diary shows, one for one: scaled, they would smear
+  const [w, h] = [DOTS_W, DOTS_H];
   const card = { w: w + 2 * EDGE, h: h + EDGE + FOOT };
   const spare = room - card.h;
   // whoever has the headroom for it sits on top
@@ -503,6 +502,8 @@ export function keptSpots(l: Layout, sw: number, sh: number, tallYou: number, wh
     date: { x, y: y + EDGE + h + 4, w: card.w, h: 9 },
     say: { x: 14, y: 274 - l.less, w: 169, h: 24 },
     ...pair(304 - l.less),
+    /** a past day has one key: a photo can go, but no other can come */
+    off: { x: 52, y: 304 - l.less, w: 93, h: 25 },
   };
 }
 /** the cat's height, sitting */
@@ -516,20 +517,21 @@ export function keptStill(c: Ctx, l: Layout, s: ReturnType<typeof keptSpots>) {
   R(c, "#ffffff", x, y, w, h);
   R(c, PALE, x, y + h - 2, w, 2);
   R(c, INK[1], s.photo.x - 1, s.photo.y - 1, s.photo.w + 2, s.photo.h + 2);
-  corners(c, x - 4, y - 4, x + w + 4, y + h + 4, 16);
+  corners(c, x - 3, y - 3, x + w + 3, y + h + 3, 16);
 }
 
 export function keptLive(
   c: Ctx,
   s: ReturnType<typeof keptSpots>,
-  o: { you: string[]; mood: Mood; down: string | null; keys: boolean; heart: number | null },
+  o: { you: string[]; mood: Mood; down: string | null; keys: 0 | 1 | 2; heart: number | null },
 ) {
   const { x, y, w } = s.card;
   const cat = s.both ? x + 60 : x + Math.floor(w / 2) - 13;
   if (s.both) rows(c, o.you, AMBER_INK, x + 26, y + 1 - o.you.length * 2);
   catSits(c, cat, y - 1, o.mood, false);
   if (o.heart !== null) mark(c, HEART, AMBER, Math.round(98 + o.heart), s.date.y + 2);
-  if (o.keys) twoKeys(c, s, o.down);
+  if (o.keys === 2) twoKeys(c, s, o.down);
+  if (o.keys === 1) key(c, s.off, o.down === "off");
 }
 
 /* ── 5 · the notebook ── */

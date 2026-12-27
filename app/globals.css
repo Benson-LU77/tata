@@ -2915,7 +2915,7 @@ label.panel-export {
 .notebook .notes-tools button:hover { color: var(--p0); }
 .notebook .notes-tools .tools-hint { color: var(--p4); }
 .notebook .note-cm .cm-content { color: var(--p1); caret-color: var(--p0); }
-.notebook .note-cm .cm-cursor { border-left-color: var(--p0); }
+.notebook .note-cm .cm-cursor { border-left: 2px solid var(--p0); margin-left: -1px; }
 .notebook .note-cm .cm-selectionBackground,
 .notebook .note-cm .cm-content ::selection { background: rgba(224, 168, 79, .3); }
 .notebook .note-cm .cm-placeholder { color: var(--p4); }
@@ -4177,7 +4177,7 @@ label.panel-export {
 
 /* the page of the album a day's photo is kept on: the same dots */
 .camera.kept { z-index: 90; }
-.camera.kept > img { position: absolute; display: block; object-fit: cover; }
+.camera.kept > img { position: absolute; display: block; image-rendering: pixelated; }
 .camera.kept > .cam-dark { padding: 0 8px; }
 .camera > .kept-ask { white-space: normal; line-height: 1.5; text-align: center; color: var(--p1); }
 @media (prefers-reduced-motion: reduce) { .camera { animation: none; } }

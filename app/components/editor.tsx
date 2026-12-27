@@ -755,7 +755,9 @@ export function MarkdownEditor({
       },
       focus: () => view.focus(),
       cursorToEnd: () => {
-        view.dispatch({ selection: { anchor: view.state.doc.length } });
+        const end = view.state.doc.length;
+        // on a long page the end is below the paper's edge: bring it up
+        view.dispatch({ selection: { anchor: end }, effects: EditorView.scrollIntoView(end, { yMargin: 28 }) });
         view.focus();
       },
       insert: (text: string) => {
@@ -763,6 +765,7 @@ export function MarkdownEditor({
         view.dispatch({
           changes: { from, to, insert: text },
           selection: { anchor: from + text.length },
+          scrollIntoView: true,
         });
         view.focus();
       },

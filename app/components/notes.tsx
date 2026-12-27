@@ -407,8 +407,11 @@ export function NotesPanel({
     async (name: string) => {
       setView("edit");
       await store.open(name);
+      // back on a page that can still be written: ready to go on, like the
+      // book is when it opens
+      if (!lockAll && !isSealed(name, todayStamp())) cursorSoon(150);
     },
-    [store],
+    [store, cursorSoon, lockAll],
   );
 
   /* first open: resume the freshest unsent draft, else tonight */
@@ -621,13 +624,23 @@ export function NotesPanel({
   /** the page whose photo is being looked at */
   const [viewing, setViewing] = useState<string | null>(null);
   const viewOpen = open && !camera && viewing !== null && viewing === activeFile && photo.here !== null && photo.here.is !== "none";
-  const closeView = useCallback(() => setViewing(null), []);
+  /** where there is no keyboard to pop up over the photo, the caret returns */
+  const backToWords = useCallback(() => {
+    if (window.matchMedia("(pointer: fine)").matches) window.setTimeout(() => editorRef.current?.focus(), 50);
+  }, []);
+  const closeView = useCallback(() => {
+    setViewing(null);
+    backToWords();
+  }, [backToWords]);
   const pickPhoto = useCallback(() => {
     void store.flush(); // the camera may push us out of memory: words first
     (document.activeElement as HTMLElement | null)?.blur(); // the keyboard goes down
     setCamera(true);
   }, [store]);
-  const closeCamera = useCallback(() => setCamera(false), []);
+  const closeCamera = useCallback(() => {
+    setCamera(false);
+    backToWords();
+  }, [backToWords]);
 
   /* a day with a photo and not one word has no page file; the archive
      still has to be able to open it */
@@ -1120,7 +1133,13 @@ export function NotesPanel({
               )}
             </span>
           </div>
-          <div className={"notes-tools" + (lockAll ? " tools-locked" : "")} aria-label="Formatting">
+          {/* a tool works on the words being written: pressing one leaves the
+              caret, and the phone's keyboard, where they are */}
+          <div
+            className={"notes-tools" + (lockAll ? " tools-locked" : "")}
+            aria-label="Formatting"
+            onMouseDown={(e) => e.preventDefault()}
+          >
             <button
               type="button"
               onClick={() => editorRef.current?.toggle("list")}
@@ -1288,11 +1307,11 @@ export function NotesPanel({
       )}
       {viewOpen && activeFile && (
         <PhotoView
-          photo={photo.here?.is === "there" ? photo.here.photo : null}
+          dots={photo.here?.is === "there" ? photo.here.dots : null}
           title={photoTitle}
           day={prettyName(activeFile, lang).replace(/ · .*$/, "")}
           look={look}
-          fixed={sealed}
+          may={lockAll ? "look" : sealed ? "remove" : "change"}
           busy={photo.busy}
           onReplace={pickPhoto}
           onTakeOff={() => void photo.takeOff(activeFile).then(closeView)}

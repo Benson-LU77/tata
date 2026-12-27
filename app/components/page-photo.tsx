@@ -7,7 +7,7 @@ import { logDebug } from "../lib/debuglog";
 import { todayStamp } from "../lib/notes/doc-store";
 import { closeEyes, composeYou, type YouLook } from "../lib/city/sprites/compose";
 import { CLOSE, closeKey, keptLive, keptSpots, keptStill, layOut, snow, type Spot } from "../lib/notes/camera-art";
-import { DOTS_H, DOTS_W, keepsake, photoName, pixelated, remembered, sheet } from "../lib/notes/photo";
+import { keepsake, photoName, pixelated, remembered, sheet } from "../lib/notes/photo";
 import { calm, lineWidth, over, useDotRoom } from "./dot-room";
 
 /** what is known about the open page's photo. "none" is only ever said after
@@ -15,7 +15,7 @@ import { calm, lineWidth, over, useDotRoom } from "./dot-room";
  *  on top of it by mistake */
 type Known =
   | { page: string; is: "none" | "unread" }
-  | { page: string; is: "there"; photo: Blob; dots: string };
+  | { page: string; is: "there"; dots: string };
 
 const dayOf = (name: string) => name.match(/\d{4}-\d{2}-\d{2}/)?.[0];
 
@@ -39,7 +39,7 @@ export function usePagePhoto(box: PhotoBox | null, file: string | null) {
       try {
         const photo = await box.read(photoName(page));
         next = photo
-          ? { page, is: "there", photo, dots: await pixelated(photo) }
+          ? { page, is: "there", dots: await pixelated(photo) }
           : { page, is: "none" };
       } catch (err) {
         logDebug("photo", `${page}: ${String(err).slice(0, 60)}`);
@@ -96,7 +96,7 @@ export function usePagePhoto(box: PhotoBox | null, file: string | null) {
           // a photo is only on the page once it has been read back from it
           const back = await box.read(photoName(on));
           if (back?.size !== photo.size) throw new Error("did not land");
-          return { page: on, is: "there", photo, dots };
+          return { page: on, is: "there", dots };
         },
         "photo.bad.save",
       ),
@@ -133,13 +133,13 @@ export function usePagePhoto(box: PhotoBox | null, file: string | null) {
 
 class Unopenable extends Error {}
 
-/** the photo as it was taken, on its own page of the album */
+/** the day's photo on a page of the album: the same drawing the diary shows */
 export function PhotoView({
-  photo,
+  dots,
   title,
   day,
   look,
-  fixed,
+  may,
   busy,
   onReplace,
   onTakeOff,
@@ -148,13 +148,14 @@ export function PhotoView({
   t,
 }: {
   /** null = there is one, but it would not open */
-  photo: Blob | null;
+  dots: string | null;
   title: string;
   /** written under it, like on the print */
   day: string;
   look: YouLook;
-  /** a past day: to be looked at, not changed */
-  fixed: boolean;
+  /** today's can be changed; a past day's can only be taken off, as its words
+   *  can no longer be changed either; in the demo city it is only looked at */
+  may: "change" | "remove" | "look";
   busy: boolean;
   onReplace: () => void;
   onTakeOff: () => void;
@@ -163,21 +164,11 @@ export function PhotoView({
   t: (key: string) => string;
 }) {
   const [asking, setAsking] = useState(false);
-  const [shape, setShape] = useState<{ w: number; h: number } | null>(null);
   const selfRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
   const downRef = useRef<string | null>(null);
   const askedRef = useRef(0);
   const room = useDotRoom(selfRef);
-
-  useEffect(() => {
-    const img = imgRef.current;
-    if (!img || !photo) return;
-    const url = URL.createObjectURL(photo);
-    img.src = url;
-    return () => URL.revokeObjectURL(url);
-  }, [photo]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -193,12 +184,12 @@ export function PhotoView({
     const awake = composeYou(look).you_S_i;
     return { awake, shut: closeEyes(awake) };
   }, [look]);
-  const keys = !fixed;
-  const retryOnly = fixed && !photo;
+  const retryOnly = may !== "change" && !dots;
+  const keys = asking || retryOnly || may === "change" ? 2 : may === "remove" ? 1 : 0;
   const l = useMemo(() => (room ? layOut("choose", room) : null), [room]);
   const s = useMemo(
-    () => (l ? keptSpots(l, (photo && shape?.w) || DOTS_W, (photo && shape?.h) || DOTS_H, you.awake.length * 2, fixed && !!photo) : null),
-    [l, photo, shape, you, fixed],
+    () => (l ? keptSpots(l, you.awake.length * 2, may === "look" && !!dots) : null),
+    [l, dots, you, may],
   );
 
   useEffect(() => {
@@ -225,7 +216,7 @@ export function PhotoView({
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.drawImage(page(), 0, 0);
       c.translate(l.ox, l.oy);
-      keptLive(c, s, { you: blink ? you.shut : you.awake, mood, down, keys: keys || retryOnly, heart: photo ? heart : null });
+      keptLive(c, s, { you: blink ? you.shut : you.awake, mood, down, keys, heart: dots ? heart : null });
       closeKey(c, CLOSE, down === "close");
     };
     raf = requestAnimationFrame(tick);
@@ -240,15 +231,16 @@ export function PhotoView({
       c.canvas.removeEventListener("contextrestored", again);
       window.removeEventListener("webglcontextrestored", again, true);
     };
-  }, [room, l, s, you, day, keys, retryOnly, photo]);
+  }, [room, l, s, you, day, keys, dots]);
 
   const ask = (yes: boolean) => {
     askedRef.current = performance.now();
     setAsking(yes);
   };
   /** "remove" is asked where "remove" was pressed: a quick second tap of the
-   *  same finger has not answered yet */
-  const settled = () => performance.now() - askedRef.current > 400;
+   *  same finger has not answered yet. By when the finger came down, not by
+   *  when a busy phone got round to it */
+  const settled = (e: { timeStamp: number }) => e.timeStamp - askedRef.current > 400;
   const place = (at: Spot) => (room && l ? over(room, l, at) : {});
   const press = (name: string | null) => {
     downRef.current = name;
@@ -270,31 +262,26 @@ export function PhotoView({
       {room && (
         <canvas ref={canvasRef} width={room.w} height={room.h} style={{ width: room.w * room.u, height: room.h * room.u }} aria-hidden="true" />
       )}
-      {photo && (
-        // eslint-disable-next-line @next/next/no-img-element -- a local blob, nothing to optimise
-        <img
-          ref={imgRef}
-          alt={title}
-          style={{ ...(s ? place(s.photo) : {}), visibility: shape ? "visible" : "hidden" }}
-          onLoad={(e) => setShape({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
-        />
+      {dots && s && (
+        // eslint-disable-next-line @next/next/no-img-element -- drawn here, nothing to optimise
+        <img src={dots} alt={title} style={place(s.photo)} />
       )}
       {s && (
         <>
           <button type="button" style={place(CLOSE)} onClick={onClose} aria-label={t("common.close")} data-key="close" />
-          {!photo && (
+          {!dots && (
             <p className="cam-dark" style={place(s.photo)}>
               {t("photo.bad.read")}
             </p>
           )}
-          {photo && (
+          {dots && (
             <p className="cam-line cam-day" style={place(s.date)}>
               {day}
             </p>
           )}
           {asking && (
             <p role="status" className="cam-line kept-ask" style={place(s.say)}>
-              {t("photo.sure")}
+              {t(may === "change" ? "photo.sure" : "photo.sure.past")}
             </p>
           )}
           {asking ? (
@@ -302,19 +289,24 @@ export function PhotoView({
               <button type="button" className="cam-key" style={place(s.yes)} onClick={() => ask(false)} data-key="yes">
                 {t("photo.sure.no")}
               </button>
-              <button type="button" className="cam-key" style={place(s.no)} disabled={busy} onClick={() => settled() && onTakeOff()} data-key="no">
+              <button type="button" className="cam-key" style={place(s.no)} disabled={busy} onClick={(e) => settled(e) && onTakeOff()} data-key="no">
                 {t("photo.sure.yes")}
               </button>
             </>
           ) : (
             <>
-              {(keys || retryOnly) && (
-                <button type="button" className="cam-key" style={place(s.yes)} disabled={busy} onClick={photo ? onReplace : onRetry} data-key="yes">
-                  {t(busy ? "photo.busy" : photo ? "photo.replace" : "photo.retry")}
+              {(may === "change" || retryOnly) && (
+                <button type="button" className="cam-key" style={place(s.yes)} disabled={busy} onClick={dots ? onReplace : onRetry} data-key="yes">
+                  {t(busy ? "photo.busy" : dots ? "photo.replace" : "photo.retry")}
                 </button>
               )}
-              {keys && (
-                <button type="button" className="cam-key" style={place(s.no)} disabled={busy} onClick={() => settled() && ask(true)} data-key="no">
+              {may === "change" && (
+                <button type="button" className="cam-key" style={place(s.no)} disabled={busy} onClick={(e) => settled(e) && ask(true)} data-key="no">
+                  {t("photo.remove")}
+                </button>
+              )}
+              {may === "remove" && dots && (
+                <button type="button" className="cam-key" style={place(s.off)} disabled={busy} onClick={(e) => settled(e) && ask(true)} data-key="off">
                   {t("photo.remove")}
                 </button>
               )}

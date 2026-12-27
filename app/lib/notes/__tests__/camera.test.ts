@@ -85,19 +85,21 @@ describe("the page a photo is kept on", () => {
     { w: 188, h: 334, top: 13, bottom: 2 },
     { w: 197, h: 426, top: 33, bottom: 19 },
   ];
-  it("holds a picture of any shape, whole, clear of the words and the keys", () => {
+  it("shows the diary's own dots one for one, clear of the words and the keys", () => {
     for (const room of rooms)
-      for (const [w, h] of [[156, 84], [3024, 4032], [4032, 3024], [1179, 2556], [6000, 1500]])
-        for (const whole of [false, true]) {
-          const l = layOut("choose", room);
-          const s = keptSpots(l, w, h, 46, whole);
-          expect(s.card.x).toBeGreaterThanOrEqual(15);
-          expect(s.card.x + s.card.w).toBeLessThanOrEqual(182);
-          expect(s.card.y).toBeGreaterThanOrEqual(48 + 26); // the cat's headroom
-          expect(s.date.y + s.date.h).toBeLessThanOrEqual(s.card.y + s.card.h);
-          if (!whole) expect(s.card.y + s.card.h).toBeLessThanOrEqual(s.say.y);
-          expect(s.say.y + s.say.h).toBeLessThanOrEqual(s.yes.y);
-          if (s.photo.w > 24 && s.photo.h > 12) expect(Math.abs(s.photo.w - (s.photo.h * w) / h)).toBeLessThan(1 + w / h);
-        }
+      for (const whole of [false, true]) {
+        const l = layOut("choose", room);
+        const s = keptSpots(l, 46, whole);
+        expect([s.photo.w, s.photo.h]).toEqual([DOTS_W, DOTS_H]);
+        expect(s.card.x).toBeGreaterThanOrEqual(15);
+        expect(s.card.x + s.card.w).toBeLessThanOrEqual(182);
+        expect(s.card.y).toBeGreaterThanOrEqual(48 + 26); // the cat's headroom
+        expect(s.date.y + s.date.h).toBeLessThanOrEqual(s.card.y + s.card.h);
+        if (!whole) expect(s.card.y + s.card.h).toBeLessThanOrEqual(s.say.y);
+        expect(s.say.y + s.say.h).toBeLessThanOrEqual(s.yes.y);
+        // the one key of a past day stands in the same row, in the middle
+        expect([s.off.y, s.off.h]).toEqual([s.yes.y, s.yes.h]);
+        expect(s.off.x * 2 + s.off.w).toBe(197);
+      }
   });
 });
