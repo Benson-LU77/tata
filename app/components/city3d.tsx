@@ -447,7 +447,7 @@ void main() {
   vec3 n = abs(vNormal);
   bool top = n.y > 0.5;
   bool side = !top && n.x > n.z;
-  float part = floor(vInfo.z + 0.5); // 0 wall 1 street floor 2 trim 3 tank 4 lantern 5 lit panel 6 cornice 7 lamplight
+  float part = floor(vInfo.z + 0.5); // 0 wall 1 street floor 2 trim 3 tank 4 lantern 5 lit panel 6 cornice 7 lamplight 8 small house
   float rnd = vInfo.y;
   bool amber = vTint.r > 1.9;
 
@@ -456,7 +456,7 @@ void main() {
   float L = top ? 6.0 : (side ? 3.0 : 5.0);
   float glow = -1.0; // a lit pixel ignores the wall's own tone
 
-  if (part > 6.5) {
+  if (part > 6.5 && part < 7.5) {
     // what a street lamp does to the ground: a pool, thinning at its rim
     if (!top) discard;
     float r = length(vLocal.xz) / (vSize.x * 0.5);
@@ -470,7 +470,7 @@ void main() {
     float ex = vSize.x * 0.5 - abs(vLocal.x);
     float ez = vSize.z * 0.5 - abs(vLocal.z);
     float e = min(ex, ez);
-    if ((part < 0.5 || part > 5.5) && min(vSize.x, vSize.z) > 0.6) {
+    if ((part < 0.5 || (part > 5.5 && part < 6.5)) && min(vSize.x, vSize.z) > 0.6) {
       // parapet, its shadow, then the roof itself
       if (e < 0.085) L = 7.0;
       else if (e < 0.19) L = 4.0;
@@ -485,7 +485,7 @@ void main() {
           L = leaf > 0.7 ? 5.0 : (leaf > 0.3 ? 4.0 : 3.0);
         }
       }
-    } else if (part > 0.5 && part < 1.5) L = 6.0;
+    } else if ((part > 0.5 && part < 1.5) || part > 7.5) L = 6.0;
     else {
       L = 6.4;
       // a broad lid (hall, dock, deck) is laid in planks, with a lit rim
@@ -607,6 +607,33 @@ void main() {
       if (glow < 0.0 && !(door && up < 0.07)) {
         if (up < 0.09) L = 1.0;
         else if (min(u, w - u) < PXU) L = side ? 4.0 : 6.0;
+      }
+    } else if (part > 7.5) {
+      // a small house: thirteen pixels of wall, so everything on it is
+      // counted from the middle - a door, a window either side, no noise
+      float x = u - w * 0.5;
+      float row = floor(up / 0.45);
+      float v = up - row * 0.45;
+      bool room = (row + 1.0) * 0.45 < vSize.y + 0.02;
+      float off = side ? 0.24 : (row < 0.5 ? 0.335 : 0.25);
+      float wx = abs(abs(x) - w * off);
+      float ww = PXU * (!side && row < 0.5 ? 1.1 : 1.5); // clear of the door frame
+      L = side ? 3.0 : 5.0;
+      if (rnd > 0.6) L -= 0.8; // some are built of darker stone
+      if (room && wx < ww && v > 0.17 && v < 0.42) {
+        vec2 cell = vec2((x < 0.0 ? 1.0 : 2.0) + sideK + floor(rnd * 97.0), row);
+        L = side ? 1.0 : 2.0;
+        if (lamp(cell, 0.2 + vInfo.x * 0.3) > 0.5) glow = 8.0 + step(0.45, hash(cell + 3.0));
+      } else if (room && wx < ww && v > 0.085 && v <= 0.17) L += 1.6; // the sill
+      if (!side && row < 0.5 && abs(x) < PXU * 2.5) {
+        // the door: a pale frame, a dark leaf, a step
+        L = abs(x) > PXU * 1.5 || up > 0.42 ? 7.0 : 1.0;
+        if (up < 0.085) L = 7.0;
+        glow = -1.0;
+      } else if (glow < 0.0) {
+        if (up < 0.085) L = 1.0; // where the wall meets the ground
+        else if (min(u, w - u) < PXU) L = side ? 4.0 : 6.0;
+        else if (down < 0.09) L -= 1.5; // shade under the eaves
       }
     } else if (part < 2.5 || part > 5.5) {
       if (down < 0.07) L += 1.0;
@@ -788,7 +815,7 @@ void main() {
 }
 `;
 
-const PART_CODE = { wall: 0, street: 1, trim: 2, tank: 3, lantern: 4, panel: 5, cornice: 6, pool: 7 } as const;
+const PART_CODE = { wall: 0, street: 1, trim: 2, tank: 3, lantern: 4, panel: 5, cornice: 6, pool: 7, house: 8 } as const;
 
 type Handles = {
   renderer: THREE.WebGLRenderer;

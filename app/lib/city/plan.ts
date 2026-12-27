@@ -23,6 +23,8 @@ export type Lot = {
   lit: number;
   /** special archetype earned by how the note was written (see ARCH_*) */
   arch?: number;
+  /** several pages share this day's plot, so each builds on a quarter of it */
+  shared?: boolean;
 };
 
 /** conditional archetypes — the city remembers how you wrote */
@@ -170,7 +172,10 @@ export function planCity(
         date,
         x: cx + dx,
         z: cz + dz,
-        half: (many ? CELL / 4 : CELL / 2) * (0.62 + rand() * 0.16),
+        // a quarter plot is built nearly to its edge, or its walls are too
+        // narrow to hold a door and two windows
+        half: many ? (CELL / 4) * (0.84 + rand() * 0.06) : (CELL / 2) * (0.62 + rand() * 0.16),
+        ...(many ? { shared: true } : {}),
         floors: floorsOf(note.words),
         seed,
         lit: Math.max(0.08, 1 - age / (30 * DAY_MS)),
