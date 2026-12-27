@@ -175,6 +175,10 @@ export function terrainFor(plan: CityPlan, plots: Plot[] = []): TerrainMap {
     stampOver(data, w, h, originX, originZ, p.doorX - 0.75, p.z1 - 0.5, p.doorX + 0.75, p.roadZ + 0.5, T_PATH);
   }
 
+  // where two shores have closed around a scrap of sea it is no strait any
+  // more, only a black hole in the ground: those fill in as meadow
+  fillPuddles(data, w, h, Math.round(0.8 * TERRAIN_RES));
+
   // streets & plazas stamped over the meadow, block by block
   const stamp = (x0: number, z0: number, x1: number, z1: number, id: number) => {
     const ax = Math.max(0, Math.floor((x0 - originX) * TERRAIN_RES));
@@ -216,4 +220,65 @@ export function terrainFor(plan: CityPlan, plots: Plot[] = []): TerrainMap {
   }
 
   return { minX: originX, minZ: originZ, w, h, worldW: w / TERRAIN_RES, worldH: h / TERRAIN_RES, data };
+}
+
+/** how many cells each one is from the nearest marked cell, diagonals as one */
+function stepsFrom(marked: (i: number) => boolean, w: number, h: number): Uint16Array {
+  const d = new Uint16Array(w * h).fill(65000);
+  const near = (i: number, j: number) => {
+    if (d[j] + 1 < d[i]) d[i] = d[j] + 1;
+  };
+  for (let i = 0; i < d.length; i += 1) {
+    if (marked(i)) d[i] = 0;
+    const x = i % w;
+    if (x > 0) near(i, i - 1);
+    if (i < w) continue;
+    near(i, i - w);
+    if (x > 0) near(i, i - w - 1);
+    if (x < w - 1) near(i, i - w + 1);
+  }
+  for (let i = d.length - 1; i >= 0; i -= 1) {
+    const x = i % w;
+    if (x < w - 1) near(i, i + 1);
+    if (i >= w * (h - 1)) continue;
+    near(i, i + w);
+    if (x > 0) near(i, i + w - 1);
+    if (x < w - 1) near(i, i + w + 1);
+  }
+  return d;
+}
+
+/** water turns to grass, in place, unless it is part of the open sea: a pool
+ *  with no way out does, and so does a slit no wider than twice `reach` */
+export function fillPuddles(data: Uint8Array, w: number, h: number, reach = 0): void {
+  const wet = (i: number) => data[i] === T_WATER || data[i] === 0;
+  const shore = stepsFrom((i) => !wet(i), w, h);
+  const open = new Uint8Array(w * h);
+  const queue: number[] = [];
+  const flood = (i: number) => {
+    if (open[i] || shore[i] <= reach) return;
+    open[i] = 1;
+    queue.push(i);
+  };
+  for (let x = 0; x < w; x += 1) {
+    flood(x);
+    flood((h - 1) * w + x);
+  }
+  for (let z = 0; z < h; z += 1) {
+    flood(z * w);
+    flood(z * w + w - 1);
+  }
+  while (queue.length > 0) {
+    const i = queue.pop()!;
+    const x = i % w;
+    if (x > 0) flood(i - 1);
+    if (x < w - 1) flood(i + 1);
+    if (i >= w) flood(i - w);
+    if (i < w * (h - 1)) flood(i + w);
+  }
+  // the flood kept its distance from the shore: give it the last steps back
+  const sea = stepsFrom((i) => open[i] === 1, w, h);
+  for (let i = 0; i < data.length; i += 1) {
+    if (wet(i) && sea[i] > reach) data[i] = T_GRASS;
+  }
 }

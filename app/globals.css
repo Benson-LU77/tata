@@ -2200,11 +2200,12 @@ label.panel-export {
   max-height: 46vh;
   overflow-y: auto;
 }
+.search-veil input::-webkit-search-cancel-button { display: none; } /* the × beside it clears */
 .search-results button {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 9px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 10px 12px;
   border: 1px solid var(--line);
   background: var(--v1);
   font: 400 12px/1.25 var(--mono);
@@ -2214,6 +2215,18 @@ label.panel-export {
 }
 .search-results button:hover { border-color: var(--v4); }
 .search-results em { color: var(--dim); font-style: normal; white-space: nowrap; }
+.search-day { display: flex; justify-content: space-between; gap: 12px; }
+.search-day strong { font-weight: 400; color: var(--v5); }
+.search-day small { margin-left: 8px; font: inherit; color: var(--dim); }
+.search-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.35;
+  color: var(--v7);
+}
+.search-line mark { background: none; color: var(--amber); }
+.search-results p { margin: 0; padding: 9px 12px; background: var(--v1); font: 400 12px/1.5 var(--mono); color: var(--dim); }
 .search-empty {
   margin-top: 10px;
   padding: 9px 12px;

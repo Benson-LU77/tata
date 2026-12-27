@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { City3D } from "./components/city3d";
 import { OVERTURE_MS } from "./lib/city/overture";
-import { NotesPanel } from "./components/notes";
+import { NotesPanel, prettyName } from "./components/notes";
 import { Hum } from "./lib/hum";
 import { planCity } from "./lib/city/plan";
 import { CityMinimap } from "./components/city-minimap";
 import { DebugPanel } from "./components/debug-panel";
-import { demoMetrics, displayFile, loadCityMetrics, dateOf } from "./lib/city/metrics";
+import { demoMetrics, displayFile, loadCityMetrics, dateOf, snippetOf } from "./lib/city/metrics";
 import type { NoteMetric } from "./lib/city/metrics";
 import { loadConfig } from "./lib/obsidian";
 import { resolveBridge } from "./lib/bridge";
@@ -51,6 +51,9 @@ import type { Lang } from "./lib/i18n";
 
 /* the first thing a newcomer sees: a letter, waiting to be opened. The
    greys, then three ambers for the wax seal and the pencil. */
+/** rows a search lists before it asks for a longer word */
+const SEARCH_ROWS = 40;
+
 const MAIL_PAL = [...INK.slice(0, 10), "#e0a84f", "#9a6a2a", "#f6d08a"];
 
 /** frozen archetype verdicts — module-level so render stays pure while the
@@ -114,7 +117,7 @@ export default function Home() {
   // boot from the synchronous cache: the async load still runs and
   // wins, but the first frame already wears your clothes
   const [game, setGame] = useState<GameState>(() => cachedGameState());
-  const [searchHits, setSearchHits] = useState<Set<string> | null>(null);
+  const [searchHits, setSearchHits] = useState<Map<string, string> | null>(null);
   /* the slow-road search cache: page text by file, keyed off mtime */
   const searchDocsRef = useRef(new Map<string, { mtime: number; text: string }>());
   const [monthIx, setMonthIx] = useState(-1);
@@ -1403,13 +1406,13 @@ export default function Home() {
     }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      const finish = (names: string[]) => {
-        if (!controller.signal.aborted) setSearchHits(new Set(names));
+      const finish = (found: [string, string][]) => {
+        if (!controller.signal.aborted) setSearchHits(new Map(found));
       };
       if (client.search) {
         client
           .search(q, controller.signal)
-          .then((found) => finish(found.map((f) => f.name)))
+          .then((found) => finish(found.map((f) => [f.name, snippetOf(f.snippet, q)])))
           .catch(() => {});
         return;
       }
@@ -1419,7 +1422,7 @@ export default function Home() {
       void (async () => {
         const ql = q.toLowerCase();
         const cache = searchDocsRef.current;
-        const hits: string[] = [];
+        const hits: [string, string][] = [];
         const files = metrics.map((m) => ({ file: m.file, mtime: m.mtime }));
         for (let i = 0; i < files.length && !controller.signal.aborted; i += 8) {
           await Promise.all(
@@ -1428,13 +1431,13 @@ export default function Home() {
               if (!entry || entry.mtime !== mtime) {
                 try {
                   const doc = await client.readDoc(file);
-                  entry = { mtime, text: (doc.content ?? "").toLowerCase() };
+                  entry = { mtime, text: doc.content ?? "" };
                   cache.set(file, entry);
                 } catch {
                   return; // an unreadable page just isn't a hit
                 }
               }
-              if (entry.text.includes(ql)) hits.push(file);
+              if (entry.text.toLowerCase().includes(ql)) hits.push([file, snippetOf(entry.text, q)]);
             }),
           );
         }
@@ -1463,8 +1466,19 @@ export default function Home() {
       metrics.filter((m) => displayFile(m.file).toLowerCase().includes(q)).map((m) => m.file),
     );
     if (!searchHits) return byName;
-    return new Set([...byName, ...searchHits]);
+    return new Set([...byName, ...searchHits.keys()]);
   }, [searchOpen, query, metrics, searchHits]);
+
+  /** what the search lists: newest day first, whatever was edited last */
+  const found = useMemo(
+    () =>
+      matches
+        ? metrics
+            .filter((m) => matches.has(m.file))
+            .sort((a, b) => (a.date === b.date ? b.mtime - a.mtime : a.date < b.date ? 1 : -1))
+        : [],
+    [matches, metrics],
+  );
 
   /* ---------- month travel ---------- */
 
@@ -1508,6 +1522,9 @@ export default function Home() {
       const d = new Date(t2);
       return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
     };
+    // a young city has few days to show: each one stays up longer, so the
+    // whole of it lasts some eight seconds, but never a second and a half a day
+    const beat = Math.min(1500, Math.max(130, 8000 / Math.ceil(total / stepDays)));
     let cur = startT;
     const kick = window.setTimeout(() => setReplayDate(fmt(startT)), 0);
     const id = window.setInterval(() => {
@@ -1518,7 +1535,7 @@ export default function Home() {
         return;
       }
       setReplayDate(fmt(cur));
-    }, 130);
+    }, beat);
     return () => {
       window.clearTimeout(kick);
       window.clearInterval(id);
@@ -2263,7 +2280,7 @@ export default function Home() {
         )}
         {touchPick && !writeOpen && (
           <div className="pick-chip" role="dialog">
-            <strong>{displayFile(touchPick).replace(/\.md$/, "")}</strong>
+            <strong>{prettyName(touchPick, lang)}</strong>
             <em>
               {metrics.find((m) => m.file === touchPick)?.words ?? 0}
               {t("notes.wordunit")}
@@ -2333,7 +2350,7 @@ export default function Home() {
             style={{ left: hover.x, top: hover.y - 34 }}
             aria-hidden="true"
           >
-            {hover.file === "__billboard__" ? t("board.name") : displayFile(hover.file).replace(/\.md$/, "")}
+            {hover.file === "__billboard__" ? t("board.name") : prettyName(hover.file, lang)}
           </div>
         )}
         {empty && looked && introDone && !welcomeOpen && !writeOpen && (
@@ -2471,15 +2488,10 @@ export default function Home() {
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return; // picking a candidate, not submitting
-                if (event.key === "Enter" && matches && matches.size > 0) {
-                  const best = metrics
-                    .filter((m) => matches.has(m.file))
-                    .sort((a, b) => b.mtime - a.mtime)[0];
-                  if (best) {
-                    openWrite(best.file);
-                    setSearchOpen(false);
-                    setQuery("");
-                  }
+                if (event.key === "Enter" && found.length > 0) {
+                  openWrite(found[0].file);
+                  setSearchOpen(false);
+                  setQuery("");
                 }
               }}
               placeholder={t("search.placeholder")}
@@ -2497,13 +2509,14 @@ export default function Home() {
               ×
             </button>
           </div>
-          {matches && matches.size > 0 && (
+          {found.length > 0 && (
             <div className="search-results">
-              {metrics
-                .filter((m) => matches.has(m.file))
-                .sort((a, b) => b.mtime - a.mtime)
-                .slice(0, 12)
-                .map((m) => (
+              {found.slice(0, SEARCH_ROWS).map((m) => {
+                const line = searchHits?.get(m.file) || m.lead || "";
+                const q = query.trim();
+                const at = q ? line.toLowerCase().indexOf(q.toLowerCase()) : -1;
+                const year = m.date.slice(0, 4);
+                return (
                   <button
                     key={m.file}
                     type="button"
@@ -2513,13 +2526,33 @@ export default function Home() {
                       setQuery("");
                     }}
                   >
-                    <strong>{displayFile(m.file).replace(/\.md$/, "")}</strong>
-                    <em>
-                      {m.words}
-                      {t("notes.wordunit")}
-                    </em>
+                    <span className="search-day">
+                      <strong>
+                        {prettyName(m.file, lang)}
+                        {today && year !== today.slice(0, 4) && <small>{year}</small>}
+                      </strong>
+                      <em>
+                        {m.words}
+                        {t("notes.wordunit")}
+                      </em>
+                    </span>
+                    {line && (
+                      <span className="search-line">
+                        {at < 0 ? line : (
+                          <>
+                            {line.slice(0, at)}
+                            <mark>{line.slice(at, at + q.length)}</mark>
+                            {line.slice(at + q.length)}
+                          </>
+                        )}
+                      </span>
+                    )}
                   </button>
-                ))}
+                );
+              })}
+              {found.length > SEARCH_ROWS && (
+                <p>{t("search.more").replace("{n}", String(found.length - SEARCH_ROWS))}</p>
+              )}
             </div>
           )}
           {query.trim() !== "" && matches && matches.size === 0 && (

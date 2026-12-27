@@ -549,7 +549,13 @@ void main() {
             glow = up < 0.22 && hash(vec2(floor(u / PXU), rnd * 31.0)) > 0.5 ? 6.0 : 8.0;
           } else if (up > 0.34) L += 1.0;
         }
-      } else if (up < 0.08) L -= 1.0;
+      }
+      // the building's own outline: under snow the paving is the very grey of
+      // this wall, and without it the upper floors stood on nothing
+      if (glow < 0.0 && !(door && up < 0.07)) {
+        if (up < 0.09) L = 1.0;
+        else if (min(u, w - u) < PXU) L = side ? 4.0 : 6.0;
+      }
     } else if (part < 2.5 || part > 5.5) {
       if (down < 0.07) L += 1.0;
       if (vWorld.y < 0.08) L -= 1.0;
@@ -2915,10 +2921,19 @@ export function City3D({
       setOffRef.current = plan.lots.length > 0; // that evening is behind you
       if (!overture) {
         viewRef.current = homeView(plan.lots.length);
-        // the first weeks open on the plot that is waiting, and what stands by it
-        if (plan.tonight && plan.lots.length <= 14) {
-          panRef.current.x = (plan.tonight.x - centerRef.current.x) * 0.45;
-          panRef.current.z = (plan.tonight.z - centerRef.current.z) * 0.45;
+        // the city opens on the plot that is waiting, or on what tonight built:
+        // a young one leans towards it, an old one goes to that month
+        const newest = plan.lots.reduce<Lot | null>((a, l) => (a && a.date >= l.date ? a : l), null);
+        const here = plan.tonight ?? (plan.lots.length > 14 ? newest : null);
+        if (here) {
+          const dx = here.x - centerRef.current.x;
+          const dz = here.z - centerRef.current.z;
+          const lean = plan.lots.length <= 14 ? 0.45 : Math.max(0.45, 1 - 3 / Math.max(3, Math.hypot(dx, dz)));
+          panRef.current.x = dx * lean;
+          panRef.current.z = dz * lean;
+          // and you are out walking on that side of the month, not behind it
+          const you = h.creatures.find((c) => c.kind === "you" && !c.stand);
+          if (you) shiftRef.current.set(you.key, clockAt(you, plan, performance.now() / 1000, { x: here.x + 3, z: here.z + 3 }));
         }
       }
     }

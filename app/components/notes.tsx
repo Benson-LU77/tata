@@ -80,7 +80,7 @@ function shortLabel(file: string) {
   return head.slice(0, head.slice(0, 3).some((c) => c > "\u2e7f") ? 2 : 3).join("");
 }
 
-function prettyName(raw: string, lang?: "en" | "zh") {
+export function prettyName(raw: string, lang?: "en" | "zh") {
   const file = displayFile(raw);
   const daily = file.match(/^(\d{4})-(\d{2})-(\d{2}) (Today|Tonight)\.md$/);
   if (lang === "zh") {
@@ -91,7 +91,10 @@ function prettyName(raw: string, lang?: "en" | "zh") {
     // a daily page keeps "Today" in its file name forever; only today's is
     return file.startsWith(todayStamp()) ? `${day} · 今天` : day;
   }
-  if (daily) return `${MONTHS[Number(daily[2]) - 1]} ${Number(daily[3])} · Today`;
+  if (daily) {
+    const day = `${MONTHS[Number(daily[2]) - 1]} ${Number(daily[3])}`;
+    return file.startsWith(todayStamp()) ? `${day} · Today` : day;
+  }
   const m = file.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2})\.(\d{2})\.md$/);
   if (!m) return file.replace(/\.md$/, "");
   return `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])} · ${m[4]}:${m[5]}`;

@@ -30,17 +30,39 @@ export function tagsOf(text: string): string[] {
   return [...out];
 }
 
+const bodyOf = (text: string) => text.replace(/^---\n[\s\S]*?\n---(\n|$)/, "").replace(STAMP, "");
+
+/** one line as it reads, without its markdown */
+const bare = (raw: string) =>
+  raw
+    .replace(/^[\s>]*(#{1,6}\s+|[-*+]\s+(\[.\]\s*)?|\d+[.)]\s+)?/, "")
+    .replace(/!?\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|~~|==|`)/g, "")
+    .trim();
+
+/** the line a search found, cut so the word itself is always in view */
+export function snippetOf(text: string, query: string): string {
+  const q = query.trim().toLowerCase();
+  if (!q) return "";
+  for (const raw of bodyOf(text).split("\n")) {
+    const line = bare(raw);
+    const at = line.toLowerCase().indexOf(q);
+    if (at < 0) continue;
+    // start a few characters before the word, never inside a surrogate pair
+    const before = Array.from(line.slice(0, at));
+    const from = before.length > 10 ? before.length - 8 : 0;
+    const cut = before.slice(from).join("") + line.slice(at);
+    return (from > 0 ? "…" : "") + Array.from(cut).slice(0, 60 + q.length).join("");
+  }
+  return "";
+}
+
 /** the first line somebody wrote, bare of markdown: how a day is recognised */
 export function leadOf(text: string): string {
-  const body = text.replace(/^---\n[\s\S]*?\n---(\n|$)/, "").replace(STAMP, "");
-  for (const raw of body.split("\n")) {
+  for (const raw of bodyOf(text).split("\n")) {
     if (raw.includes("[!")) continue; // a callout's label is not a sentence
-    const line = raw
-      .replace(/^[\s>]*(#{1,6}\s+|[-*+]\s+(\[.\]\s*)?|\d+[.)]\s+)?/, "")
-      .replace(/!?\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/(\*\*|__|~~|==|`)/g, "")
-      .trim();
+    const line = bare(raw);
     if (/[\p{L}\p{N}]/u.test(line)) return Array.from(line).slice(0, 60).join("");
   }
   return "";
