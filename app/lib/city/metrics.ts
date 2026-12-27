@@ -13,7 +13,9 @@ import type { NoteMetric } from "./layout";
 
 export type { NoteMetric };
 
-/** CJK-aware word count — plain split() undercounts Chinese by ~everything. */
+/** the hour a page puts on itself, "###### 22:10" — nobody wrote that */
+const STAMP = /^#{1,6}[ \t]+\d{1,2}:\d{2}[ \t]*$/gm;
+
 /** outgoing wikilink targets, names only */
 export function linksOf(text: string): string[] {
   const out = new Set<string>();
@@ -28,7 +30,47 @@ export function tagsOf(text: string): string[] {
   return [...out];
 }
 
-export function countWords(text: string): number {
+const bodyOf = (text: string) => text.replace(/^---\n[\s\S]*?\n---(\n|$)/, "").replace(STAMP, "");
+
+/** one line as it reads, without its markdown */
+const bare = (raw: string) =>
+  raw
+    .replace(/^[\s>]*(#{1,6}\s+|[-*+]\s+(\[.\]\s*)?|\d+[.)]\s+)?/, "")
+    .replace(/!?\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|~~|==|`)/g, "")
+    .trim();
+
+/** the line a search found, cut so the word itself is always in view */
+export function snippetOf(text: string, query: string): string {
+  const q = query.trim().toLowerCase();
+  if (!q) return "";
+  for (const raw of bodyOf(text).split("\n")) {
+    const line = bare(raw);
+    const at = line.toLowerCase().indexOf(q);
+    if (at < 0) continue;
+    // start a few characters before the word, never inside a surrogate pair
+    const before = Array.from(line.slice(0, at));
+    const from = before.length > 10 ? before.length - 8 : 0;
+    const cut = before.slice(from).join("") + line.slice(at);
+    return (from > 0 ? "…" : "") + Array.from(cut).slice(0, 60 + q.length).join("");
+  }
+  return "";
+}
+
+/** the first line somebody wrote, bare of markdown: how a day is recognised */
+export function leadOf(text: string): string {
+  for (const raw of bodyOf(text).split("\n")) {
+    if (raw.includes("[!")) continue; // a callout's label is not a sentence
+    const line = bare(raw);
+    if (/[\p{L}\p{N}]/u.test(line)) return Array.from(line).slice(0, 60).join("");
+  }
+  return "";
+}
+
+/** CJK-aware word count — plain split() undercounts Chinese by ~everything. */
+export function countWords(page: string): number {
+  const text = page.replace(STAMP, "");
   const cjk = text.match(/[぀-ヿ一-鿿]/g)?.length ?? 0;
   const latin = text.match(/[A-Za-z0-9]+/g)?.length ?? 0;
   return cjk + latin;
@@ -75,7 +117,17 @@ async function fromDrafts(): Promise<NoteMetric[]> {
       date: dateOf(d.file, d.updatedAt),
       words: countWords(d.content),
       mtime: d.updatedAt,
+      lead: leadOf(d.content),
     }));
+}
+
+/* The sample city's files are numbered, and must stay so: a tower's shape is
+   hashed from its file name. What people read is a date, like any page. */
+const demoNames = new Map<string, string>();
+
+/** the name a page goes by on screen; only sample pages differ from their file */
+export function displayFile(file: string): string {
+  return demoNames.get(file) ?? file;
 }
 
 /** Deterministic synthetic city for density review (?demo=N). Dev aid only. */
@@ -123,6 +175,10 @@ export function demoMetrics(count: number, now: number): NoteMetric[] {
   const chapel = new Date(now - 5 * DAY);
   chapel.setHours(3, 15, 0, 0);
   out.push({ file: "demo/chapel.md", date: dstr(5), words: 333, mtime: chapel.getTime() });
+  for (const mm of out) {
+    const d = new Date(mm.mtime);
+    demoNames.set(mm.file, `${mm.date} ${pad(d.getHours())}.${pad(d.getMinutes())}.md`);
+  }
   return out;
 }
 
@@ -173,6 +229,7 @@ export async function loadCityMetrics(
             mtime: doc.mtime ?? Date.now(),
             links: linksOf(doc.content),
             tags: tagsOf(doc.content),
+            lead: leadOf(doc.content),
           } satisfies NoteMetric;
         });
         let fresh = metas.filter((m): m is NoteMetric => m !== null);

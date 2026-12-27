@@ -4,14 +4,21 @@ import { useCallback, useEffect, useRef } from "react";
 import * as THREE from "three";
 import type { CityPlan, Lot } from "../lib/city/plan";
 import { FLOOR_H } from "../lib/city/plan";
-import { massing } from "../lib/city/voxel";
+import { massing, partOf } from "../lib/city/voxel";
+import type { VoxBox } from "../lib/city/voxel";
 import { PALETTE } from "../lib/city/palette";
-import { terrainFor } from "../lib/city/terrain";
+import { terrainFor, type Plot } from "../lib/city/terrain";
 import { buildAtlas } from "../lib/city/sprites/atlas";
-import { SPRITE_WORLD_H } from "../lib/city/sprites/data";
+import { SPRITE_WORLD_H, spriteHeight } from "../lib/city/sprites/data";
+import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
-import { creaturesFor, poseAt } from "../lib/city/residents";
+import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, RISE_SEEN_MS, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
+import { across, MEET_CLOSE, meetSpot } from "../lib/city/meet";
+import { chaseStep, idleChase } from "../lib/city/chase";
+import { HALVE_BELOW, baseGrain, grainFor } from "../lib/city/grain";
+import type { ChaseState } from "../lib/city/chase";
+import { BLOCK_SPAN_X, BLOCK_SPAN_Z, clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
 import type { Creature, CreatureExtras } from "../lib/city/residents";
 import { CELL } from "../lib/city/plan";
 import { rng } from "../lib/city/layout";
@@ -44,18 +51,30 @@ function prefersReducedMotion(): boolean {
   }
   return reducedMotionCache;
 }
-const VIRTUAL_H = 324;
+/** the sky was composed on a screen this many virtual pixels tall; its
+ *  discs and trails keep that size however fine the grid becomes */
+const SKY_H = 350;
 const INTRO_MS = 1600;
 const YAW_DETENT = Math.PI / 4;
 
 /**
- * Zoom detents defined by the resident's on-screen pixel height
- * (view = personWorld · cos(elevation) · VIRTUAL_H / px ≈ 342.9 / px).
- * Every stop lands sprites on an exact integer texel scale; the default
- * frames one month block with residents 12 px tall.
+ * Zoom detents. The default frames one month block, and there one drawn
+ * pixel (TEXEL world units) is one virtual pixel: residents stand on a
+ * 24 px canvas. Closer stops land sprites on whole multiples of that.
  */
 const VIEW_STOPS = [64, 42.9, 28.6, 21.4, 14.3, 10.7, 7.1];
 const VIEW_DEFAULT = VIEW_STOPS[2];
+/** a young city is looked at from closer: one house in a wide shot is a dot */
+const homeView = (pages: number) => (pages === 0 ? VIEW_STOPS[4] : pages <= 5 ? VIEW_STOPS[3] : VIEW_DEFAULT);
+/** how near the camera stands while you write (and where it leaves from) */
+const WRITE_VIEW = 15;
+/** where the opening sets you down, from the newest month's corner: on its
+ *  south kerb, between the phone booth and the food cart */
+const OVERTURE_STREET = { x: 12.6, z: 20.4 };
+/** crossing a street to somebody: brisk, but with both feet on the ground */
+const YOUR_SPEED = 2;
+/** the land runs this far out from a month's plots */
+const SHORE = 3;
 const VIEW_MIN = VIEW_STOPS[VIEW_STOPS.length - 1];
 
 const QUANT_FRAG = `
@@ -68,10 +87,16 @@ const int STEPS = 8;
 uniform vec3 uPal[STEPS];
 uniform vec3 uAmber;
 uniform vec3 uAmberDim;
+uniform vec3 uInk[20]; // hand-drawn inks: 0-9 greys, 10-19 amber
+uniform vec3 uStone[10]; // what buildings are made of
+uniform float uSkyH;
 uniform float uFog;
 uniform float uTime;
 uniform float uMoon;  // real lunar phase 0..1 (0 = new, 0.5 = full)
 uniform float uLevel; // constellations lit, one per level, never dark
+uniform float uMode;  // 0 the city, 1 the sky behind it
+uniform vec4 uLens;   // picture to screen: scale, then offset
+uniform vec2 uGrid;   // keeps the dither nailed to the ground as it slides
 uniform vec2 uSky;    // owned sky: x sister planet, y periodic comet
 
 float bayer(vec2 p) {
@@ -92,20 +117,48 @@ float hash21(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
+float fogBand(float y) { return smoothstep(0.38, 0.6, y) * (1.0 - smoothstep(0.62, 0.88, y)); }
+
+// a place of its own for each constellation: columns and rows of the sky,
+// clear of the gas giant, the moon and the name in the corner
+vec2 skySlot(int i) {
+  if (i == 0) return vec2(1.0, 4.0);
+  if (i == 1) return vec2(2.0, 2.0);
+  if (i == 2) return vec2(1.0, 3.0);
+  if (i == 3) return vec2(0.0, 2.0);
+  if (i == 4) return vec2(2.0, 3.0);
+  if (i == 5) return vec2(1.0, 2.0);
+  if (i == 6) return vec2(2.0, 1.0);
+  if (i == 7) return vec2(0.0, 1.0);
+  if (i == 8) return vec2(1.0, 1.0);
+  if (i == 9) return vec2(2.0, 0.0);
+  if (i == 10) return vec2(0.0, 0.0);
+  return vec2(1.0, 0.0);
+}
+
 void main() {
-  vec4 src = texture2D(uScene, vUv);
+  vec2 suv = vUv * uLens.xy + uLens.zw; // where on the SCREEN this pixel lands
+  vec4 src = uMode > 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : texture2D(uScene, vUv);
   vec3 c = src.rgb;
   // alpha-tag channel: hand-drawn pixels carry their palette index in
-  // alpha ((i+0.5)/16, i 0..7 grey, 8..11 amber ramp) and skip the whole
-  // tone pipeline — no pow remap, no dither, colours land exactly
+  // alpha ((i+0.5)/32, i 0..9 grey, 10..19 the amber ramp) and skip the
+  // whole tone pipeline — no pow remap, no dither, colours land exactly
   if (src.a < 0.94) {
-    int ti = int(src.a * 16.0);
-    vec3 outc = uPal[0];
-    for (int i = 0; i < STEPS; i++) { if (i == ti) outc = uPal[i]; }
-    if (ti == 8) outc = uAmberDim;
-    if (ti == 9) outc = mix(uAmberDim, uAmber, 0.45);
-    if (ti == 10) outc = uAmber;
-    if (ti == 11) outc = uAmber * 1.16;
+    int ti = int(src.a * 32.0);
+    if (ti >= 20) {
+      // stone: buildings pick their ink too, but sea fog still takes the
+      // far ones and the hour still lifts them
+      float lv = float(ti - 20);
+      float bandS = fogBand(suv.y);
+      lv = mix(lv, max(lv, 5.0), uFog * bandS * 0.85) + uFog * bandS * bayer(floor(vUv * uRes) + uGrid);
+      int si = int(clamp(floor(lv + 0.5), 0.0, 9.0));
+      vec3 st = uStone[0];
+      for (int i = 0; i < 10; i++) { if (i == si) st = uStone[i]; }
+      gl_FragColor = vec4(st, 1.0);
+      return;
+    }
+    vec3 outc = uInk[0];
+    for (int i = 0; i < 20; i++) { if (i == ti) outc = uInk[i]; }
     gl_FragColor = vec4(outc, 1.0);
     return;
   }
@@ -116,9 +169,13 @@ void main() {
     gl_FragColor = vec4(mix(uAmberDim, uAmber, clamp(lum * 1.6, 0.0, 1.0)), 1.0);
     return;
   }
+  float ink = -1.0; // a stone the sky is drawn in, where it is drawn at all
   if (lum < 0.035) {
+    // nothing here but space: left clear, the sky is laid in behind
+    if (uMode < 0.5) { gl_FragColor = vec4(0.0); return; }
     // deep space — composed in virtual-pixel space so it stays chunky
     vec2 vp = floor(vUv * uRes);
+    vec2 skyRes = uRes * (uSkyH / uRes.y);
     lum = 0.008;
 
     // the whole field drifts, one pixel at a time — the station turning
@@ -126,7 +183,7 @@ void main() {
 
     // the galaxy: a rich diagonal river of dust and stars, flowing
     vec2 gdir = normalize(vec2(0.42, 1.0));
-    float gd = abs(dot(vUv - vec2(0.5, 0.62), gdir));
+    float gd = abs(dot(suv - vec2(0.5, 0.62), gdir));
     float gband = smoothstep(0.34, 0.0, gd);
     vec2 cell = floor((vp + gdir * uTime * 2.2) / 3.0);
     float gn = hash21(cell) * 0.6 + hash21(cell + 31.0) * 0.4;
@@ -148,7 +205,7 @@ void main() {
     }
 
     // a far gas giant, top left — it rotates
-    vec2 pd = (vUv - vec2(0.16, 0.78)) * uRes;
+    vec2 pd = (suv - vec2(0.16, 0.78)) * skyRes;
     float pdist = length(pd);
     float ring = abs(length(pd / vec2(1.0, 0.42)) - 9.5);
     if (ring < 1.3 && pdist > 4.6) lum = 0.5 - ring * 0.18;
@@ -170,7 +227,7 @@ void main() {
       vec2 a = vec2(0.15 + hash21(vec2(cyc, 1.0)) * 0.7, 0.95);
       vec2 dir2 = normalize(vec2(0.55, -1.0));
       vec2 head = a + dir2 * (ct / 0.9) * 0.5;
-      vec2 rel = (vUv - head) * uRes;
+      vec2 rel = (suv - head) * skyRes;
       float along = dot(rel, -dir2);
       float off = abs(dot(rel, vec2(-dir2.y, dir2.x)));
       if (off < 0.8 && along > 0.0 && along < 7.0) {
@@ -185,7 +242,7 @@ void main() {
       vec2 a2 = vec2(0.9 - hash21(vec2(cyc2, 2.0)) * 0.65, 0.92);
       vec2 dir3 = normalize(vec2(-0.5, -1.0));
       vec2 head2 = a2 + dir3 * (ct2 / 0.8) * 0.42;
-      vec2 rel2 = (vUv - head2) * uRes;
+      vec2 rel2 = (suv - head2) * skyRes;
       float along2 = dot(rel2, -dir3);
       float off2 = abs(dot(rel2, vec2(-dir3.y, dir3.x)));
       if (off2 < 0.7 && along2 > 0.0 && along2 < 5.5) {
@@ -198,23 +255,38 @@ void main() {
     for (int ci = 0; ci < 12; ci++) {
       if (float(ci) >= min(uLevel, 12.0)) break;
       float fi = float(ci);
-      vec2 cc = vec2(0.05 + hash21(vec2(fi, 41.0)) * 0.9, 0.48 + hash21(vec2(fi, 87.0)) * 0.47);
-      if (distance(cc, vec2(0.16, 0.78)) < 0.15) cc.x += 0.3;  // clear of the gas giant
-      if (distance(cc, vec2(0.84, 0.84)) < 0.11) cc.y -= 0.2;  // clear of the moon
+      vec2 cc = (skySlot(ci) + vec2(0.32, 0.4) + vec2(hash21(vec2(fi, 41.0)), hash21(vec2(fi, 87.0))) * vec2(0.36, 0.2))
+        * vec2(1.0 / 3.0, 0.1175) + vec2(0.0, 0.36);
+      // five stars in a bent line, joined by a dotted thread. Each lands on
+      // a whole pixel: one is one, and the first wears a small cross
+      float unit = uRes.y / uSkyH;
+      float turn = hash21(vec2(fi, 23.0)) * 6.283;
+      mat2 rot = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
+      vec2 home = floor(cc * uRes);
+      vec2 prev = vec2(0.0);
+      if (distance(vp, home) > 24.0 * unit) continue;
       for (int si = 0; si < 5; si++) {
         float fs = float(si);
-        vec2 off4 = (vec2(hash21(vec2(fi * 7.0 + fs, 3.0)), hash21(vec2(fs, fi * 11.0 + 5.0))) - 0.5) * 0.07;
-        vec2 dpx = (vUv - (cc + off4)) * uRes;
-        float ax = abs(dpx.x);
-        float ay = abs(dpx.y);
-        if (ax < 0.9 && ay < 0.9) lum = max(lum, 0.9);
-        else if ((ax < 0.55 && ay < 2.3) || (ay < 0.55 && ax < 2.3)) lum = max(lum, 0.26);
+        vec2 leg = vec2((fs - 2.0) * 6.5 + (hash21(vec2(fi * 7.0 + fs, 3.0)) - 0.5) * 3.0,
+                        (mod(fs, 2.0) - 0.5) * 7.0 + (hash21(vec2(fs, fi * 11.0 + 5.0)) - 0.5) * 7.0);
+        vec2 star = home + floor(rot * leg * unit + 0.5);
+        if (si > 0) {
+          vec2 ab = star - prev;
+          float len = max(length(ab), 1.0);
+          float run = clamp(dot(vp - prev, ab) / len, 0.0, len);
+          float off5s = distance(vp - prev, ab * (run / len));
+          if (off5s < 0.6 && run > 2.0 && run < len - 2.0 && mod(floor(run), 3.0) < 1.0) ink = max(ink, 5.0);
+        }
+        vec2 dpx = abs(vp - star);
+        if (dpx.x + dpx.y < 0.5) ink = 9.0;
+        else if (si == 0 && dpx.x + dpx.y < 1.5) ink = max(ink, 7.0);
+        prev = star;
       }
     }
 
     // a bought neighbour: pale banded disc, no ring, minding its own orbit
     if (uSky.x > 0.5) {
-      vec2 sd = (vUv - vec2(0.60, 0.93)) * uRes;
+      vec2 sd = (suv - vec2(0.60, 0.93)) * skyRes;
       float sdist = length(sd);
       if (sdist < 4.2) {
         float slat = sd.y / 4.2;
@@ -232,7 +304,7 @@ void main() {
         vec2 a3 = vec2(-0.05, 0.55 + hash21(vec2(cyc3, 9.0)) * 0.35);
         vec2 pos3 = mix(a3, vec2(1.05, a3.y + 0.25), cp);
         pos3.y += sin(cp * 3.14159) * 0.06;
-        vec2 rel3 = (vUv - pos3) * uRes;
+        vec2 rel3 = (suv - pos3) * skyRes;
         vec2 tdir = normalize(vec2(1.0, 0.22));
         float along3 = dot(rel3, -tdir);
         float off5 = abs(dot(rel3, vec2(-tdir.y, tdir.x)));
@@ -245,145 +317,352 @@ void main() {
 
     // the moon, in tonight's real phase — drawn last, it owns its pixels
     {
-      vec2 mdp = (vUv - vec2(0.84, 0.84)) * uRes;
-      float mdist = length(mdp);
-      if (mdist < 6.0) {
-        float nx = mdp.x / 6.0;
-        float ny = mdp.y / 6.0;
-        float sq = sqrt(max(0.0, 1.0 - ny * ny));
+      // drawn, not sprinkled: a clean disc, the seas where the real ones lie,
+      // one bright crater, and a shaded limb
+      float R = floor(6.6 * uRes.y / uSkyH) + 0.5;
+      vec2 m = (vp - floor(vec2(0.84, 0.84) * uRes)) / R;
+      float md = length(m);
+      if (md < 1.0) {
+        float sq = sqrt(max(0.0, 1.0 - m.y * m.y));
         float term = cos(6.28318 * uMoon) * sq;
-        bool litp = uMoon < 0.5 ? nx >= term : nx <= -term;
-        float mare = hash21(floor(mdp * 0.9) + 55.0);
+        bool litp = uMoon < 0.5 ? m.x >= term : m.x <= -term;
+        bool sea = length((m - vec2(-0.3, 0.34)) / vec2(0.36, 0.3)) < 1.0
+          || length((m - vec2(0.3, 0.26)) / vec2(0.24, 0.26)) < 1.0
+          || length((m - vec2(0.42, -0.08)) / vec2(0.2, 0.24)) < 1.0
+          || length((m - vec2(-0.5, -0.14)) / vec2(0.2, 0.34)) < 1.0;
+        bool crater = length(m - vec2(-0.05, -0.62)) < 0.13;
         // earthshine: the dark side stays findable on any night
-        lum = litp ? 0.56 + mare * 0.18 : 0.14 + mare * 0.04;
-        if (mdist > 4.8) lum = litp ? lum * 0.75 : max(lum, 0.19);
+        if (litp) ink = crater ? 9.0 : (sea || (md > 0.86 && m.x - m.y > 0.5) ? 7.0 : 8.0);
+        else ink = md > 0.86 ? 4.0 : (sea ? 2.0 : 3.0);
       }
     }
   }
-  // sea fog: the far blocks half-dissolve into a pale band
-  float band = smoothstep(0.38, 0.6, vUv.y) * (1.0 - smoothstep(0.62, 0.88, vUv.y));
-  lum = mix(lum, max(lum, 0.17), uFog * band);
-  float d = bayer(floor(vUv * uRes)) * (1.0 / float(STEPS));
+  float d = bayer(floor(vUv * uRes) + uGrid) * (1.0 / float(STEPS));
   float t = clamp(pow(lum, 0.6) + d, 0.0, 0.999);
   int idx = int(t * float(STEPS));
   vec3 outc = uPal[0];
   for (int i = 0; i < STEPS; i++) { if (i == idx) outc = uPal[i]; }
+  if (ink > -0.5) {
+    for (int i = 0; i < 10; i++) { if (i == int(ink + 0.5)) outc = uStone[i]; }
+  }
+  if (uFog > 0.0) {
+    // sea fog lies over sky and water alike: the very stones the city's fog
+    // is made of, or the bank ends in a hard line where the sea does
+    float lf = 5.0 * fogBand(suv.y) * 0.85 + fogBand(suv.y) * bayer(floor(vUv * uRes) + uGrid);
+    int fi2 = int(clamp(floor(lf + 0.5), 0.0, 9.0));
+    vec3 fs2 = uStone[0];
+    for (int i = 0; i < 10; i++) { if (i == fi2) fs2 = uStone[i]; }
+    outc = max(outc, fs2);
+  }
   gl_FragColor = vec4(outc, 1.0);
+}
+`;
+
+/**
+ * The last step: lay the city over the sky, at whole device pixels when the
+ * camera rests and between them when it moves. The pictures are drawn on a
+ * pixel grid that never leaves the ground; only this step slides and scales,
+ * so a pan is smooth and a push in does not redraw every edge on the way.
+ */
+const LENS_FRAG = `
+precision highp float;
+uniform sampler2D uCity;
+uniform sampler2D uSkyTex;
+uniform vec2 uCityRes;
+uniform vec2 uSkyRes;
+uniform vec2 uOut;     // device pixels
+uniform vec2 uCentre;  // the city pixel at the middle of the screen
+uniform float uScale;  // device pixels to a city pixel
+uniform float uUnit;   // device pixels to a sky pixel
+varying vec2 vUv;
+void main() {
+  vec2 at = vUv * uOut;
+  vec2 t = uCentre + (at - uOut * 0.5) / uScale - 0.5;
+  // hard-edged pixels, blended only across the one device pixel they share
+  vec2 f = clamp((fract(t) - 0.5) * max(uScale, 1.0) + 0.5, 0.0, 1.0);
+  vec4 c = texture2D(uCity, (floor(t) + f + 0.5) / uCityRes);
+  vec3 sky = texture2D(uSkyTex, (floor(at / uUnit) + 0.5) / uSkyRes).rgb;
+  gl_FragColor = vec4(c.rgb + sky * (1.0 - c.a), 1.0);
 }
 `;
 
 const BUILDING_VERT = `
 attribute vec3 aTint;   // instance tone multiplier (or amber flag in .r>1)
-attribute vec2 aInfo;   // x: lit 0..1, y: rand
+attribute vec3 aInfo;   // x: lit 0..1, y: rand, z: which part of a building
 varying vec3 vNormal;
 varying vec3 vWorld;
+varying vec3 vLocal;    // position on this box, world units, base-centred
+varying vec3 vSize;
 varying vec3 vTint;
-varying vec2 vInfo;
+varying vec3 vInfo;
 void main() {
   vNormal = normalize(mat3(instanceMatrix) * normal);
   vec4 w = instanceMatrix * vec4(position, 1.0);
   vWorld = w.xyz;
+  vSize = vec3(instanceMatrix[0][0], instanceMatrix[1][1], instanceMatrix[2][2]);
+  vLocal = position * vSize;
   vTint = aTint;
   vInfo = aInfo;
   gl_Position = projectionMatrix * viewMatrix * w;
 }
 `;
 
+/**
+ * Buildings are drawn, not shaded: every pixel picks one of ten stone inks
+ * outright (alpha tag 20-29) and no dither runs over it. The grid is cut
+ * for the default zoom at a 45 degree yaw, where 0.375 world units across
+ * a wall is four pixels and a storey is six - so a window is a clean 2x3
+ * and a sill is one line. Tones are steps on the ramp, not luminance.
+ */
 const BUILDING_FRAG = `
-precision mediump float;
+precision highp float;
 varying vec3 vNormal;
 varying vec3 vWorld;
+varying vec3 vLocal;
+varying vec3 vSize;
 varying vec3 vTint;
-varying vec2 vInfo;
+varying vec3 vInfo;
 uniform float uFloorH;
+uniform float uSkin;
+uniform vec2 uGrid; // the picture's place on the ground's pixel grid, mod 4
+uniform float uTime;
+uniform float uWx;
+
+const float COL = 0.375;
+const float PXU = 0.0937;  // one pixel across a wall
+const float PXV = 0.0813;  // one pixel up a wall
 
 float hash(vec2 p) {
+  p = mod(p, 512.0);
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
-
-uniform float uSkin;
-uniform float uTime;
+// is somebody home? every window keeps its own slow clock
+float lamp(vec2 cell, float chance) {
+  float own = hash(cell + 7.0);
+  float epoch = floor(uTime / 70.0 + own * 13.0);
+  return step(1.0 - chance, hash(cell + epoch * 3.0));
+}
 
 void main() {
   vec3 n = abs(vNormal);
-  // unlit three-tone faces: top brightest, x-side dark, z-front mid
-  float tone = (n.y > 0.5 ? 0.68 : (n.x > n.z ? 0.38 : 0.58)) * uSkin;
-  float lampf = step(1.9, vTint.b) * (1.0 - step(1.9, vTint.r));
-  vec3 vTint2 = vTint;
-  if (lampf > 0.5) vTint2.b -= 2.0;
-  float amber = step(1.9, vTint2.r);
+  bool top = n.y > 0.5;
+  bool side = !top && n.x > n.z;
+  float part = floor(vInfo.z + 0.5); // 0 wall 1 street floor 2 trim 3 tank 4 lantern 5 lit panel 6 cornice 7 lamplight 8 small house
+  float rnd = vInfo.y;
+  bool amber = vTint.r > 1.9;
 
-  // foliage: crowns are leaves, not masonry — no windows, no roof tiles,
-  // just a dark speckled clump that dithers into leafy texture
-  if (vTint.g > 1.9 && vTint.r < 1.9) {
-    float g2 = vTint.g - 2.0;
-    vec3 p3 = floor(vWorld * 3.5);
-    float sp = hash(p3.xz + p3.y * 7.7);
-    float shade = n.y > 0.5 ? 0.5 : (n.x > n.z ? 0.3 : 0.42);
-    vec3 leafc = vec3(g2 * shade * uSkin * (0.7 + sp * 0.55));
-    leafc *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.3, vWorld.y));
-    gl_FragColor = vec4(leafc, 1.0);
+  float adj = amber ? 1.0 : log2(max(vTint.r, 0.05) / 0.845) * 4.0;
+  adj += log2(uSkin) * 3.2;
+  float L = top ? 6.0 : (side ? 3.0 : 5.0);
+  float glow = -1.0; // a lit pixel ignores the wall's own tone
+
+  if (part > 6.5 && part < 7.5) {
+    // what a street lamp does to the ground: a pool, thinning at its rim
+    if (!top) discard;
+    float r = length(vLocal.xz) / (vSize.x * 0.5);
+    float weave = mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y) + uGrid.x + uGrid.y, 2.0);
+    if (r > 1.0 || (r > 0.62 && weave < 0.5)) discard;
+    gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + (r < 0.34 ? 6.0 : 5.0) + 0.5) / 32.0);
     return;
   }
-  vec3 base = amber > 0.5 ? vec3(0.55, 0.38, 0.16) : vTint2 * tone;
-  // a street lamp breathes once in a long while — barely, like a real bulb
-  if (lampf > 0.5) {
-    float fl = hash(vec2(floor(uTime * 2.0), floor(vWorld.x * 3.7) + floor(vWorld.z * 7.1)));
-    base *= 1.0 - 0.5 * step(0.982, fl);
-    base *= 1.35; // the head glows above plain concrete
-  }
 
-  if (n.y > 0.5) {
-    // roofs carry weight up here: tile rows with seams, a hash per tile
-    vec2 rp = floor(vWorld.xz / 0.75);
-    base *= 0.9 + hash(rp) * 0.16;
-    if (fract(vWorld.x / 0.75) < 0.09) base *= 0.78;
-  }
-
-  // facades come in three skins, chosen by the lot's own dice:
-  // 0 office grid · 1 banded masonry · 2 glass curtain wall
-  if (n.y < 0.5) {
-    float style = floor(fract(vInfo.y * 7.31) * 3.0);
-    float floorIdx = floor(vWorld.y / uFloorH);
-    float u = n.x > n.z ? vWorld.z : vWorld.x;
-    float colIdx = floor(u * 3.0);
-    float f = fract(vWorld.y / uFloorH);
-    float cell = fract(u * 3.0);
-    float h = hash(vec2(floorIdx + vInfo.y * 91.7, colIdx));
-    float on = step(1.0 - (0.10 + vInfo.x * 0.35), h);
-
-    if (style < 0.5) {
-      // office grid — the classic sparse windows
-      float inBand = step(0.3, f) * step(f, 0.72);
-      float inCol = step(0.25, cell) * step(cell, 0.75);
-      float glow = inBand * inCol * on;
-      if (amber > 0.5) base = mix(base, vec3(0.95, 0.70, 0.35), glow);
-      else base = mix(base, vec3(0.86, 0.88, 0.92) * (0.5 + 0.5 * hash(vec2(colIdx, floorIdx))), glow * 0.9);
-    } else if (style < 1.5) {
-      // banded masonry — a bright spandrel line each storey, small panes
-      base *= 0.94;
-      if (f > 0.8) base *= 1.3;
-      float inBand = step(0.34, f) * step(f, 0.66);
-      float inCol = step(0.34, cell) * step(cell, 0.66);
-      float glow = inBand * inCol * on;
-      if (amber > 0.5) base = mix(base, vec3(0.95, 0.70, 0.35), glow);
-      else base = mix(base, vec3(0.82, 0.84, 0.9) * (0.5 + 0.5 * hash(vec2(colIdx, floorIdx))), glow * 0.9);
-    } else {
-      // glass curtain — mullion columns, lit floors glow whole
-      base *= 1.22;
-      float mull = step(0.86, fract(u * 2.0));
-      base *= 1.0 - 0.35 * mull;
-      float lit = step(1.0 - (0.06 + vInfo.x * 0.2), hash(vec2(floorIdx, vInfo.y * 53.7)));
-      float inBand = step(0.16, f) * step(f, 0.9);
-      if (amber > 0.5) base = mix(base, vec3(0.95, 0.70, 0.35), lit * inBand * 0.8);
-      else base = mix(base, vec3(0.8, 0.83, 0.9), lit * inBand * 0.55);
+  if (top) {
+    float ex = vSize.x * 0.5 - abs(vLocal.x);
+    float ez = vSize.z * 0.5 - abs(vLocal.z);
+    float e = min(ex, ez);
+    if ((part < 0.5 || (part > 5.5 && part < 6.5)) && min(vSize.x, vSize.z) > 0.6) {
+      // parapet, its shadow, then the roof itself
+      if (e < 0.085) L = 7.0;
+      else if (e < 0.19) L = 4.0;
+      else {
+        float kind = floor(fract(rnd * 5.17) * 3.0);
+        vec2 g = vLocal.xz + vSize.xz * 0.5;
+        if (kind < 0.5) { if (fract(g.x / COL) < 0.2) L = 5.0; }
+        else if (kind < 1.5) { if (hash(floor(g / 0.13) + rnd * 60.0) > 0.9) L = 5.0; }
+        else {
+          // someone gardens up there
+          float leaf = hash(floor(g / 0.12) + rnd * 90.0);
+          L = leaf > 0.7 ? 5.0 : (leaf > 0.3 ? 4.0 : 3.0);
+        }
+      }
+    } else if ((part > 0.5 && part < 1.5) || part > 7.5) L = 6.0;
+    else {
+      L = 6.4;
+      // a broad lid (hall, dock, deck) is laid in planks, with a lit rim
+      if (min(vSize.x, vSize.z) > 1.2) {
+        vec2 g = vLocal.xz + vSize.xz * 0.5;
+        float along = vSize.x > vSize.z ? g.x : g.y;
+        L = e < 0.085 ? 7.4 : (fract(along / 0.47) < 0.2 ? 5.0 : 6.0);
+      }
     }
-    // faint storey seam
-    base *= 1.0 - 0.12 * step(f, 0.08);
-    // grounding shadow: buildings sit on the earth instead of floating
-    base *= 1.0 - 0.4 * (1.0 - smoothstep(0.0, 0.22, vWorld.y));
+    if (uWx > 1.5 && uWx < 2.5) L = L < 5.5 ? 7.0 : 8.0; // snow keeps to the roofs
+  } else {
+    float w = side ? vSize.z : vSize.x;
+    float u = (side ? vLocal.z : vLocal.x) + w * 0.5;
+    float up = vLocal.y;
+    float down = vSize.y - vLocal.y;
+    float sideK = side ? 31.0 : 0.0;
+
+    if (part < 0.5) {
+      float style = floor(fract(rnd * 7.31) * 5.0);
+      float cols = max(1.0, floor((w - 0.12) / COL));
+      float c = (u - (w - cols * COL) * 0.5) / COL;
+      float ci = floor(c);
+      float cf = fract(c);
+      bool inside = c >= 0.0 && c < cols && down > 0.2;
+      float fi = floor(vWorld.y / uFloorH);
+      float f = fract(vWorld.y / uFloorH);
+      vec2 cell = vec2(ci + sideK + floor(rnd * 97.0), fi);
+      float chance = 0.09 + vInfo.x * 0.3;
+      float glass = side ? 1.0 : 2.0;
+      float lit = 8.0 + step(0.45, hash(cell + 3.0));
+
+      if (style < 0.5) {
+        // plain flats: one window a bay, a pale sill under each
+        if (inside && cf > 0.25 && cf < 0.75) {
+          if (f > 0.3 && f < 0.8) {
+            L = f > 0.64 ? glass : glass + 0.6;
+            if (lamp(cell, chance) > 0.5) glow = lit;
+          } else if (f > 0.14 && f <= 0.3) L += 1.0;
+        }
+      } else if (style < 1.5) {
+        // brick: courses, a stone band each storey
+        float row = floor(vWorld.y / PXV / 2.0);
+        float b = hash(vec2(floor(u / (PXU * 3.0) + mod(row, 2.0) * 0.5), row + rnd * 40.0));
+        L -= 0.4;
+        if (b > 0.8) L -= 0.8;
+        if (f < 0.16) L += 1.6;
+        if (inside && cf > 0.25 && cf < 0.75 && f > 0.36 && f < 0.86) {
+          L = glass;
+          if (lamp(cell, chance) > 0.5) glow = lit;
+        }
+      } else if (style < 2.5) {
+        // glass tower: slim mullions, a slab line per storey, the sky
+        // lying across it in one long diagonal
+        L = side ? 2.0 : 3.0;
+        float slant = fract((u * 0.8 + vWorld.y * 0.42 + rnd * 9.0) * 0.36);
+        if (slant < 0.2) L += 1.0;
+        else if (slant > 0.27 && slant < 0.33) L += 1.0;
+        if (cf < 0.25) L += 1.0;
+        if (f < 0.17) L = side ? 3.0 : 5.0;
+        else if (inside && cf >= 0.25 && lamp(vec2(floor(ci * 0.5) + sideK + floor(rnd * 97.0), fi), chance * 0.8) > 0.5) glow = 8.0;
+      } else if (style < 3.5) {
+        // offices: long dark ribbons between concrete, desks still lit
+        if (u > 0.16 && w - u > 0.16 && down > 0.2 && f > 0.3 && f < 0.8) {
+          L = cf < 0.25 ? glass + 1.0 : glass;
+          if (cf >= 0.25 && lamp(cell, chance) > 0.5) glow = lit;
+        } else if (f > 0.8) L -= 1.0;
+        else if (f < 0.16) L += 1.0;
+      } else {
+        // the old kind: piers running up, tall windows two storeys high
+        float f2 = fract(vWorld.y / (uFloorH * 2.0));
+        float fi2 = floor(vWorld.y / (uFloorH * 2.0));
+        if (cf < 0.25) L += 1.0;
+        else if (inside && f2 > 0.16 && f2 < 0.86) {
+          bool arch = f2 > 0.78 && (cf < 0.5 || cf >= 0.98);
+          bool bar = f2 > 0.46 && f2 < 0.54;
+          L = bar || arch ? L - 1.0 : glass;
+          if (!bar && !arch && lamp(vec2(cell.x, fi2), chance) > 0.5) glow = lit;
+        }
+        if (f2 < 0.085) L += 1.0;
+      }
+      // corner stones, and the shade under the cornice
+      if (min(u, w - u) < PXU && glow < 0.0) L = side ? 4.0 : 6.0;
+      if (down > 0.12 && down < 0.2) L -= 1.5;
+      if (vWorld.y < 0.1) L -= 1.5;
+    } else if (part < 1.5) {
+      // the street floor: a door, shop windows, an awning or a sign
+      float mid = abs(u - w * 0.5);
+      bool door = !side && mid < 0.235;
+      float shop = floor(fract(rnd * 3.77) * 3.0);
+      bool open = fract(rnd * 11.3) > 0.35;
+      L = side ? 3.0 : 5.0;
+      if (up > 0.46) {
+        float k = floor(u / PXU);
+        if (shop < 0.5) L = mod(floor(k / 2.0), 2.0) < 0.5 ? (side ? 5.0 : 7.0) : (side ? 2.0 : 3.0);
+        else if (shop < 1.5) {
+          L = side ? 1.0 : 2.0;
+          if (!side && up < 0.56 && mid < w * 0.32 && hash(vec2(k, rnd * 200.0)) > 0.42) glow = 8.0;
+        } else if (up > 0.54) L += 1.0;
+      } else if (door) {
+        if (mid > 0.14) L = 6.0;
+        else {
+          L = 1.0;
+          if (up > 0.36) glow = open ? 9.0 : -1.0;
+          else if (u - w * 0.5 > 0.04 && up > 0.16 && up < 0.24) L = 6.0; // the handle
+        }
+        if (up < 0.07) L = 6.0; // a step
+      } else if (up > 0.13 && up < 0.42 && min(u, w - u) > 0.12) {
+        float pane = fract(u / 0.47);
+        if (pane > 0.2) {
+          L = side ? 1.0 : 2.0;
+          float bay = floor(u / 0.47) + sideK;
+          if (open && hash(vec2(bay, rnd * 77.0)) > 0.35) {
+            glow = up < 0.22 && hash(vec2(floor(u / PXU), rnd * 31.0)) > 0.5 ? 6.0 : 8.0;
+          } else if (up > 0.34) L += 1.0;
+        }
+      }
+      // the building's own outline: under snow the paving is the very grey of
+      // this wall, and without it the upper floors stood on nothing
+      if (glow < 0.0 && !(door && up < 0.07)) {
+        if (up < 0.09) L = 1.0;
+        else if (min(u, w - u) < PXU) L = side ? 4.0 : 6.0;
+      }
+    } else if (part > 7.5) {
+      // a small house: thirteen pixels of wall, so everything on it is
+      // counted from the middle - a door, a window either side, no noise
+      float x = u - w * 0.5;
+      float row = floor(up / 0.45);
+      float v = up - row * 0.45;
+      bool room = (row + 1.0) * 0.45 < vSize.y + 0.02;
+      float off = side ? 0.24 : (row < 0.5 ? 0.335 : 0.25);
+      float wx = abs(abs(x) - w * off);
+      float ww = PXU * (!side && row < 0.5 ? 1.1 : 1.5); // clear of the door frame
+      L = side ? 3.0 : 5.0;
+      if (rnd > 0.6) L -= 0.8; // some are built of darker stone
+      if (room && wx < ww && v > 0.17 && v < 0.42) {
+        vec2 cell = vec2((x < 0.0 ? 1.0 : 2.0) + sideK + floor(rnd * 97.0), row);
+        L = side ? 1.0 : 2.0;
+        if (lamp(cell, 0.2 + vInfo.x * 0.3) > 0.5) glow = 8.0 + step(0.45, hash(cell + 3.0));
+      } else if (room && wx < ww && v > 0.085 && v <= 0.17) L += 1.6; // the sill
+      if (!side && row < 0.5 && abs(x) < PXU * 2.5) {
+        // the door: a pale frame, a dark leaf, a step
+        L = abs(x) > PXU * 1.5 || up > 0.42 ? 7.0 : 1.0;
+        if (up < 0.085) L = 7.0;
+        glow = -1.0;
+      } else if (glow < 0.0) {
+        if (up < 0.085) L = 1.0; // where the wall meets the ground
+        else if (min(u, w - u) < PXU) L = side ? 4.0 : 6.0;
+        else if (down < 0.09) L -= 1.5; // shade under the eaves
+      }
+    } else if (part < 2.5 || part > 5.5) {
+      if (down < 0.07) L += 1.0;
+      if (vWorld.y < 0.08) L -= 1.0;
+    } else if (part < 3.5) {
+      // staves and hoops
+      if (fract(u / (PXU * 2.0)) < 0.5) L -= 1.0;
+      if (fract(up / 0.2) < 0.36) L = side ? 2.0 : 3.0;
+    } else if (part < 4.5) {
+      glow = fract(u / COL) < 0.25 || down < 0.08 || up < 0.08 ? -1.0 : 9.0;
+    } else glow = 8.0;
   }
-  gl_FragColor = vec4(base, 1.0);
+
+  L = (glow > 0.0 ? glow + min(0.0, adj + 1.2) : (top ? min(L + adj, 8.0) : L + adj));
+  float i = clamp(floor(L + 0.5), 0.0, 9.0);
+  if (amber) {
+    // tonight's building wears the amber ramp, step for step
+    float a = 0.0;
+    if (i > 0.5) a = 1.0;
+    if (i > 2.5) a = 2.0;
+    if (i > 4.5) a = 3.0;
+    if (i > 5.5) a = 4.0;
+    if (i > 6.5) a = 8.0;
+    if (i > 7.5) a = 5.0;
+    if (i > 8.5) a = 6.0;
+    gl_FragColor = vec4(0.0, 0.0, 0.0, (10.0 + a + 0.5) / 32.0);
+    return;
+  }
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + i + 0.5) / 32.0);
 }
 `;
 
@@ -403,15 +682,17 @@ void main() {
 `;
 
 const GROUND_FRAG = `
-precision mediump float;
+precision highp float;
 varying vec3 vWorld;
 uniform sampler2D uMap;
 uniform vec2 uMin;
 uniform vec2 uInv;
-uniform vec2 uTexel;
-uniform float uWx; // 0 clear, 1 rain, 2 snow, 3 fog
+uniform float uWx;   // 0 clear, 1 rain, 2 snow, 3 fog
+uniform float uYaw;
+uniform float uTime;
 
 float hash21(vec2 p) {
+  p = mod(p, 512.0);
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 float vn(vec2 p) {
@@ -424,83 +705,148 @@ float vn(vec2 p) {
   float d = hash21(i + vec2(1.0, 1.0));
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
+float idAt(vec2 xz) { return floor(texture2D(uMap, (xz - uMin) * uInv).r * 255.0 + 0.5); }
+
+// offset from a point on the ground, in drawn pixels as the screen sees
+// them: small things are planted in the world but drawn upright
+vec2 seen(vec2 d) {
+  float s = sin(uYaw);
+  float c = cos(uYaw);
+  return floor(vec2(d.x * c - d.y * s, -(d.x * s + d.y * c) * 0.581) * 15.1 + 0.5);
+}
+bool at(vec2 q, float x, float y) { return q.x == x && q.y == y; }
 
 void main() {
-  vec2 uv = (vWorld.xz - uMin) * uInv;
-  float id = texture2D(uMap, uv).r * 255.0;
+  vec2 p = vWorld.xz;
+  float id = idAt(p);
   if (id < 0.5) discard;
-  vec2 px = floor(vWorld.xz * 2.0);
-  float n = hash21(px);
-  vec2 slab = floor(vWorld.xz / 1.5);
-  float tone;
+  float L;
+  bool snow = uWx > 1.5 && uWx < 2.5;
+  bool rain = uWx > 0.5 && uWx < 1.5;
+
+  // what lies a hand's breadth away: kerbs and shorelines live here
+  float e1 = idAt(p + vec2(0.1, 0.0));
+  float e2 = idAt(p - vec2(0.1, 0.0));
+  float e3 = idAt(p + vec2(0.0, 0.1));
+  float e4 = idAt(p - vec2(0.0, 0.1));
+  float lo = min(min(e1, e2), min(e3, e4));
+  float hi = max(max(e1, e2), max(e3, e4));
+
   if (id < 1.5) {
-    // meadow: a slow tone field + fine speckle + rare pale wildflowers
-    tone = 0.14 + vn(vWorld.xz / 6.0) * 0.08 + n * 0.04;
-    if (hash21(px + 17.0) > 0.995) tone = 0.5;
+    // meadow: two quiet greens in drifts, with things growing in them
+    float field = vn(p / 4.5) * 0.7 + vn(p / 1.3) * 0.3;
+    L = field > 0.5 ? 3.4 : 2.4; // a wet night takes half a step off both
+    if (snow) L = field > 0.44 ? 6.0 : 5.0;
+    vec2 g = floor(p / 0.85);
+    float k = hash21(g + 5.0);
+    if (k > 0.36) {
+      vec2 q = seen(p - (g + 0.22 + 0.56 * vec2(hash21(g + 11.0), hash21(g + 23.0))) * 0.85);
+      float up = snow ? -2.0 : 2.4;
+      if (k > 0.72) {
+        // a tuft: three blades
+        if (at(q, 0.0, 0.0) || at(q, 0.0, 1.0) || at(q, 0.0, 2.0) || at(q, -1.0, 0.0) || at(q, 1.0, 0.0) || at(q, -2.0, 1.0) || at(q, 2.0, 1.0)) L += up;
+        if (k > 0.94 && !snow) { // in flower
+          if (at(q, 0.0, 3.0)) L = 9.0;
+          if (at(q, -1.0, 3.0) || at(q, 1.0, 3.0) || at(q, 0.0, 4.0)) L = 7.0;
+        }
+      } else if (k > 0.41) {
+        if (at(q, 0.0, 0.0) || at(q, 0.0, 1.0) || at(q, 1.0, 0.0)) L += up;
+      } else {
+        // a stone, and the little shade it throws
+        if (q.y == 1.0 && q.x > -1.5 && q.x < 1.5) L = 5.0;
+        if (q.y == 0.0 && q.x > -2.5 && q.x < 1.5) L = snow ? 4.0 : 3.0;
+        if (q.y == -1.0 && q.x > -1.5 && q.x < 2.5) L = snow ? 5.0 : 0.0;
+      }
+    }
+    if (hi > 2.5 && hi < 3.5) L = snow ? 7.0 : 5.0; // a lawn's kerb
+    if (hi > 3.5) L = snow ? 6.0 : 5.0; // sand where the water stops
   } else if (id < 2.5) {
-    // street: stone slabs with grout lines
-    tone = 0.27 + hash21(slab) * 0.09;
-    vec2 f = fract(vWorld.xz / 1.5);
-    if (f.x < 0.07 || f.y < 0.07) tone *= 0.55;
+    // street: running-bond paving inside a pale kerb
+    float row = floor(p.y / 0.5);
+    vec2 slab = vec2(floor(p.x / 1.0 + mod(row, 2.0) * 0.5), row);
+    vec2 f = vec2(fract(p.x / 1.0 + mod(row, 2.0) * 0.5), fract(p.y / 0.5));
+    float k = hash21(slab + 3.0);
+    L = k > 0.82 ? 5.0 : 4.0;
+    if (f.x < 0.07 || f.y < 0.14) L = 3.0;
+    else if (k < 0.05 && hash21(floor(p / 0.12)) > 0.6) L = 3.0; // a worn one
+    if (snow) L = (f.x < 0.07 || f.y < 0.14) ? 3.0 : 4.0;
+    if (rain) {
+      float pd = vn(p / 1.4 + 40.0);
+      if (pd > 0.74) {
+        // standing water holds the sky: paler than the road it lies on, dark
+        // under its far bank and bright along the near one
+        vec2 away = -vec2(sin(uYaw), cos(uYaw)) * 0.16;
+        L = 5.2;
+        if (vn((p + away) / 1.4 + 40.0) < 0.74) L = 2.6;
+        else if (vn((p - away) / 1.4 + 40.0) < 0.74) L = 7.6;
+        vec2 q = seen(p - (floor(p / 0.8) + 0.5) * 0.8);
+        if (q.y == 0.0 && abs(q.x) < 2.5 && hash21(floor(p / 0.8) + floor(uTime * 1.5)) > 0.6) L = 7.6;
+      }
+    }
+    if (lo < 1.5 || hi > 2.5) L = 6.0;
   } else if (id < 3.5) {
-    // plaza: quiet cells, one seam per calendar cell
-    tone = 0.175 + n * 0.045;
-    vec2 f2 = fract(vWorld.xz / 3.0);
-    if (f2.x < 0.035 || f2.y < 0.035) tone *= 0.62;
+    // plaza: one flagstone per half-day, a seam between the days
+    vec2 day = fract(p / 3.0);
+    vec2 flag = floor(p / 0.75);
+    vec2 ff = fract(p / 0.75);
+    L = hash21(flag + 9.0) > 0.86 ? 4.0 : 3.0;
+    if (ff.x < 0.1 || ff.y < 0.1) L = 2.0;
+    if (day.x < 0.03 || day.y < 0.03) L = 4.0;
+    if (snow) L = (day.x < 0.03 || day.y < 0.03) ? 3.0 : 5.0;
   } else {
-    // night sea between the month-islands: near-black swell bands and
-    // the rare glint of something reflected
-    tone = 0.05 + vn(vWorld.xz / 5.0) * 0.035;
-    if (hash21(px + 41.0) > 0.9985) tone = 0.34;
+    // night sea between the month-islands: short strokes that come and go
+    L = 1.0;
+    vec2 g = floor(p / 1.6);
+    float k = hash21(g + 61.0);
+    vec2 q = seen(p - (g + 0.25 + 0.5 * vec2(k, hash21(g + 71.0))) * 1.6);
+    float beat = fract(uTime * 0.09 + k * 5.0);
+    if (k > 0.45 && beat < 0.6) {
+      if (q.y == 0.0 && q.x > -4.5 && q.x < 2.5) L = 3.0;
+      if (q.y == 1.0 && q.x > 0.5 && q.x < 4.5) L = 3.0;
+      if (k > 0.94 && q.y == 0.0 && abs(q.x) < 1.5) L = 6.0; // a star, reflected
+    }
+    if (lo < 3.5) L = 5.0; // foam
+    else if (min(min(idAt(p + vec2(0.45, 0.0)), idAt(p - vec2(0.45, 0.0))),
+                 min(idAt(p + vec2(0.0, 0.45)), idAt(p - vec2(0.0, 0.45)))) < 3.5) L = 2.0;
   }
-  // neighbours: void pulls a cliff shadow, sea meets land in a pale shoal
-  float rim = min(
-    min(texture2D(uMap, uv + vec2(uTexel.x, 0.0)).r,
-        texture2D(uMap, uv - vec2(uTexel.x, 0.0)).r),
-    min(texture2D(uMap, uv + vec2(0.0, uTexel.y)).r,
-        texture2D(uMap, uv - vec2(0.0, uTexel.y)).r));
-  float rimMax = max(
-    max(texture2D(uMap, uv + vec2(uTexel.x, 0.0)).r,
-        texture2D(uMap, uv - vec2(uTexel.x, 0.0)).r),
-    max(texture2D(uMap, uv + vec2(0.0, uTexel.y)).r,
-        texture2D(uMap, uv - vec2(0.0, uTexel.y)).r));
-  if (rim * 255.0 < 0.5) tone = 0.04; // cliff shadow against open space
-  if (id > 3.5 && rimMax * 255.0 > 0.5 && rimMax * 255.0 < 3.5) tone = 0.115; // lapping shoal
-  if (id < 3.5 && id > 0.5 && rimMax * 255.0 > 3.5) tone = max(tone, 0.2); // lit sand at the waterline
-  if (uWx > 1.5 && uWx < 2.5) {
-    // snow: the meadow blankets over, walked streets stay darker
-    if (id < 1.5) tone = 0.5 + n * 0.06;
-    else if (id > 2.5) tone = 0.36 + n * 0.05;
-    else tone = mix(tone, 0.4, 0.45);
-  } else if (uWx > 0.5 && uWx < 1.5) {
-    tone *= 0.8; // rain-dark ground
-  }
-  gl_FragColor = vec4(vec3(tone), 1.0);
+  if (lo < 0.5) L = 3.0; // the island's own edge, against open space
+  if (rain && id < 3.5) L = max(0.0, L - 0.6);
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + clamp(floor(L + 0.5), 0.0, 9.0) + 0.5) / 32.0);
 }
 `;
+
+const PART_CODE = { wall: 0, street: 1, trim: 2, tank: 3, lantern: 4, panel: 5, cornice: 6, pool: 7, house: 8 } as const;
 
 type Handles = {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.OrthographicCamera;
   rt: THREE.WebGLRenderTarget;
+  /** what the scene is drawn through: the view plus a margin, on the pixel grid */
+  eye: THREE.OrthographicCamera;
+  cityRt: THREE.WebGLRenderTarget;
+  skyRt: THREE.WebGLRenderTarget;
+  lensScene: THREE.Scene;
+  lensMat: THREE.ShaderMaterial;
   quantScene: THREE.Scene;
   quantCam: THREE.OrthographicCamera;
   quantMat: THREE.ShaderMaterial;
   mesh: THREE.InstancedMesh | null;
   buildingMat: THREE.ShaderMaterial | null;
   lotOfInstance: Lot[];
-  boxesPerInstance: { lot: Lot; box: { x: number; y: number; z: number; w: number; h: number; d: number }; leaf?: boolean; lampHead?: boolean }[];
-  /** bought groves — sprites placed by the sprite pass, swaying in gusts */
+  boxesPerInstance: { lot: Lot; box: VoxBox; leaf?: boolean; lampHead?: boolean }[];
+  /** drawn things that stand still: groves (which sway in gusts), benches,
+   *  planters, streak lamps */
   trees: { x: number; z: number; name: string; mirror: number }[];
   /** fixed-point animations: fountains, boats, lanterns, bells, dust */
   animSpots: {
     x: number;
     y: number;
     z: number;
-    worldH: number;
     frames: string[];
     pick: (t: number) => number;
+    /** things that wander: an offset from the spot, in world units */
+    drift?: (t: number) => { x: number; y: number; z: number };
   }[];
   spriteMesh: THREE.InstancedMesh | null;
   spriteMat: THREE.ShaderMaterial | null;
@@ -516,19 +862,14 @@ type Handles = {
 
 const WEATHER_N = 480;
 
+/** rain and snow: one flat stone ink each, so a drop is a clean line and a
+ *  flake a clean dot instead of a shaded crumb */
 const CREATURE_FRAG = `
 precision mediump float;
 varying vec3 vNormal;
 varying vec3 vTint;
 void main() {
-  vec3 n = abs(vNormal);
-  float tone = n.y > 0.5 ? 1.0 : (n.x > n.z ? 0.55 : 0.78);
-  if (vTint.r > 1.9) {
-    // you — the one amber figure in the city
-    gl_FragColor = vec4(vec3(0.92, 0.62, 0.22) * tone, 1.0);
-    return;
-  }
-  gl_FragColor = vec4(vTint * tone, 1.0);
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + floor(clamp(vTint.r, 0.0, 0.95) * 10.0) + 0.5) / 32.0);
 }
 `;
 
@@ -552,7 +893,7 @@ void main() {
  */
 const SPRITE_VERT = `
 attribute vec4 aRect;   // atlas rect in texels: x, y, w, h
-attribute vec3 aParam;  // world height, mirror flag, amber flag
+attribute vec3 aParam;  // world height, mirror flag, 1 amber + 2 in front of the city
 varying vec2 vUv2;
 varying float vAmber;
 uniform vec2 uRes;
@@ -561,38 +902,40 @@ uniform float uAtlas;
 uniform vec3 uCamOff;    // small shift toward the camera for depth
 uniform float uSnap;     // 1 when the camera is at rest on a detent
 void main() {
-  vAmber = aParam.z;
+  vAmber = mod(aParam.z, 2.0);
   vec4 anchor = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
   anchor.xyz += uCamOff;
   vec4 clip = projectionMatrix * viewMatrix * anchor;
   vec2 pix = (clip.xy / clip.w * 0.5 + 0.5) * uRes;
   float kf = aParam.x * uPxY / max(aRect.w, 1.0);
-  float k = uSnap > 0.5 ? max(1.0, floor(kf + 0.5)) : max(0.25, kf);
+  // the grain gets finer with distance (grain.ts), so this is nearly always
+  // one or more; where it can go no finer, sprites shrink by clean halves
+  // and thirds, or a tree would stand taller than the towers
+  float k = kf < ${HALVE_BELOW.toFixed(2)} ? 1.0 / floor(1.0 / max(kf, 0.05) + 0.5)
+    : max(1.0, uSnap > 0.5 ? floor(kf + 0.5) : kf); // same floor both ways: no pop as a zoom starts
   vec2 corner = vec2(position.x + 0.5, position.y);
   vec2 sz = aRect.zw * k;
   vec2 p = pix + vec2((corner.x - 0.5) * sz.x, corner.y * sz.y);
   if (uSnap > 0.5) p = floor(p + 0.5);
   vec2 ndc = p / uRes * 2.0 - 1.0;
-  gl_Position = vec4(ndc * clip.w, clip.z, clip.w);
+  float depth = aParam.z > 1.5 ? -0.99 * clip.w : clip.z;
+  gl_Position = vec4(ndc * clip.w, depth, clip.w);
   float u = mix(corner.x, 1.0 - corner.x, aParam.y);
   vUv2 = (aRect.xy + vec2(u * aRect.z, (1.0 - corner.y) * aRect.w)) / uAtlas;
 }
 `;
 
 const SPRITE_FRAG = `
-precision mediump float;
+precision highp float; // half floats cannot address a 512 px atlas
 varying vec2 vUv2;
 varying float vAmber;
 uniform sampler2D uTex;
 void main() {
   float a = texture2D(uTex, vUv2).a;
   if (a > 0.94) discard; // transparent
-  float i = floor(a * 16.0);
-  if (vAmber > 0.5 && i > 1.5) {
-    // the amber you: mid greys onto the amber ramp, outline stays dark
-    i = i < 3.5 ? 8.0 : (i < 5.5 ? 9.0 : (i < 6.5 ? 10.0 : 11.0));
-  }
-  gl_FragColor = vec4(0.0, 0.0, 0.0, (i + 0.5) / 16.0);
+  float i = floor(a * 32.0);
+  if (vAmber > 0.5) i += 10.0; // the amber you: same drawing, second ramp
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (i + 0.5) / 32.0);
 }
 `;
 
@@ -605,6 +948,9 @@ export type CityDecor = {
   observatory: boolean;
   sister: boolean;
   comet: boolean;
+  balloon: boolean;
+  windmill: boolean;
+  ferris: boolean;
 };
 export type CityWeather = "none" | "rain" | "snow" | "fog";
 
@@ -637,6 +983,7 @@ export function City3D({
   encounterApproach,
   overture,
   overtureGo,
+  overtureFocus,
   wonder,
   ornaments,
   onEncounterMeet,
@@ -655,8 +1002,9 @@ export function City3D({
   /** writing mode: frame a close-up of the focus lot, not the whole city */
   writeMode: boolean;
   goMonth: { x: number; z: number; n: number } | null;
-  /** a new structure just settled — beam of amber light + camera glide */
-  ceremony: { file: string; n: number } | null;
+  /** a new structure just settled — beam of amber light + camera glide.
+   *  `from` replays the storeys written since the book was opened */
+  ceremony: { file: string; n: number; from?: number } | null;
   /** skyline height limit in floors — levelling up lets the city grow */
   levelCap: number;
   level: number;
@@ -682,6 +1030,8 @@ export function City3D({
   /** open on a far overview and glide down to street level (~5s) */
   overture?: boolean;
   overtureGo?: boolean;
+  /** close right in on you (the guided opening) or stop at street height */
+  overtureFocus?: boolean;
   wonder?: boolean;
   /** street ornaments standing in the city: sprite id + world spot */
   ornaments?: { id: string; x: number; z: number }[];
@@ -734,6 +1084,12 @@ export function City3D({
   /* a settling is a moment, not a state: replaying it every time the plan
      changes would relight a building you finished with days ago */
   const ceremonySeenRef = useRef(0);
+  /** the building waits for the book to be out of the way before it rises */
+  const riseHoldRef = useRef<{ file: string; until: number; pace: number } | null>(null);
+  const homedRef = useRef(false);
+  /** your first evening ends: you have seen it go up, and you walk on */
+  const setOffRef = useRef(false);
+  const leaveAtRef = useRef<number | null>(null);
   const waveRef = useRef<{ x: number; z: number; start: number; oldCap: number } | null>(null);
   const prevCapRef = useRef<number | null>(null);
   const hoverRef = useRef<string | null>(null);
@@ -764,9 +1120,12 @@ export function City3D({
     if (!h || !canvas) return null;
     const c = h.creatures.find((cc) => cc.key === key);
     if (!c) return null;
-    const p = poseAt(c, stateRef.current.plan, now / 1000);
+    // where they are drawn, not where the bare schedule has them: whoever has
+    // talked to you or run from the dog is on a clock of their own
+    const p = poseAt(c, stateRef.current.plan, now / 1000 + (shiftRef.current.get(key) ?? 0));
+    const off = offsetRef.current.get(key);
     const kindH = SPRITE_WORLD_H[c.kind === "bird" ? "ship" : c.kind] ?? 1;
-    const v = new THREE.Vector3(p.x, p.y + kindH + 0.15, p.z).project(h.camera);
+    const v = new THREE.Vector3(p.x + (off?.x ?? 0), p.y + kindH + 0.15, p.z + (off?.z ?? 0)).project(h.camera);
     if (v.z > 1) return null;
     return {
       x: (v.x * 0.5 + 0.5) * canvas.clientWidth,
@@ -822,7 +1181,16 @@ export function City3D({
           df = target;
           growRef.current.set(lot.file, df);
         }
-        if (Math.abs(target - df) > 0.02) {
+        const hold = riseHoldRef.current;
+        if (hold && hold.file === lot.file && now < hold.until) {
+          animating = true;
+        } else if (hold && hold.file === lot.file) {
+          // a storey at a time, slow enough to count
+          df = Math.min(target, df + (hold.pace * gdt) / 1000);
+          growRef.current.set(lot.file, df);
+          if (df >= target) riseHoldRef.current = null;
+          animating = true;
+        } else if (Math.abs(target - df) > 0.02) {
           df += (target - df) * gk;
           growRef.current.set(lot.file, df);
           animating = true;
@@ -832,10 +1200,12 @@ export function City3D({
 
       // storey-quantised rise: floors land one by one
       const targetH = box.h;
-      const currentH = Math.max(
-        FLOOR_H * 0.5,
-        Math.round((targetH * rise) / FLOOR_H) * FLOOR_H,
-      );
+      // once it has landed a box is exactly as tall as it was drawn —
+      // rounding used to blow every cornice and sign up to half a storey
+      const currentH =
+        rise >= 0.999
+          ? targetH
+          : Math.min(targetH, Math.max(FLOOR_H * 0.5, Math.round((targetH * rise) / FLOOR_H) * FLOOR_H));
       m.makeScale(box.w, currentH, box.d);
       m.setPosition(box.x, box.y * rise, box.z);
       h.mesh.setMatrixAt(i, m);
@@ -849,10 +1219,14 @@ export function City3D({
         tintAttr.setXYZ(i, 0.56, 0.56, 0.58);
         continue;
       }
-      if (lot.file === "__decor__") {
+      if (lot.file === "__plot__") {
+        tintAttr.setXYZ(i, 2.0, 2.0, 2.0);
+        continue;
+      }
+      if (lot.file === "__decor__" || lot.file === "__billboard__") {
         // seed marks the part: 2 structure, 3 lamp head, 4 foliage, 5 sparkle
         const v =
-          lot.seed === 3 ? 1.5 : lot.seed === 4 ? 0.98 : lot.seed === 5 ? 1.6 : lot.seed === 7 ? 0.82 : 0.55;
+          lot.seed === 3 ? 1.25 : lot.seed === 4 ? 0.98 : lot.seed === 5 ? 1.3 : lot.seed === 7 ? 0.45 : lot.seed === 8 ? 1.8 : 0.8;
         tintAttr.setXYZ(i, v, v, v * 1.03);
         continue;
       }
@@ -891,53 +1265,55 @@ export function City3D({
     // re-anchored to the meeting spot, so they walk ON from where they
     // stood instead of hurrying back to where time says they should be.
     const shifts = shiftRef.current;
-    const poses = h.creatures.map((c) => poseAt(c, pl, t + (shifts.get(c.key) ?? 0)));
-    // the ceremony's opening mark: your ring anchors to the city's
-    // centre the first frame the cast exists — the crane lands on you
-    if (centreAnchorRef.current) {
-      const you0 = h.creatures.find((cc) => cc.kind === "you");
-      if (you0) {
-        centreAnchorRef.current = false;
-        // the ceremony lands mid-CROSSROADS: a spot in a street gap on
-        // BOTH axes (a corridor between towers still hides you — the
-        // sliver-behind-a-tower lesson), scored to sit dead centre of
-        // the intersection square, then as near the city's heart as fits
-        const cx0 = centerRef.current.x;
-        const cz0 = centerRef.current.z;
-        const bl = pl.blocks;
-        const open = (x: number, z: number) =>
-          !bl.some((b) => x > b.x - 1.5 && x < b.x + 21 + 1.5) &&
-          !bl.some((b) => z > b.z - 1.5 && z < b.z + 18 + 1.5);
-        const clr = (x: number, z: number) => {
-          let cxm = Infinity;
-          let czm = Infinity;
-          for (const b of bl) {
-            cxm = Math.min(cxm, Math.max(0, x <= b.x ? b.x - x : x - (b.x + 21)));
-            czm = Math.min(czm, Math.max(0, z <= b.z ? b.z - z : z - (b.z + 18)));
-          }
-          return Math.min(cxm, czm);
-        };
-        let tx = cx0;
-        let tz = cz0;
-        let bestT = Infinity;
-        for (let gx = -24; gx <= 24; gx += 1) {
-          for (let gz = -24; gz <= 24; gz += 1) {
-            const x = cx0 + gx;
-            const z = cz0 + gz;
-            if (!open(x, z)) continue;
-            const score = Math.sqrt(gx * gx + gz * gz) - clr(x, z) * 6;
-            if (score < bestT) {
-              bestT = score;
-              tx = x;
-              tz = z;
-            }
-          }
+    const you1 = h.creatures.find((c) => c.stand);
+    let leaving: ReturnType<typeof poseAt> | null = null;
+    if (you1?.stand) {
+      const from = you1.stand;
+      if (encRef.current) {
+        you1.stand = { ...encRef.current.you }; // carry on from wherever the talk was
+      } else if (setOffRef.current) {
+        const to = roadFrom(pl, you1.block, from);
+        const d = Math.hypot(to.x - from.x, to.z - from.z);
+        const go = HERO_SPEED * Math.max(0, Math.min(0.1, t - offsetPrevTRef.current));
+        if (d <= go) {
+          // on the road: your round goes by here, so step into it
+          you1.stand = undefined;
+          shifts.set(you1.key, clockAt(you1, pl, t, to));
+          offsetRef.current.delete(you1.key);
+        } else {
+          you1.stand = { x: from.x + ((to.x - from.x) / d) * go, z: from.z + ((to.z - from.z) / d) * go };
+          leaving = { ...you1.stand, y: 0, facing: Math.atan2(to.x - from.x, to.z - from.z), moving: true, phase: phaseToGo(d - go) };
         }
+      } else if (pl.lots.length === 0 || stateRef.current.writeMode || riseHoldRef.current || overtureTweenRef.current) {
+        leaveAtRef.current = null;
+      } else {
+        leaveAtRef.current ??= t + 1.6; // one more look at it
+        if (t > leaveAtRef.current) setOffRef.current = true;
+      }
+    }
+    const poses = h.creatures.map((c) => (leaving && c === you1 ? leaving : poseAt(c, pl, t + (shifts.get(c.key) ?? 0))));
+    // the opening: you are on the newest month's front street — the camera
+    // looks from the south-east, so there is only sea before you and no tower
+    // can stand in the way. You stroll into frame on cue; once the camera
+    // rests, your own round picks up from that very spot.
+    const stop = overtureStopRef.current;
+    if (stop) {
+      const yi = h.creatures.findIndex((cc) => cc.kind === "you");
+      const tw = overtureTweenRef.current;
+      // held a moment past the end, until whatever comes next takes over:
+      // the round resuming for three frames was a stride out of nowhere
+      if (yi >= 0 && (overtureHoldRef.current || tw?.sweep || now < overtureEndRef.current + 250)) {
+        const left = overtureHoldRef.current ? Infinity : (overtureEndRef.current - now) / 1000;
+        poses[yi] = { ...heroAt(left, stop, camYaw), y: 0 };
+        overtureHeroRef.current = { x: poses[yi].x, z: poses[yi].z };
+      } else if (yi >= 0) {
+        overtureStopRef.current = null;
+        const you0 = h.creatures[yi];
         let bestS = 0;
         let bestD = Infinity;
         for (let s2 = 0; s2 < 130; s2 += 0.25) {
           const p = poseAt(you0, pl, t + s2);
-          const d = (p.x - tx) ** 2 + (p.z - tz) ** 2;
+          const d = (p.x - stop.x) ** 2 + (p.z - stop.z) ** 2;
           if (d < bestD) {
             bestD = d;
             bestS = s2;
@@ -945,13 +1321,10 @@ export function City3D({
         }
         shiftRef.current.set(you0.key, bestS);
         const p0 = poseAt(you0, pl, t + bestS);
-        // the leftover ride is small (a ring already runs these streets)
-        offsetRef.current.set(you0.key, { x: tx - p0.x, z: tz - p0.z });
-        // and the crane aims HERE from the very top: the descent's last
-        // frame is the crossroads with you in it — no pan afterwards
-        panRef.current.x = tx - centerRef.current.x;
-        panRef.current.z = tz - centerRef.current.z;
-        panTargetRef.current = null;
+        offsetRef.current.set(you0.key, { x: stop.x - p0.x, z: stop.z - p0.z });
+        // the bare round: the offset just set is added below, with everyone
+        // else's. Adding it here as well threw you a stride aside for a frame
+        poses[yi] = p0;
       }
     }
     const offs = offsetRef.current;
@@ -962,8 +1335,11 @@ export function City3D({
       h.creatures.forEach((c, i) => {
         const o = offs.get(c.key);
         if (!o) return;
-        o.x *= decay;
-        o.z *= decay;
+        // shed only while walking: somebody standing still must stand still
+        if (poses[i].moving) {
+          o.x *= decay;
+          o.z *= decay;
+        }
         if (o.x * o.x + o.z * o.z < 0.01) {
           offs.delete(c.key);
           return;
@@ -994,19 +1370,17 @@ export function City3D({
       }
     }
 
-    // the dog chases a cat for a little while every minute
-    const chasing = t % 60 < 8;
-    if (chasing) {
-      const catIdx: number[] = [];
-      h.creatures.forEach((c, i) => {
-        if (c.kind === "cat") catIdx.push(i);
-      });
-      h.creatures.forEach((c, i) => {
-        if (c.kind !== "dog" || catIdx.length === 0) return;
-        const target = h.creatures[catIdx[c.seed % catIdx.length]];
-        // run the cat's own ring, 1.1 s behind — an honest pursuit
-        poses[i] = { ...poseAt(target, pl, t - 1.1 + (shifts.get(target.key) ?? 0)), phase: t * 11 };
-      });
+    // the dog runs after a cat it meets on its own street. Whoever you are
+    // talking to is out of the game
+    const dtChase = Math.max(0, Math.min(0.1, t - chasePrevTRef.current));
+    chasePrevTRef.current = t;
+    const walkers = h.creatures.map((c, i) => ({ c, p: poses[i] })).filter(({ c }) => c.key !== encRef.current?.key);
+    const cats = walkers.filter(({ c }) => c.kind === "cat");
+    for (const dog of walkers) {
+      if (dog.c.kind !== "dog") continue;
+      const chase = chaseStep(chaseRef.current.get(dog.c.key) ?? idleChase, dog, cats, t, dtChase);
+      chaseRef.current.set(dog.c.key, chase.state);
+      for (const [key, gain] of chase.gains) shifts.set(key, (shifts.get(key) ?? 0) + gain);
     }
 
     // the wonder beat overrides you: freeze mid-street, face the lens,
@@ -1016,16 +1390,17 @@ export function City3D({
       if (yIdx0 >= 0) {
         if (!wonderPosRef.current) {
           const yp0 = poses[yIdx0];
+          wonderT0Ref.current = t;
           wonderPosRef.current = { x: yp0.x, z: yp0.z };
           panTargetRef.current = {
             x: yp0.x - centerRef.current.x,
             z: yp0.z - centerRef.current.z,
           };
-          overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_STOPS[4], dur: 1100 };
+          if (Math.abs(viewRef.current - VIEW_STOPS[4]) > 0.1)
+            overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_STOPS[4], dur: 1100 };
         }
         const wp = wonderPosRef.current;
-        const seq = Math.floor((t % 3.0) / 0.75); // front, left, front, right
-        const off = seq === 1 ? -1.35 : seq === 3 ? 1.35 : 0;
+        const off = wonderLook(Math.max(0, t - wonderT0Ref.current));
         poses[yIdx0] = { ...poses[yIdx0], x: wp.x, z: wp.z, facing: camYaw + off, moving: false, phase: 0 };
       }
     }
@@ -1045,22 +1420,34 @@ export function City3D({
         if (d <= s2) return { x: to.x, z: to.z, done: true, facing: Math.atan2(dx, dz) };
         return { x: from.x + (dx / d) * s2, z: from.z + (dz / d) * s2, done: false, facing: Math.atan2(dx, dz) };
       };
+      // ground you would rather not stand on, in steps you would walk instead
+      const badGround = (p: { x: number; z: number }) => {
+        let c = 0;
+        if (pl.lots.some((l) => Math.abs(l.x - p.x) < l.half + 0.5 && Math.abs(l.z - p.z) < l.half + 0.5)) c += 50;
+        if ([...h.trees, ...h.animSpots, ...ornamentsRef.current].some((o) => Math.hypot(o.x - p.x, o.z - p.z) < 0.9)) c += 6;
+        const off = Math.min(
+          ...pl.blocks.map((b) =>
+            Math.max(b.x - p.x, p.x - b.x - BLOCK_SPAN_X, b.z - p.z, p.z - b.z - BLOCK_SPAN_Z),
+          ),
+        );
+        return c + (off > SHORE ? 20 : off < 0 ? 1.5 : 0); // the sea; the plots
+      };
       if (yIdx >= 0) {
         if (enc.phase === "walk" && tIdx >= 0 && enc.approach) {
           // the guide crosses the street to YOU — you stand and watch.
-          // He aims at your LEFT side, not at you: stopping on the walk
-          // line put him behind your sprite and the speaker disappeared
-          const gap = 1.0;
+          // Straight along the paving, and he stops a clear width short:
+          // angling round to your side took him through the bench and
+          // left him standing in the planter
           const wp = wonderPosRef.current;
           const yp = wp ? { ...poses[yIdx], x: wp.x, z: wp.z } : poses[yIdx];
           const sideYaw = settledYawRef.current;
           const side = {
-            x: yp.x + -Math.cos(sideYaw) * 1.3,
-            z: yp.z + Math.sin(sideYaw) * 1.3,
+            x: yp.x + ((-Math.sin(sideYaw) - Math.cos(sideYaw)) / Math.SQRT2) * MEET_GAP,
+            z: yp.z + ((-Math.cos(sideYaw) + Math.sin(sideYaw)) / Math.SQRT2) * MEET_GAP,
           };
           enc.you = { x: yp.x, z: yp.z };
           const d0 = Math.hypot(enc.target.x - side.x, enc.target.z - side.z);
-          if (d0 <= gap + 0.05) {
+          if (d0 < 0.01) {
             enc.phase = "meet";
             enc.meetAt = { ...enc.you };
             if (!enc.notified) {
@@ -1069,15 +1456,15 @@ export function City3D({
               onMeetRef.current({ key: tc.key, kind: tc.kind, seed: tc.seed });
             }
           } else {
-            const mv = step(enc.target, side, 2.2);
+            const mv = step(enc.target, side, enc.speed);
             enc.target = { x: mv.x, z: mv.z };
-            poses[tIdx] = { x: mv.x, y: poses[tIdx].y, z: mv.z, facing: mv.facing, moving: true, phase: t * 6.5 };
+            poses[tIdx] = { x: mv.x, y: poses[tIdx].y, z: mv.z, facing: mv.facing, moving: true, phase: phaseToGo(Math.hypot(mv.x - side.x, mv.z - side.z)) };
           }
-          const nearNow = Math.hypot(enc.target.x - yp.x, enc.target.z - yp.z) < 3.2;
           poses[yIdx] = {
             ...yp,
-            // the turn is the beat: face the lens until they're close
-            facing: nearNow
+            // the turn is the beat: somebody called, so you look round
+            // as the camera does
+            facing: enc.blend > 0.35
               ? Math.atan2(enc.target.x - yp.x, enc.target.z - yp.z)
               : settledYawRef.current,
             moving: false,
@@ -1086,27 +1473,27 @@ export function City3D({
         } else if (enc.phase === "walk" && tIdx >= 0) {
           // the stop point is decided once — recomputing it every frame
           // makes you orbit the target forever when you start close
-          const gap = 1.0;
-          if (!enc.stopAt) {
-            const dx0 = enc.target.x - enc.you.x;
-            const dz0 = enc.target.z - enc.you.z;
-            const d0 = Math.hypot(dx0, dz0);
-            enc.stopAt =
-              d0 <= gap
-                ? { ...enc.you } // already at conversation distance
-                : {
-                    x: enc.target.x - (dx0 / d0) * gap,
-                    z: enc.target.z - (dz0 / d0) * gap,
-                  };
-          }
-          const mv = step(enc.you, enc.stopAt, 2.4);
+          enc.stopAt ??= meetSpot(enc.target, enc.you, camYaw, badGround);
+          const mv = step(enc.you, enc.stopAt, YOUR_SPEED);
           enc.you = { x: mv.x, z: mv.z };
-          const arrived =
-            mv.done || Math.hypot(enc.target.x - mv.x, enc.target.z - mv.z) <= gap + 0.05;
-          poses[yIdx] = { x: mv.x, y: 0, z: mv.z, facing: mv.facing, moving: !arrived, phase: t * 6.5 };
-          if (arrived) {
+          poses[yIdx] = {
+            x: mv.x,
+            y: 0,
+            z: mv.z,
+            facing: mv.facing,
+            moving: !mv.done,
+            phase: phaseToGo(Math.hypot(enc.stopAt.x - mv.x, enc.stopAt.z - mv.z)),
+          };
+          if (mv.done) {
             enc.phase = "meet";
             enc.meetAt = { ...enc.you };
+            // from far off two people talking are a speck: lean in to the
+            // usual distance, and step back again after goodbye
+            if (viewRef.current > VIEW_DEFAULT * 1.05 && pointersRef.current.size === 0) {
+              enc.viewBack = viewRef.current;
+              viewGoalRef.current = null;
+              overtureTweenRef.current = { t0: now, from: viewRef.current, to: VIEW_DEFAULT, dur: 1100 };
+            }
             if (!enc.notified) {
               enc.notified = true;
               const tc = h.creatures[tIdx];
@@ -1114,13 +1501,21 @@ export function City3D({
             }
           }
         } else if (enc.phase === "meet" && enc.meetAt) {
+          // the city was turned until one of you hid the other: a step aside
+          const still = !enc.stopAt || Math.hypot(enc.stopAt.x - enc.meetAt.x, enc.stopAt.z - enc.meetAt.z) < 0.01;
+          if (!enc.approach && still && pointersRef.current.size === 0 && across(enc.meetAt, enc.target, camYaw) < MEET_CLOSE)
+            enc.stopAt = meetSpot(enc.target, enc.meetAt, camYaw, badGround);
+          const to = enc.stopAt ?? enc.meetAt;
+          const mv = step(enc.meetAt, to, YOUR_SPEED);
+          enc.meetAt = { x: mv.x, z: mv.z };
+          enc.you = { ...enc.meetAt };
           poses[yIdx] = {
-            x: enc.meetAt.x,
+            x: mv.x,
             y: 0,
-            z: enc.meetAt.z,
-            facing: Math.atan2(enc.target.x - enc.meetAt.x, enc.target.z - enc.meetAt.z),
-            moving: false,
-            phase: 0,
+            z: mv.z,
+            facing: mv.done ? Math.atan2(enc.target.x - mv.x, enc.target.z - mv.z) : mv.facing,
+            moving: !mv.done,
+            phase: mv.done ? 0 : phaseToGo(Math.hypot(to.x - mv.x, to.z - mv.z)),
           };
         } else if (enc.phase === "leave") {
           // goodbye re-anchors both schedules to the meeting spot: find
@@ -1176,9 +1571,8 @@ export function City3D({
             ...home,
             x: lx,
             z: lz,
-            facing: k > 0.96 ? home.facing : Math.atan2(home.x - lx, home.z - lz),
-            moving: k < 1,
-            phase: t * 6.5,
+            facing: Math.hypot(home.x - lx, home.z - lz) < 0.05 ? home.facing : Math.atan2(home.x - lx, home.z - lz),
+            moving: home.moving || Math.hypot(home.x - lx, home.z - lz) > 0.05,
           };
           if (k >= 1 && enc.blend <= 0.01) encRef.current = null;
         }
@@ -1194,12 +1588,13 @@ export function City3D({
             ...sched,
             x: enc.target.x + (sched.x - enc.target.x) * e2,
             z: enc.target.z + (sched.z - enc.target.z) * e2,
-            facing: k > 0.96 ? sched.facing : Math.atan2(sched.x - enc.target.x, sched.z - enc.target.z),
-            moving: k < 1,
-            phase: t * 6.5,
+            facing: Math.hypot(sched.x - enc.target.x, sched.z - enc.target.z) < 0.05 || k > 0.96 ? sched.facing : Math.atan2(sched.x - enc.target.x, sched.z - enc.target.z),
+            moving: sched.moving || (k < 0.96 && Math.hypot(sched.x - enc.target.x, sched.z - enc.target.z) > 0.05),
           };
-        } else {
-          // the interlocutor stops and gives you their attention
+        } else if (!(enc.phase === "walk" && enc.approach)) {
+          // the interlocutor stops and gives you their attention — but not
+          // the guide on the way over: this used to replace the walk with a
+          // standing pose every single frame, and Ash slid down the street
           poses[tIdx] = {
             x: enc.target.x,
             y: poses[tIdx].y,
@@ -1233,7 +1628,7 @@ export function City3D({
     };
     // street ornaments: bought once, standing every night
     for (const orn of ornamentsRef.current) {
-      place(`orn_${orn.id}`, orn.x, 0, orn.z, SPRITE_WORLD_H[`orn_${orn.id}`] ?? 1.0, 0, 0);
+      place(`orn_${orn.id}`, orn.x, 0, orn.z, spriteHeight(`orn_${orn.id}`), 0, 0);
     }
     for (let i = 0; i < h.creatures.length; i += 1) {
       const c = h.creatures[i];
@@ -1270,11 +1665,11 @@ export function City3D({
           if ((c.seed >>> 3) % 100 >= fr) continue;
         }
       }
-      const frame = p.moving ? beat : "i";
-      // wardrobe variety: each resident keeps one of three looks for life
+      const frame = walkFrame(c.kind, p.moving, p.phase);
+      // wardrobe variety: each resident keeps one of twelve looks for life
       const look2 = c.kind === "person" ? `npc${c.seed % CITIZENS.length}` : c.kind;
-      const encScale =
-        enc && (c.kind === "you" || c.key === enc.key) ? 1 + 0.7 * enc.blend : 1;
+      // two people talking are the scene: no tower may stand in front of them
+      const front = enc && enc.blend > 0 && (c.kind === "you" || c.key === enc.key) ? 2 : 0;
       let sname = `${look2}_${dir}_${frame}`;
       // standing people facing you blink now and then
       if (
@@ -1285,42 +1680,48 @@ export function City3D({
       ) {
         sname = `${look2}_S_i_blink`;
       }
+      // a sitting cat flicks its tail now and then
+      if (!p.moving && c.kind === "cat" && (t + (c.seed % 5)) % 3.7 < 0.35) sname = `cat_${dir}_f`;
       if (!h.spriteFrames[sname]) sname = `${look2}_${dir}_i`;
       place(
         sname,
         p.x,
         p.y,
         p.z,
-        (SPRITE_WORLD_H[look2] ?? 1.4) * encScale,
+        // the frame's own height, not the kind's: frames differ by a row, and
+        // that row once tipped a walking cat onto the next whole scale
+        spriteHeight(sname),
         mirror,
-        c.kind === "you" ? 1 : 0,
+        (c.kind === "you" ? 1 : 0) + front,
       );
       if (w === "rain" && (c.kind === "person" || c.kind === "you")) {
-        place("umbrella", p.x, p.y + SPRITE_WORLD_H[c.kind] * 0.92, p.z, SPRITE_WORLD_H.umbrella, 0, 0);
+        // held in the off hand, a quarter of the way up, turning with them
+        place("umbrella", p.x, p.y + SPRITE_WORLD_H[c.kind] * 0.25, p.z, spriteHeight("umbrella"), mirror, front);
       }
       const em = stateRef.current.emote;
       if (em && em.key === c.key && now < em.until) {
-        place(em.icon, p.x, p.y + SPRITE_WORLD_H[look2] + 0.3, p.z, 0.5, 0, 0);
+        place(em.icon, p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight(em.icon), 0, front);
       }
-      if (enc && enc.phase === "walk" && c.key === enc.key) {
-        place("emote_notice", p.x, p.y + (SPRITE_WORLD_H[look2] ?? 1.4) * encScale + 0.3, p.z, 0.5, 0, 0);
+      if (enc && enc.phase === "walk" && c.key === enc.key && !(em && em.key === c.key && now < em.until)) {
+        place("emote_notice", p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight("emote_notice"), 0, front);
       }
       const q = stateRef.current.quest;
       if (q && !q.done && q.key === c.key && !(enc && enc.key === c.key)) {
-        place("emote_question", p.x, p.y + (SPRITE_WORLD_H[look2] ?? 1.4) * encScale + 0.3, p.z, 0.5, 0, 0);
+        place("emote_question", p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight("emote_question"), 0, 0);
       }
     }
-    // the groves sway in travelling gusts — a wave of wind, not a metronome
+    // standing things; the groves among them sway in travelling gusts — a wave of wind, not a metronome
     for (const tr of h.trees) {
       const gust = Math.sin(t * 0.9 - (tr.x + tr.z) * 0.22) > 0.86;
       const nm = gust && h.spriteFrames[tr.name + "_b"] ? tr.name + "_b" : tr.name;
-      place(nm, tr.x, 0, tr.z, SPRITE_WORLD_H[tr.name] ?? 1.4, tr.mirror, 0);
+      place(nm, tr.x, 0, tr.z, spriteHeight(tr.name), tr.mirror, 0);
     }
     // fixed-point animations: water, boats, lanterns, the hourly bell
     for (const sp of h.animSpots) {
       const fi = sp.pick(t);
       if (fi < 0) continue;
-      place(sp.frames[fi] ?? sp.frames[0], sp.x, sp.y, sp.z, sp.worldH, 0, 0);
+      const d = sp.drift?.(t);
+      place(sp.frames[fi] ?? sp.frames[0], sp.x + (d?.x ?? 0), sp.y + (d?.y ?? 0), sp.z + (d?.z ?? 0), spriteHeight(sp.frames[0]), 0, 0);
     }
     for (; si < h.spriteMesh.count; si += 1) rect.setXYZW(si, 0, 0, 0, 0);
     h.spriteMesh.instanceMatrix.needsUpdate = true;
@@ -1350,6 +1751,27 @@ export function City3D({
     }
     const seeds = weatherSeedsRef.current;
     const t = now / 1000;
+    // Zooming in must not make the weather fall faster: a drop keeps its size
+    // and its pace on SCREEN, so everything about it is measured in views.
+    // The clock is summed frame by frame — rescaling a running total would
+    // send every flake jumping each time the camera moves.
+    const cam = h.camera;
+    const u = (cam.top - cam.bottom) / VIEW_DEFAULT;
+    const fall = weatherFallRef.current;
+    const dtW = Math.max(0, Math.min(0.1, t - fall.t));
+    fall.t = t;
+    // on a scripted move the snow rides with the lens; otherwise it belongs
+    // to the street and the street slides under it
+    const ride = overtureHoldRef.current || Boolean(overtureTweenRef.current?.sweep);
+    if (fall.seen && !ride) {
+      fall.x += (viewCenterRef.current.x - fall.cx) / u;
+      fall.z += (viewCenterRef.current.z - fall.cz) / u;
+    }
+    fall.seen = true;
+    fall.cx = viewCenterRef.current.x;
+    fall.cz = viewCenterRef.current.z;
+    fall.rain += dtW * 11;
+    fall.snow += dtW * 1.3;
     const H = 15;
     const m = new THREE.Matrix4();
     // Weather falls around the camera, not over the whole city. Spread over
@@ -1357,32 +1779,30 @@ export function City3D({
     // in is six drops an island — and because the seeds never change, the
     // few islands that won the draw rain forever while their neighbours stay
     // dry. So: a window sized to the view, centred on where the camera looks.
-    // Each drop keeps a fixed world column and wraps at the window's edge,
-    // so panning slides the window across the rain rather than the rain
-    // across the ground.
-    const cam = h.camera;
-    const viewW = cam.right - cam.left;
-    const viewD = (cam.top - cam.bottom) / Math.sin(ELEVATION);
+    // Each drop keeps its column and wraps at the window's edge, so panning
+    // slides the window across the rain, not the rain across the ground.
+    const viewW = (cam.right - cam.left) / u;
+    const viewD = VIEW_DEFAULT / Math.sin(ELEVATION);
     const side = Math.min(90, Math.max(36, Math.hypot(viewW, viewD) * 1.05));
-    const half = side / 2;
-    const x0 = viewCenterRef.current.x - half;
-    const z0 = viewCenterRef.current.z - half;
-    const wrap = (v: number, lo: number) => lo + ((((v - lo) % side) + side) % side);
+    const wrap = (v: number) => (((v % side) + side) % side) - side / 2;
+    const { x: ox, z: oz } = fall;
+    const cx = viewCenterRef.current.x;
+    const cz = viewCenterRef.current.z;
     for (let i = 0; i < WEATHER_N; i += 1) {
       const sx = seeds[i * 3] * 1024;
       const sz = seeds[i * 3 + 1] * 1024;
       const ph = seeds[i * 3 + 2];
       if (w === "rain") {
-        const y = H - ((t * 11 + ph * H * 5) % H);
-        m.makeScale(0.03, 0.5, 0.03);
-        m.setPosition(wrap(sx + y * 0.06, x0), y, wrap(sz, z0));
+        const y = H - ((fall.rain + ph * H * 5) % H);
+        m.makeScale(0.05 * u, 0.62 * u, 0.05 * u); // one pixel wide, eight long
+        m.setPosition(cx + wrap(sx + y * 0.06 - ox) * u, y * u, cz + wrap(sz - oz) * u);
       } else {
-        const y = H - ((t * 1.3 + ph * H * 2) % H);
-        m.makeScale(0.09, 0.09, 0.09);
+        const y = H - ((fall.snow + ph * H * 2) % H);
+        m.makeScale(0.09 * u, 0.09 * u, 0.09 * u);
         m.setPosition(
-          wrap(sx + Math.sin(t * 0.8 + ph * 6.28) * 0.6, x0),
-          y,
-          wrap(sz + Math.cos(t * 0.6 + ph * 6.28) * 0.6, z0),
+          cx + wrap(sx + Math.sin(t * 0.8 + ph * 6.28) * 0.6 - ox) * u,
+          y * u,
+          cz + wrap(sz + Math.cos(t * 0.6 + ph * 6.28) * 0.6 - oz) * u,
         );
       }
       h.weatherMesh.setMatrixAt(i, m);
@@ -1431,7 +1851,7 @@ export function City3D({
             ceremonyRef.current = null;
             h.beam.visible = false;
           } else {
-            const width = 0.9 * (1 - cp) + 0.12;
+            const width = 0.22 * (1 - cp) + 0.05;
             h.beam.visible = true;
             h.beam.position.set(cer.x, 0, cer.z);
             h.beam.scale.set(width, 26 * (0.3 + 0.7 * Math.min(1, cp * 3)), width);
@@ -1452,17 +1872,11 @@ export function City3D({
         applyWeather(0);
       }
 
-      // sizing: integer pixel scale in device pixels, exact letterbox
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // sizing: a drawn pixel is a whole number of the screen's own. On a 3x
+      // phone that needs the real density — at 2x it came out four and a half
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
       const dw = Math.max(1, Math.floor(canvas.clientWidth * dpr));
       const dh = Math.max(1, Math.floor(canvas.clientHeight * dpr));
-      const S = Math.max(2, Math.floor(dh / VIRTUAL_H));
-      const vw = Math.max(1, Math.floor(dw / S));
-      const vh = Math.max(1, Math.floor(dh / S));
-      if (h.rt.width !== vw || h.rt.height !== vh) {
-        h.rt.setSize(vw, vh);
-        (h.quantMat.uniforms.uRes.value as THREE.Vector2).set(vw, vh);
-      }
       const rendererSize = new THREE.Vector2();
       h.renderer.getSize(rendererSize);
       if (rendererSize.x !== dw || rendererSize.y !== dh) {
@@ -1473,8 +1887,29 @@ export function City3D({
       // decoupled from city size (an endless city must not shrink its cast)
       const writing = stateRef.current.writeMode;
       const overTw = overtureTweenRef.current;
-      if (overTw) {
-        const p = Math.min(1, (performance.now() - overTw.t0) / overTw.dur);
+      const viewBefore = viewRef.current;
+      if (overtureHoldRef.current && overtureFromRef.current) {
+        panRef.current.x = overtureFromRef.current.x - centerRef.current.x;
+        panRef.current.z = overtureFromRef.current.z - centerRef.current.z;
+      }
+      // the frame's own clock, not the moment this line happens to run
+      const twP = overTw ? Math.min(1, Math.max(0, now - overTw.t0) / overTw.dur) : 0;
+      const mark = overtureStopRef.current;
+      if (overTw?.sweep && overtureFromRef.current && mark) {
+        const p = twP;
+        // it settles on your mark and you walk the last steps into the shot:
+        // chasing you instead, it stopped dead the moment you did
+        const shot = prefersReducedMotion()
+          ? { ...mark, view: overTw.to }
+          : overtureShot(p, overtureFromRef.current, mark);
+        panRef.current.x = shot.x - centerRef.current.x;
+        panRef.current.z = shot.z - centerRef.current.z;
+        const wide = overTw.to / FOCUS_VIEW; // a tour-less visit stops further out
+        viewRef.current = Math.max(shot.view, FOCUS_VIEW * wide);
+        if (p >= 1) overtureTweenRef.current = null;
+        animating = true;
+      } else if (overTw) {
+        const p = twP;
         const eased = p < 0.5 ? 2 * p * p : 1 - ((2 - 2 * p) ** 2) / 2;
         viewRef.current = overTw.from + (overTw.to - overTw.from) * eased;
         if (p >= 1) overtureTweenRef.current = null;
@@ -1488,9 +1923,29 @@ export function City3D({
         }
         animating = true;
       }
+      const zooming = Math.abs(viewRef.current - viewBefore) > 1e-4;
       // writing is a close-up of one building, never a city-wide letterbox
-      const view = writing ? 15 : viewRef.current;
-      const aspect = vw / vh;
+      const view = writing ? WRITE_VIEW : viewRef.current;
+      const aspect = dw / dh;
+      // a scripted zoom is drawn once, at the finer end's density, and the
+      // lens does the moving; a free zoom redraws, as before
+      const span = overTw
+        ? { near: Math.min(overTw.from, overTw.to), far: Math.max(overTw.from, overTw.to) }
+        : overtureHoldRef.current
+          ? { near: overtureNearRef.current, far: SWEEP_VIEW }
+          : null;
+      const lens = writing ? null : span;
+      const near = lens ? lens.near : view;
+      const S = grainFor(dh, dpr, near);
+      const room = lens ? Math.max(lens.far, view) / near : 1;
+      const density = dh / S / near; // drawn pixels to a world unit
+      const even = (n: number) => Math.ceil(n / 2) * 2 + 2; // and one to spare all round
+      const vw = even((dw / S) * room);
+      const vh = even((dh / S) * room);
+      if (h.rt.width !== vw || h.rt.height !== vh) {
+        h.rt.setSize(vw, vh);
+        h.cityRt.setSize(vw, vh);
+      }
       h.camera.left = (-view * aspect) / 2;
       h.camera.right = (view * aspect) / 2;
       h.camera.top = view / 2 + view * 0.14;
@@ -1502,16 +1957,23 @@ export function City3D({
       // writing mode always outranks the street
       const encC = encRef.current;
       if (encC && !writing) {
-        const goal = encC.phase === "meet" ? 1 : encC.phase === "walk" ? 0.35 : 0;
-        encC.blend += (goal - encC.blend) * Math.min(0.16, dt / 320);
+        // somebody walking up to you is the thing to watch: the camera turns
+        // to them and comes back with them
+        const goal = encC.phase === "meet" || (encC.phase === "walk" && encC.approach) ? 1 : encC.phase === "walk" ? 0.35 : 0;
+        // eased at both ends: the camera leans in, it does not lunge
+        const dtB = Math.min(0.1, dt / 1000);
+        const w0 = encC.approach ? 3.6 : 5.2;
+        encC.blendV += (w0 * w0 * (goal - encC.blend) - 2 * w0 * encC.blendV) * dtB;
+        encC.blend = Math.min(1, Math.max(0, encC.blend + encC.blendV * dtB));
         if (encC.blend > 0.005) {
-          // the world keeps its size — only the camera drifts to frame
-          // the pair; the two speakers themselves grow instead
+          // the camera drifts to frame the pair; nobody changes size —
+          // twice as tall as the street, they stopped belonging to it
           const anchor = encC.meetAt ?? encC.you;
-          const midX = (anchor.x + encC.target.x) / 2;
-          const midZ = (anchor.z + encC.target.z) / 2;
-          cx = cx + (midX - cx) * encC.blend;
-          cz = cz + (midZ - cz) * encC.blend;
+          const mid = encC.approach
+            ? approachFocus(encC.target, anchor)
+            : { x: (anchor.x + encC.target.x) / 2, z: (anchor.z + encC.target.z) / 2 };
+          cx = cx + (mid.x - cx) * encC.blend;
+          cz = cz + (mid.z - cz) * encC.blend;
           animating = true;
         }
       }
@@ -1525,28 +1987,48 @@ export function City3D({
       );
       h.camera.lookAt(cx, 0, cz);
       h.camera.updateProjectionMatrix();
+      h.camera.updateMatrixWorld(); // taps are read through this one; it is never rendered
       viewCenterRef.current.x = cx;
       viewCenterRef.current.z = cz;
 
-      // sub-pixel snap: cancel the fractional part of the camera centre in
-      // virtual-pixel space via the projection matrix (the camera itself
-      // never moves), so panning cannot shimmer the pixel grid. Skipped
-      // while the yaw glide or zoom ease is in flight.
-      if (
+      // draw on a pixel grid that is fixed to the ground: the eye stands on
+      // whole pixels and the leftover fraction goes to the lens, so nothing
+      // in the picture re-rounds itself while the camera slides
+      const steady =
         Math.abs(yawRef.current - yawTargetRef.current) < 1e-4 &&
-        viewGoalRef.current === null &&
-        (!encRef.current || encRef.current.blend < 0.01 || encRef.current.blend > 0.99)
-      ) {
-        h.camera.updateMatrixWorld();
-        const me = h.camera.matrixWorld.elements;
-        const wppX = (h.camera.right - h.camera.left) / vw;
-        const wppY = (h.camera.top - h.camera.bottom) / vh;
-        const px = (cx * me[0] + cz * me[2]) / wppX;
-        const py = (cx * me[4] + cz * me[6]) / wppY;
-        const fx = px - Math.floor(px);
-        const fy = py - Math.floor(py);
-        h.camera.projectionMatrix.elements[12] -= (fx * 2) / vw;
-        h.camera.projectionMatrix.elements[13] -= (fy * 2) / vh;
+        (lens !== null || (viewGoalRef.current === null && !zooming));
+      const eye = h.eye;
+      eye.position.copy(h.camera.position);
+      eye.quaternion.copy(h.camera.quaternion);
+      const lift = view * 0.14;
+      eye.left = -vw / 2 / density;
+      eye.right = vw / 2 / density;
+      eye.top = lift + vh / 2 / density;
+      eye.bottom = lift - vh / 2 / density;
+      eye.updateProjectionMatrix();
+      eye.updateMatrixWorld();
+      let fx = 0;
+      let fy = 0;
+      let gx = 0;
+      let gy = 0;
+      if (steady) {
+        const me = eye.matrixWorld.elements;
+        const px = (cx * me[0] + cz * me[2]) * density;
+        const py = (cx * me[4] + cz * me[6] + lift) * density;
+        fx = px - Math.floor(px);
+        fy = py - Math.floor(py);
+        eye.projectionMatrix.elements[12] += (fx * 2) / vw;
+        eye.projectionMatrix.elements[13] += (fy * 2) / vh;
+        eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
+        gx = (((Math.floor(px) - vw / 2) % 4) + 4) % 4;
+        gy = (((Math.floor(py) - vh / 2) % 4) + 4) % 4;
+      }
+      const scale = (S * near) / view; // device pixels to a drawn one
+      let midX = vw / 2 + fx;
+      let midY = vh / 2 + fy;
+      if (scale === S) {
+        midX = (Math.round(midX * S - dw / 2) + dw / 2) / S;
+        midY = (Math.round(midY * S - dh / 2) + dh / 2) / S;
       }
 
       // the city keeps local time: palette lifts toward a pale day and
@@ -1563,12 +2045,16 @@ export function City3D({
           if (h2 < 22) return 1.1 - ((h2 - 19) / 3) * 0.1;
           return 1.0;
         };
-        const lift = liftAt(hour);
-        if (Math.abs(lift - dayLiftRef.current) > 0.004) {
-          dayLiftRef.current = lift;
+        const daylight = liftAt(hour);
+        if (Math.abs(daylight - dayLiftRef.current) > 0.004) {
+          dayLiftRef.current = daylight;
           const colors = h.quantMat.uniforms.uPal.value as THREE.Color[];
           basePalRef.current.forEach((c, i2) => {
-            colors[i2].copy(c).multiplyScalar(i2 === 0 ? 1 : lift);
+            colors[i2].copy(c).multiplyScalar(i2 === 0 ? 1 : daylight);
+          });
+          const stone = h.quantMat.uniforms.uStone.value as THREE.Color[];
+          STONE_INK.forEach((c, i2) => {
+            stone[i2].setStyle(c, THREE.LinearSRGBColorSpace).multiplyScalar(i2 === 9 ? 1 : daylight);
           });
         }
       }
@@ -1578,9 +2064,8 @@ export function City3D({
       if (h.spriteMat) {
         const su = h.spriteMat.uniforms;
         (su.uRes.value as THREE.Vector2).set(vw, vh);
-        su.uPxY.value = vh / view;
-        const settled =
-          Math.abs(yawRef.current - yawTargetRef.current) < 1e-4 && viewGoalRef.current === null;
+        su.uPxY.value = density;
+        const settled = steady;
         su.uSnap.value = settled ? 1 : 0;
         if (settled) settledYawRef.current = yawRef.current;
         (su.uCamOff.value as THREE.Vector3)
@@ -1596,17 +2081,48 @@ export function City3D({
       // integer-multiple blit; the margin stays background)
       h.quantMat.uniforms.uTime.value = now / 1000;
       h.buildingMat!.uniforms.uTime.value = now / 1000;
+      h.groundMat!.uniforms.uTime.value = now / 1000;
+      h.groundMat!.uniforms.uYaw.value = yawRef.current;
       // tonight's real moon — synodic month from the Jan 2000 new moon
       h.quantMat.uniforms.uMoon.value =
         (((now + performance.timeOrigin - 947182440000) % 2551442877) + 2551442877) % 2551442877 / 2551442877;
+      const qu = h.quantMat.uniforms;
+      (h.buildingMat!.uniforms.uGrid.value as THREE.Vector2).set(gx, gy);
       h.renderer.setRenderTarget(h.rt);
-      h.renderer.render(h.scene, h.camera);
-      h.renderer.setRenderTarget(null);
-      const ox = Math.floor((dw - vw * S) / 2);
-      const oy = Math.floor((dh - vh * S) / 2);
-      h.renderer.setViewport(ox, oy, vw * S, vh * S);
+      h.renderer.render(h.scene, eye);
+      // the sky hangs still behind the glass: drawn to the screen's measure
+      // and at one grain, or every zoom would reshuffle the stars
+      const K = baseGrain(dh);
+      const kw = Math.ceil(dw / K);
+      const kh = Math.ceil(dh / K);
+      if (h.skyRt.width !== kw || h.skyRt.height !== kh) h.skyRt.setSize(kw, kh);
+      qu.uMode.value = 1;
+      (qu.uRes.value as THREE.Vector2).set(kw, kh);
+      (qu.uLens.value as THREE.Vector4).set(1, 1, 0, 0);
+      (qu.uGrid.value as THREE.Vector2).set(0, 0);
+      h.renderer.setRenderTarget(h.skyRt);
       h.renderer.render(h.quantScene, h.quantCam);
+      qu.uMode.value = 0;
+      (qu.uRes.value as THREE.Vector2).set(vw, vh);
+      (qu.uLens.value as THREE.Vector4).set(
+        (vw * scale) / dw,
+        (vh * scale) / dh,
+        0.5 - (midX * scale) / dw,
+        0.5 - (midY * scale) / dh,
+      );
+      (qu.uGrid.value as THREE.Vector2).set(gx, gy);
+      h.renderer.setRenderTarget(h.cityRt);
+      h.renderer.render(h.quantScene, h.quantCam);
+      const lu = h.lensMat.uniforms;
+      (lu.uCityRes.value as THREE.Vector2).set(vw, vh);
+      (lu.uSkyRes.value as THREE.Vector2).set(kw, kh);
+      (lu.uOut.value as THREE.Vector2).set(dw, dh);
+      (lu.uCentre.value as THREE.Vector2).set(midX, midY);
+      lu.uScale.value = scale;
+      lu.uUnit.value = K;
+      h.renderer.setRenderTarget(null);
       h.renderer.setViewport(0, 0, dw, dh);
+      h.renderer.render(h.lensScene, h.quantCam);
       return animating;
     },
     [applyInstances, applyCreatures, applyWeather],
@@ -1632,6 +2148,7 @@ export function City3D({
     meetAt: { x: number; z: number } | null;
     stopAt: { x: number; z: number } | null;
     blend: number;
+    blendV: number;
     notified: boolean;
     lastT: number;
     /* goodbye bookkeeping: when the stroll apart began, and from where */
@@ -1639,9 +2156,16 @@ export function City3D({
     leaveFrom: { x: number; z: number } | null;
     /** they walk to you instead of you to them */
     approach: boolean;
+    /** how fast they cross */
+    speed: number;
+    /** the distance you were looking from, if the camera leant in to listen */
+    viewBack: number | null;
   } | null>(null);
   /* per-creature schedule shifts — the "walk on from here" memory */
   const shiftRef = useRef<Map<string, number>>(new Map());
+  /* each dog's chase, if it is on one, and when we last looked */
+  const chaseRef = useRef<Map<string, ChaseState>>(new Map());
+  const chasePrevTRef = useRef(0);
   /* per-creature position offsets: the ring rarely passes exactly
      through a meeting spot, so after goodbye the walker carries the
      difference and sheds it over ~45s — no visible slide back home */
@@ -1649,19 +2173,27 @@ export function City3D({
   const offsetPrevTRef = useRef(0);
   const approachRef = useRef(false);
   approachRef.current = Boolean(encounterApproach);
-  /* the overture: hold the overview while the veil is still up, then a
-     scripted 5s crane shot down to street level — the old exponential
-     ease spent itself behind the veil and nobody ever saw it */
+  /* the overture: hold still while the veil is up, then sweep the city and
+     close in on you (lib/city/overture) */
   const overtureDoneRef = useRef(false);
   const overtureHoldRef = useRef(false);
-  const centreAnchorRef = useRef(false);
-  const overtureTweenRef = useRef<{ t0: number; from: number; to: number; dur: number } | null>(null);
+  /** when the opening's camera comes to rest, on the frame clock */
+  const overtureEndRef = useRef(0);
+  const overtureTweenRef = useRef<{ t0: number; from: number; to: number; dur: number; sweep?: boolean } | null>(null);
+  /** the opening's marks: where the sweep starts, where you stop, where you are */
+  /** how close the opening will end up, which decides how finely it is drawn */
+  const overtureNearRef = useRef(FOCUS_VIEW);
+  const overtureFromRef = useRef<{ x: number; z: number } | null>(null);
+  const overtureStopRef = useRef<{ x: number; z: number } | null>(null);
+  const overtureHeroRef = useRef<{ x: number; z: number } | null>(null);
+  const weatherFallRef = useRef({ t: 0, rain: 0, snow: 0, x: 0, z: 0, cx: 0, cz: 0, seen: false });
   /* the wonder beat: you stop, face the lens, look around — the camera
      steps in close, and your frozen spot is where the guide finds you */
   const wonderRef = useRef(false);
   wonderRef.current = Boolean(wonder);
   const ornamentsRef = useRef<{ id: string; x: number; z: number }[]>([]);
   ornamentsRef.current = ornaments ?? [];
+  const wonderT0Ref = useRef(0);
   const wonderPosRef = useRef<{ x: number; z: number } | null>(null);
   const wonderPrevRef = useRef(false);
   useEffect(() => {
@@ -1671,7 +2203,8 @@ export function City3D({
       wonderPosRef.current = null; // captured fresh on the next frame
       loopRef.current?.();
     }
-    if (!wonder && was) {
+    // somebody is walking over: the camera stays where it is until they leave
+    if (!wonder && was && !approachRef.current) {
       overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 900 };
       loopRef.current?.();
     }
@@ -1683,17 +2216,23 @@ export function City3D({
     if (!overtureDoneRef.current) {
       if (stateRef.current.plan.blocks.length === 0) return;
       overtureDoneRef.current = true;
-      viewRef.current = clampView(VIEW_STOPS[0] * 1.5);
+      const blocks = stateRef.current.plan.blocks;
+      const front = blocks[blocks.length - 1];
+      const stop = { x: front.x + OVERTURE_STREET.x, z: front.z + OVERTURE_STREET.z };
+      overtureStopRef.current = stop;
+      overtureHeroRef.current = stop;
+      overtureFromRef.current = sweepFrom(blocks, (b) => ({ x: b.x + 10.5, z: b.z + 9 }), stop);
+      viewRef.current = SWEEP_VIEW;
       viewGoalRef.current = null;
+      panTargetRef.current = null;
+      overtureNearRef.current = overtureFocus ? FOCUS_VIEW : VIEW_DEFAULT;
       overtureHoldRef.current = true;
-      // the crane shot lands at the city's centre — so should you.
-      // The cast may not exist yet: flag it, the loop captures it.
-      centreAnchorRef.current = true;
       loopRef.current?.();
     }
     if (overtureGo && overtureHoldRef.current) {
       overtureHoldRef.current = false;
-      overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 5000 };
+      overtureEndRef.current = performance.now() + OVERTURE_MS;
+      overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: overtureFocus ? FOCUS_VIEW : VIEW_DEFAULT, dur: OVERTURE_MS, sweep: true };
       loopRef.current?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1716,19 +2255,27 @@ export function City3D({
       const tOff = offsetRef.current.get(target.key);
       const tp0 = poseAt(target, stateRef.current.plan, now + (shiftRef.current.get(target.key) ?? 0));
       const tp = { ...tp0, x: tp0.x + (tOff?.x ?? 0), z: tp0.z + (tOff?.z ?? 0) };
-      const start = encRef.current?.you ?? (() => {
+      // you have been standing still, wondering: that spot, not where your
+      // round would have taken you by now
+      const start = (approachRef.current && wonderPosRef.current) || (encRef.current?.you ?? (() => {
         const yOff = offsetRef.current.get(you.key);
         const yp = poseAt(you, stateRef.current.plan, now + (shiftRef.current.get(you.key) ?? 0));
         return { x: yp.x + (yOff?.x ?? 0), z: yp.z + (yOff?.z ?? 0) };
-      })();
+      })());
+      let speed = 0;
       if (approachRef.current) {
         // the guide enters from the screen's upper-left and walks down
-        // for about five seconds — a visible arrival, not a teleport
+        // — a visible arrival, not a teleport
         const yaw = settledYawRef.current;
         const ulx = (-Math.sin(yaw) - Math.cos(yaw)) / Math.SQRT2;
         const ulz = (-Math.cos(yaw) + Math.sin(yaw)) / Math.SQRT2;
-        tp.x = start.x + ulx * 11;
-        tp.z = start.z + ulz * 11;
+        // from just past the edge of the picture, however wide that is
+        const cam = h.camera;
+        const walk = approachWalk((cam.right - cam.left) / 2);
+        const reach = walk.reach;
+        speed = walk.speed;
+        tp.x = start.x + ulx * reach;
+        tp.z = start.z + ulz * reach;
       }
       encRef.current = {
         key: encounterKey,
@@ -1738,14 +2285,23 @@ export function City3D({
         meetAt: null,
         stopAt: null,
         blend: encRef.current?.blend ?? 0,
+        blendV: 0,
         notified: false,
         lastT: now,
         leftAt: null,
         leaveFrom: null,
         approach: approachRef.current,
+        speed,
+        viewBack: encRef.current?.viewBack ?? null,
       };
     } else if (encRef.current && encRef.current.phase !== "leave") {
       encRef.current.phase = "leave";
+      // the guide has said goodbye: the shot opens back up to the street
+      if (encRef.current.approach && viewGoalRef.current === null)
+        overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 1800 };
+      else if (encRef.current.viewBack !== null)
+        overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: encRef.current.viewBack, dur: 1400 };
+      encRef.current.viewBack = null;
     }
     loopRef.current?.();
   }, [encounterKey]);
@@ -1777,6 +2333,35 @@ export function City3D({
       depthBuffer: true,
     });
 
+    const cityRt = new THREE.WebGLRenderTarget(320, 270, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+    });
+    const skyRt = new THREE.WebGLRenderTarget(320, 270, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: false,
+    });
+    const lensMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uCity: { value: cityRt.texture },
+        uSkyTex: { value: skyRt.texture },
+        uCityRes: { value: new THREE.Vector2(320, 270) },
+        uSkyRes: { value: new THREE.Vector2(320, 270) },
+        uOut: { value: new THREE.Vector2(320, 270) },
+        uCentre: { value: new THREE.Vector2(160, 135) },
+        uScale: { value: 1 },
+        uUnit: { value: 1 },
+      },
+      vertexShader:
+        "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+      fragmentShader: LENS_FRAG,
+      depthTest: false,
+    });
+    const lensScene = new THREE.Scene();
+    lensScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), lensMat));
+
     const quantScene = new THREE.Scene();
     const quantCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const pal = ["#06070a", "#0d0f13", "#171a20", "#2a2e36", "#4a4f59", "#8b9099", "#c9ccd2", "#f2f3f5"];
@@ -1786,6 +2371,12 @@ export function City3D({
         uRes: { value: new THREE.Vector2(320, 270) },
         uPal: { value: pal.map((c) => new THREE.Color(c)) },
         // basePal stays untouched; the frame loop lifts uPal by hour
+        // drawn pixels show the hex they were mixed as. A plain new Color()
+        // converts to linear, and this shader never converts back — that
+        // sank every sprite one or two steps into the night
+        uInk: { value: [...INK, ...AMBER_INK].map((c) => new THREE.Color().setStyle(c, THREE.LinearSRGBColorSpace)) },
+        uStone: { value: STONE_INK.map((c) => new THREE.Color().setStyle(c, THREE.LinearSRGBColorSpace)) },
+        uSkyH: { value: SKY_H },
         uAmber: { value: new THREE.Color(PALETTE.amber) },
         uAmberDim: { value: new THREE.Color("#8a6c3c") },
         uFog: { value: 0 },
@@ -1793,6 +2384,9 @@ export function City3D({
         uMoon: { value: 0 },
         uLevel: { value: 1 },
         uSky: { value: new THREE.Vector2(0, 0) },
+        uMode: { value: 0 },
+        uLens: { value: new THREE.Vector4(1, 1, 0, 0) },
+        uGrid: { value: new THREE.Vector2(0, 0) },
       },
       vertexShader:
         "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
@@ -1805,6 +2399,11 @@ export function City3D({
       scene,
       camera,
       rt,
+      eye: camera.clone(),
+      cityRt,
+      skyRt,
+      lensScene,
+      lensMat,
       quantScene,
       quantCam,
       quantMat,
@@ -1822,8 +2421,9 @@ export function City3D({
           uMap: { value: null },
           uMin: { value: new THREE.Vector2() },
           uInv: { value: new THREE.Vector2() },
-          uTexel: { value: new THREE.Vector2() },
           uWx: { value: 0 },
+          uYaw: { value: 0 },
+          uTime: { value: 0 },
         },
         vertexShader: GROUND_VERT,
         fragmentShader: GROUND_FRAG,
@@ -1834,7 +2434,7 @@ export function City3D({
       weatherMesh: null,
       beam: null,
       buildingMat: new THREE.ShaderMaterial({
-        uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uTime: { value: 0 } },
+        uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uGrid: { value: new THREE.Vector2(0, 0) }, uTime: { value: 0 }, uWx: { value: 0 } },
         vertexShader: BUILDING_VERT,
         fragmentShader: BUILDING_FRAG,
       }),
@@ -1902,6 +2502,9 @@ export function City3D({
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       renderer.dispose();
       rt.dispose();
+      cityRt.dispose();
+      skyRt.dispose();
+      lensMat.dispose();
       hRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1919,6 +2522,9 @@ export function City3D({
     }
     const entries: Handles["boxesPerInstance"] = [];
     const spots: Handles["animSpots"] = [];
+    // anything small and drawn that simply stands there: benches, planters,
+    // streak lamps, trees (boxes this size never read as what they are)
+    const standing: Handles["trees"] = [];
     for (const lot of plan.lots) {
       for (const box of massing(lot)) entries.push({ lot, box });
     }
@@ -1932,6 +2538,21 @@ export function City3D({
       seed: 2,
       lit: 0,
     });
+    if (plan.tonight) {
+      // tonight's plot, staked out: a dashed line on the ground and four pegs
+      const { x: tx, z: tz } = plan.tonight;
+      const R = 1.2;
+      const lot: Lot = { ...decorLot(tx, tz), file: "__plot__" };
+      for (const side of [-R, R]) {
+        for (const along of [-0.72, -0.24, 0.24, 0.72]) {
+          entries.push({ lot, box: { x: tx + along, y: 0, z: tz + side, w: 0.28, h: 0.05, d: 0.1 } });
+          entries.push({ lot, box: { x: tx + side, y: 0, z: tz + along, w: 0.1, h: 0.05, d: 0.28 } });
+        }
+        for (const other of [-R, R]) {
+          entries.push({ lot, box: { x: tx + side, y: 0, z: tz + other, w: 0.14, h: 0.42, d: 0.14 } });
+        }
+      }
+    }
     if (decor.harbor && plan.blocks.length > 0) {
       // a dock off the west edge of the first block
       const fb = plan.blocks[0];
@@ -1942,7 +2563,7 @@ export function City3D({
       entries.push({ lot: { ...decorLot(hx, hz), seed: 3 }, box: { x: hx - 1.6, y: 1.85, z: hz - 0.6, w: 1.2, h: 0.12, d: 0.12 } });
       entries.push({ lot: decorLot(hx, hz), box: { x: hx + 1.4, y: 0.15, z: hz + 0.5, w: 0.8, h: 0.5, d: 0.8 } });
       spots.push({
-        x: hx - 2.2, y: -0.08, z: hz + 1.5, worldH: 0.65,
+        x: hx - 2.2, y: -0.08, z: hz + 1.5,
         frames: ["boat_a", "boat_b"],
         pick: (t) => (Math.sin(t * 1.7) > 0 ? 0 : 1),
       });
@@ -1956,12 +2577,21 @@ export function City3D({
       const vz = a.z + 3 * CELL;
       const mid = (ax + bx2) / 2;
       const len = Math.max(2, bx2 - ax);
-      entries.push({ lot: { ...decorLot(mid, vz), seed: 3 }, box: { x: mid, y: 2.2, z: vz, w: len, h: 0.18, d: 0.9 } });
+      entries.push({ lot: decorLot(mid, vz), box: { x: mid, y: 2.2, z: vz, w: len, h: 0.18, d: 0.9 } });
       for (let pi2 = 0; pi2 <= 2; pi2 += 1) {
         const px2 = ax + (len * pi2) / 2;
         entries.push({ lot: decorLot(px2, vz), box: { x: px2, y: 0, z: vz, w: 0.25, h: 2.2, d: 0.25 } });
       }
+      // a car crosses every so often: seven seconds over, seven of empty road
+      const CAR = 7;
+      spots.push({
+        x: ax, y: 2.38, z: vz,
+        frames: ["car_a"],
+        pick: (t) => (t % (CAR * 2) < CAR ? 0 : -1),
+        drift: (t) => ({ x: Math.min(1, (t % (CAR * 2)) / CAR) * len, y: 0, z: 0 }),
+      });
     }
+    const plots: Plot[] = []; // land the coast must grow to carry them
     if (decor.observatory && plan.blocks.length > 0) {
       // a dome on the meadow past the newest block's far corner,
       // clear of the ring road, watching the galaxy
@@ -1972,7 +2602,7 @@ export function City3D({
       if (forcedO) {
         ox2 = forcedO.x;
         oz2 = forcedO.z;
-      }
+      } else plots.push({ x0: ox2 - 1, x1: ox2 + 1, z0: oz2 - 1, z1: oz2 + 1, doorX: ox2, roadZ: oz2 + 1 });
       entries.push({ lot: decorLot(ox2, oz2), box: { x: ox2, y: 0, z: oz2, w: 1.3, h: 2.6, d: 1.3 } });
       entries.push({ lot: { ...decorLot(ox2, oz2), seed: 3 }, box: { x: ox2, y: 2.6, z: oz2, w: 1.0, h: 0.7, d: 1.0 } });
       entries.push({ lot: { ...decorLot(ox2, oz2), seed: 5 }, box: { x: ox2 + 0.3, y: 3.3, z: oz2, w: 0.18, h: 0.55, d: 0.18 } });
@@ -1982,26 +2612,34 @@ export function City3D({
     // on the grass verge just south of the ring road
     for (const block of plan.blocks) {
       const bz = block.z + 7.1 * CELL;
-      for (const fx2 of [1.8, 5.2]) {
-        const bx = block.x + fx2 * CELL;
-        entries.push({ lot: decorLot(bx, bz), box: { x: bx, y: 0.14, z: bz, w: 0.62, h: 0.07, d: 0.22 } }); // seat
-        entries.push({ lot: decorLot(bx, bz), box: { x: bx, y: 0.21, z: bz - 0.1, w: 0.62, h: 0.18, d: 0.05 } }); // back
-        entries.push({ lot: decorLot(bx, bz), box: { x: bx - 0.24, y: 0, z: bz, w: 0.06, h: 0.14, d: 0.18 } });
-        entries.push({ lot: decorLot(bx, bz), box: { x: bx + 0.24, y: 0, z: bz, w: 0.06, h: 0.14, d: 0.18 } });
-      }
-      const px3 = block.x + 3.5 * CELL;
-      entries.push({ lot: decorLot(px3, bz), box: { x: px3, y: 0, z: bz, w: 0.4, h: 0.24, d: 0.4 } }); // planter
-      entries.push({ lot: { ...decorLot(px3, bz), seed: 4 }, box: { x: px3, y: 0.24, z: bz, w: 0.3, h: 0.22, d: 0.3 } });
+      for (const fx2 of [1.8, 5.2]) standing.push({ x: block.x + fx2 * CELL, z: bz, name: "bench", mirror: 0 });
+      standing.push({ x: block.x + 3.5 * CELL, z: bz, name: "planter", mirror: 0 });
     }
 
     // public works: scaffolding climbs on real days; opened halls stand
     // on the meadow north of their month, each with its own silhouette
+    // three fit side by side; the first keeps the middle, and a month that
+    // commissioned more sends the rest to the meadow of the month before
+    const MEADOW = [3.5, 1, 6];
+    const meadowUsed = new Map<number, number>();
     for (const cm of commissions) {
-      const blk = plan.blocks[Math.min(cm.block, plan.blocks.length - 1)];
-      if (!blk) continue;
+      let bi = Math.min(cm.block, plan.blocks.length - 1);
+      if (!plan.blocks[bi]) continue;
       const forcedW = placements?.[cm.id];
-      const wx = forcedW?.x ?? blk.x + 3.5 * CELL;
-      const wz = forcedW?.z ?? blk.z - CELL * 2.1;
+      if (!forcedW) {
+        for (let hop = 0; hop < plan.blocks.length && (meadowUsed.get(bi) ?? 0) >= MEADOW.length; hop += 1) {
+          bi = (bi - 1 + plan.blocks.length) % plan.blocks.length;
+        }
+      }
+      const slot = meadowUsed.get(bi) ?? 0;
+      if (!forcedW) meadowUsed.set(bi, slot + 1);
+      const blk = plan.blocks[bi];
+      const wx = forcedW?.x ?? blk.x + MEADOW[slot % MEADOW.length] * CELL;
+      // with a month to the north the meadow is a strait: stand mid-water,
+      // off the neighbour's road
+      const strait = plan.blocks.some((b) => b.x === blk.x && b.z < blk.z);
+      const wz = forcedW?.z ?? blk.z - CELL * (strait ? 1.5 : 2.1);
+      if (!forcedW) plots.push({ x0: wx - 2.1, x1: wx + 2.1, z0: wz - 1.2, z1: wz + 1.6, doorX: wx, roadZ: blk.z - 0.85 * CELL });
       const cLot = (seed: number): Lot => ({ ...decorLot(wx, wz), seed });
       if (cm.progress < 1) {
         // scaffold: four posts, platforms stacked with progress, a crane arm
@@ -2018,7 +2656,7 @@ export function City3D({
         entries.push({ lot: cLot(3), box: { x: wx - 0.6, y: hNow + 0.82, z: wz - 0.8, w: 1.3, h: 0.07, d: 0.07 } });
         const dustPhase = ((cm.block * 7919) % 100) / 10;
         spots.push({
-          x: wx + 0.8, y: hNow + 0.15, z: wz - 0.4, worldH: 0.54,
+          x: wx + 0.8, y: hNow + 0.15, z: wz - 0.4,
           frames: ["dust_a", "dust_b", "dust_c"],
           pick: (t) => {
             const c = (t + dustPhase) % 16;
@@ -2037,7 +2675,7 @@ export function City3D({
         entries.push({ lot: cLot(2), box: { x: wx, y: 1.1, z: wz, w: 2.9, h: 0.1, d: 0.24 } });
         entries.push({ lot: cLot(2), box: { x: wx, y: 0, z: wz, w: 0.12, h: 1.25, d: 1.7 } });
         spots.push({
-          x: wx + 0.7, y: 0.55, z: wz + 0.85, worldH: 0.54,
+          x: wx + 0.7, y: 0.55, z: wz + 0.85,
           frames: ["glint_a", "glint_b"],
           pick: (t) => {
             const c = (t * 0.13) % 11;
@@ -2049,7 +2687,7 @@ export function City3D({
         entries.push({ lot: cLot(2), box: { x: wx, y: 1.0, z: wz, w: 2.4, h: 0.14, d: 1.9 } });
         entries.push({ lot: cLot(2), box: { x: wx + 1.35, y: 0, z: wz + 0.7, w: 0.07, h: 1.35, d: 0.07 } });
         spots.push({
-          x: wx + 1.35, y: 1.0, z: wz + 0.72, worldH: 0.65,
+          x: wx + 1.35, y: 1.0, z: wz + 0.72,
           frames: ["lantern_a", "lantern_b"],
           pick: (t) => (Math.sin(t * 1.2) > 0.2 ? 0 : 1),
         });
@@ -2058,7 +2696,7 @@ export function City3D({
         entries.push({ lot: cLot(2), box: { x: wx, y: 4.2, z: wz, w: 1.2, h: 0.5, d: 1.2 } });
         entries.push({ lot: cLot(2), box: { x: wx, y: 4.7, z: wz, w: 0.7, h: 0.3, d: 0.7 } });
         spots.push({
-          x: wx, y: 4.14, z: wz + 0.62, worldH: 0.76,
+          x: wx, y: 4.14, z: wz + 0.62,
           frames: ["bell_a", "bell_b", "bell_c"],
           pick: (t) => {
             const d2 = new Date(performance.timeOrigin + t * 1000);
@@ -2093,8 +2731,8 @@ export function City3D({
       for (const px4 of [-0.75, 0.75]) {
         entries.push({ lot: bLot, box: { x: bx3 + px4, y: 0, z: bz3, w: 0.1, h: 1.3, d: 0.1 } });
       }
-      entries.push({ lot: bLot, box: { x: bx3, y: 0.55, z: bz3, w: 1.9, h: 0.95, d: 0.1 } });
-      entries.push({ lot: { ...bLot, seed: 2 }, box: { x: bx3, y: 1.5, z: bz3, w: 2.05, h: 0.09, d: 0.16 } });
+      entries.push({ lot: { ...bLot, seed: 8 }, box: { x: bx3, y: 0.55, z: bz3, w: 1.9, h: 0.95, d: 0.1 } });
+      entries.push({ lot: { ...bLot, seed: 3 }, box: { x: bx3, y: 1.5, z: bz3, w: 2.05, h: 0.09, d: 0.16 } });
       // the writing itself: three pale dithered lines
       for (const [ly, lw] of [[1.22, 1.5], [1.0, 1.3], [0.78, 1.42]] as const) {
         entries.push({ lot: { ...bLot, seed: 6 }, box: { x: bx3, y: ly, z: bz3 + 0.06, w: lw, h: 0.07, d: 0.02 }, leaf: false, lampHead: true });
@@ -2110,9 +2748,8 @@ export function City3D({
       for (let li = 0; li < count; li += 1) {
         const lx = nb.x + CELL * 0.5 + li * ((7 * CELL - CELL) / 13);
         const lz = nb.z + 6 * CELL + CELL * 0.5;
-        const sLot: Lot = { file: "__decor__", date: "", x: lx, z: lz, half: 0, floors: 0, seed: 2, lit: 0 };
-        entries.push({ lot: sLot, box: { x: lx, y: 0, z: lz, w: 0.06, h: 0.9, d: 0.06 } });
-        entries.push({ lot: { ...sLot, seed: 3 }, box: { x: lx, y: 0.9, z: lz, w: 0.16, h: 0.13, d: 0.16 } });
+        standing.push({ x: lx, z: lz, name: "lamp_small", mirror: 0 });
+        entries.push({ lot: { ...decorLot(lx, lz), seed: 7 }, box: { x: lx, y: 0.004, z: lz, w: 1.7, h: 0.02, d: 1.7, part: "pool" } });
       }
     }
 
@@ -2126,12 +2763,14 @@ export function City3D({
           [block.x + 7 * CELL + CELL * 0.4, block.z + 6 * CELL + CELL * 0.4],
         ];
         for (const [lx, lz] of corners) {
-          entries.push({ lot: decorLot(lx, lz), box: { x: lx, y: 0, z: lz, w: 0.09, h: 1.5, d: 0.09 } });
-          entries.push({ lot: decorLot(lx, lz), box: { x: lx, y: 0, z: lz, w: 0.2, h: 0.12, d: 0.2 } }); // pedestal
-          entries.push({ lot: decorLot(lx, lz), box: { x: lx, y: 1.42, z: lz, w: 0.3, h: 0.05, d: 0.3 } }); // bracket
-          entries.push({ lot: { ...decorLot(lx, lz), seed: 3 }, box: { x: lx, y: 1.5, z: lz, w: 0.22, h: 0.18, d: 0.22 }, lampHead: true });
-          entries.push({ lot: decorLot(lx, lz), box: { x: lx, y: 1.68, z: lz, w: 0.12, h: 0.06, d: 0.12 } }); // cap
-          entries.push({ lot: { ...decorLot(lx, lz), seed: 7 }, box: { x: lx, y: 0.012, z: lz, w: 0.85, h: 0.02, d: 0.85 } }); // light pool
+          // breathes once in a long while — barely, like a real bulb
+          const wire = Math.abs(Math.round(lx * 37 + lz * 91));
+          spots.push({
+            x: lx, y: 0, z: lz,
+            frames: ["lamp", "lamp_dim"],
+            pick: (t) => ((Math.floor(t * 2) * 7919 + wire * 104729) % 997 < 12 ? 1 : 0),
+          });
+          entries.push({ lot: { ...decorLot(lx, lz), seed: 7 }, box: { x: lx, y: 0.004, z: lz, w: 3.4, h: 0.02, d: 3.4, part: "pool" } });
         }
       }
     }
@@ -2163,7 +2802,6 @@ export function City3D({
 
     // pocket groves are hand-drawn sprites now (boxes never read as trees) —
     // scattered on the free days of each month, drawn by the sprite pass
-    const trees: Handles["trees"] = [];
     if (decor.trees) {
       const species = ["tree_round", "tree_pine", "tree_slim"];
       plan.blocks.forEach((block, bi) => {
@@ -2171,7 +2809,7 @@ export function City3D({
         const free = freeOf(bi);
         for (let t = 0; t < 6 && free.length > 0; t += 1) {
           const cell = free.splice(Math.floor(rand() * free.length), 1)[0];
-          trees.push({
+          standing.push({
             x: cell.cx + (rand() - 0.5) * 1.2,
             z: cell.cz + (rand() - 0.5) * 1.2,
             name: species[Math.floor(rand() * species.length)],
@@ -2180,7 +2818,7 @@ export function City3D({
         }
       });
     }
-    h.trees = trees;
+    h.trees = standing;
     h.animSpots = spots;
     if (decor.fountain && plan.blocks.length > 0) {
       const first = plan.blocks[0];
@@ -2206,20 +2844,85 @@ export function City3D({
         fx = forcedF.x;
         fz = forcedF.z;
       }
-      entries.push({ lot: decorLot(fx, fz), box: { x: fx, y: 0, z: fz, w: 1.4, h: 0.18, d: 1.4 } });
-      entries.push({ lot: { ...decorLot(fx, fz), seed: 4 }, box: { x: fx, y: 0.18, z: fz, w: 0.95, h: 0.08, d: 0.95 } }); // inner ring
-      entries.push({ lot: decorLot(fx, fz), box: { x: fx, y: 0.18, z: fz, w: 0.24, h: 0.55, d: 0.24 } });
-      entries.push({ lot: { ...decorLot(fx, fz), seed: 5 }, box: { x: fx, y: 0.73, z: fz, w: 0.16, h: 0.16, d: 0.16 } });
       spots.push({
-        x: fx, y: 0.5, z: fz, worldH: 0.87,
-        frames: ["fountain_w_a", "fountain_w_b", "fountain_w_c"],
+        x: fx, y: 0, z: fz + 0.7, // drawn from the basin's front lip
+        frames: ["fountain_a", "fountain_b", "fountain_c"],
         pick: (t) => Math.floor(t * 5) % 3,
+      });
+    }
+
+    // the wheel and the mill take a free day each; a month with none left
+    // gives them the meadow to its north
+    const standOn = (id: string, bi: number, meadowX: number): { x: number; z: number } => {
+      const forced = placements?.[id];
+      if (forced) return forced;
+      const blk = plan.blocks[bi];
+      const free = freeOf(bi);
+      if (free.length === 0) return { x: blk.x + meadowX * CELL, z: blk.z - CELL * 1.2 };
+      // the emptiest corner: farthest from the buildings already there
+      const lots = plan.lots.filter((l) => Math.abs(l.x - blk.x) < 9 * CELL && Math.abs(l.z - blk.z) < 8 * CELL);
+      let best = 0;
+      let bd = -1;
+      free.forEach((c, i) => {
+        const d = lots.reduce((lo, l) => Math.min(lo, Math.hypot(l.x - c.cx, l.z - c.cz)), 99);
+        if (d > bd) { bd = d; best = i; }
+      });
+      const cell = free.splice(best, 1)[0];
+      return { x: cell.cx, z: cell.cz };
+    };
+    if (decor.ferris && plan.blocks.length > 0) {
+      const at = standOn("ferris", plan.blocks.length - 1, 4.75);
+      spots.push({
+        x: at.x, y: 0, z: at.z,
+        frames: ["ferris_a", "ferris_b", "ferris_c", "ferris_d"],
+        pick: (t) => Math.floor(t * 1.6) % 4,
+      });
+    }
+    if (decor.windmill && plan.blocks.length > 0) {
+      const at = standOn("windmill", 0, 2.25);
+      spots.push({
+        x: at.x, y: 0, z: at.z,
+        frames: ["mill_a", "mill_b", "mill_c", "mill_d"],
+        pick: (t) => Math.floor(t * 3) % 4,
+      });
+    }
+    if (decor.balloon && plan.blocks.length > 0) {
+      const nb = plan.blocks[plan.blocks.length - 1];
+      spots.push({
+        x: nb.x + 3.5 * CELL, y: 8.5, z: nb.z + 3 * CELL,
+        frames: ["balloon_a", "balloon_b"],
+        pick: (t) => (t % 7 < 1.4 ? 1 : 0), // the burner, now and then
+        drift: (t) => ({ x: Math.sin(t * 0.045) * 11, y: Math.sin(t * 0.21) * 0.5, z: Math.cos(t * 0.045) * 9 }),
+      });
+    }
+
+    // every night written lets two more of its month's open days grow
+    // something. Which days, and what, is the calendar's own doing, so a
+    // plant stays where it is until somebody builds there
+    {
+      const kinds = ["plant_shrub", "plant_flowers", "plant_sapling", "plant_low", "plant_pine", "plant_sapling", "plant_flowers", "plant_stones"];
+      const taken = [...standing, ...spots, ...Object.values(placements ?? {})];
+      plan.blocks.forEach((block) => {
+        const inside = plan.lots.filter((l) => l.x > block.x && l.x < block.x + 7 * CELL && l.z > block.z && l.z < block.z + 6 * CELL);
+        const cells = Array.from({ length: 42 }, (_, i) => {
+          const rand = rng(hashBlock(`${block.month}:${i}`));
+          return { order: rand(), cx: block.x + ((i % 7) + 0.5) * CELL, cz: block.z + (Math.floor(i / 7) + 0.5) * CELL, rand };
+        }).sort((a, b) => a.order - b.order);
+        for (const { cx, cz, rand } of cells.slice(0, new Set(inside.map((l) => l.date)).size * 2)) {
+          const near = (o: { x: number; z: number }) => Math.max(Math.abs(o.x - cx), Math.abs(o.z - cz)) < CELL / 2;
+          if (inside.some(near) || taken.some(near) || (plan.tonight && near(plan.tonight))) continue;
+          const plant = (dx: number, dz: number) =>
+            standing.push({ x: cx + dx, z: cz + dz, name: kinds[Math.floor(rand() * kinds.length)], mirror: rand() < 0.5 ? 1 : 0 });
+          const side = rand() < 0.5 ? -1 : 1;
+          plant(side * 0.45, (rand() - 0.5) * 0.7);
+          if (rand() < 0.5) plant(-side * 0.5, side * 0.45);
+        }
       });
     }
 
     // the island itself: a terrain-mapped plane with an organic coastline
     {
-      const terr = terrainFor(plan);
+      const terr = terrainFor(plan, plots);
       const tex = new THREE.DataTexture(terr.data, terr.w, terr.h, THREE.RedFormat, THREE.UnsignedByteType);
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
@@ -2231,7 +2934,6 @@ export function City3D({
       gm.uniforms.uMap.value = tex;
       (gm.uniforms.uMin.value as THREE.Vector2).set(terr.minX, terr.minZ);
       (gm.uniforms.uInv.value as THREE.Vector2).set(1 / terr.worldW, 1 / terr.worldH);
-      (gm.uniforms.uTexel.value as THREE.Vector2).set(1 / terr.w, 1 / terr.h);
       gm.uniforms.uWx.value = weather === "rain" ? 1 : weather === "snow" ? 2 : weather === "fog" ? 3 : 0;
       if (h.ground) {
         h.scene.remove(h.ground);
@@ -2248,22 +2950,24 @@ export function City3D({
     const geo = new THREE.BoxGeometry(1, 1, 1);
     geo.translate(0, 0.5, 0); // origin at base — lets intro rise by scaling Y
     const mat = h.buildingMat!;
+    mat.uniforms.uWx.value = weather === "snow" ? 2 : weather === "rain" ? 1 : 0;
     mat.uniforms.uSkin.value = skin === "chalk" ? 1.22 : skin === "ink" ? 0.78 : 1;
     const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, entries.length));
     mesh.count = entries.length;
 
     const tints = new Float32Array(entries.length * 3);
-    const infos = new Float32Array(entries.length * 2);
+    const infos = new Float32Array(entries.length * 3);
     entries.forEach((e, i) => {
       const grey = 0.72 + ((e.lot.seed >>> 8) % 100) / 400; // per-building variance
       tints[i * 3] = grey;
       tints[i * 3 + 1] = e.leaf ? 2.0 + grey : grey; // g>1.9 flags foliage
       tints[i * 3 + 2] = e.lampHead ? 2.0 + grey * 1.04 : grey * 1.04; // b>1.9 flags a lamp head
-      infos[i * 2] = e.lot.lit;
-      infos[i * 2 + 1] = ((e.lot.seed >>> 4) % 1000) / 1000;
+      infos[i * 3] = e.lot.lit;
+      infos[i * 3 + 1] = ((e.lot.seed >>> 4) % 1000) / 1000;
+      infos[i * 3 + 2] = PART_CODE[e.lampHead ? "panel" : partOf(e.box)];
     });
     geo.setAttribute("aTint", new THREE.InstancedBufferAttribute(tints, 3));
-    geo.setAttribute("aInfo", new THREE.InstancedBufferAttribute(infos, 2));
+    geo.setAttribute("aInfo", new THREE.InstancedBufferAttribute(infos, 3));
 
     h.scene.add(mesh);
     h.mesh = mesh;
@@ -2287,7 +2991,13 @@ export function City3D({
       h.spriteMesh.geometry.dispose(); // material and atlas live on
     }
     const creatures = creaturesFor(plan, plan.lots.length, extras);
-    const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 24; // umbrellas, emotes, groves, spot animations, street ornaments
+    const was = h.creatures.find((c) => c.kind === "you");
+    for (const c of creatures) {
+      if (!c.stand || !setOffRef.current) continue;
+      // the city was rebuilt while you were on your way, or after
+      c.stand = was ? was.stand : undefined;
+    }
+    const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 48; // umbrellas, emotes, groves, spot animations, street ornaments
     if (slots > 0 && h.spriteMat) {
       const g = new THREE.PlaneGeometry(1, 1);
       g.translate(0, 0.5, 0);
@@ -2314,6 +3024,27 @@ export function City3D({
 
     const b = plan.bounds;
     centerRef.current.set((b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2);
+    if (!homedRef.current && plan.blocks.length > 0) {
+      homedRef.current = true;
+      setOffRef.current = plan.lots.length > 0; // that evening is behind you
+      if (!overture) {
+        viewRef.current = homeView(plan.lots.length);
+        // the city opens on the plot that is waiting, or on what tonight built:
+        // a young one leans towards it, an old one goes to that month
+        const newest = plan.lots.reduce<Lot | null>((a, l) => (a && a.date >= l.date ? a : l), null);
+        const here = plan.tonight ?? (plan.lots.length > 14 ? newest : null);
+        if (here) {
+          const dx = here.x - centerRef.current.x;
+          const dz = here.z - centerRef.current.z;
+          const lean = plan.lots.length <= 14 ? 0.45 : Math.max(0.45, 1 - 3 / Math.max(3, Math.hypot(dx, dz)));
+          panRef.current.x = dx * lean;
+          panRef.current.z = dz * lean;
+          // and you are out walking on that side of the month, not behind it
+          const you = h.creatures.find((c) => c.kind === "you" && !c.stand);
+          if (you) shiftRef.current.set(you.key, clockAt(you, plan, performance.now() / 1000, { x: here.x + 3, z: here.z + 3 }));
+        }
+      }
+    }
     loop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
     h.quantMat!.uniforms.uLevel.value = level;
@@ -2382,6 +3113,16 @@ export function City3D({
       x: lot.x - centerRef.current.x,
       z: lot.z - centerRef.current.z,
     };
+    if (ceremony.from !== undefined) {
+      // the book is away: what tonight's words came to goes up before you,
+      // close by, and only then does the camera step back
+      const t0 = performance.now();
+      growRef.current.set(lot.file, ceremony.from);
+      riseHoldRef.current = { file: lot.file, until: t0 + 500, pace: Math.max(1.6, (lot.floors - ceremony.from) / 2.2) };
+      viewRef.current = WRITE_VIEW;
+      viewGoalRef.current = null;
+      overtureTweenRef.current = { t0: t0 + RISE_SEEN_MS, from: WRITE_VIEW, to: homeView(plan.lots.length), dur: 1500 };
+    }
     loop();
   }, [ceremony, plan, loop]);
 
@@ -2403,7 +3144,7 @@ export function City3D({
     if (!h) return;
     if (h.weatherMesh) {
       const attr = h.weatherMesh.geometry.getAttribute("aTint") as THREE.InstancedBufferAttribute;
-      (attr.array as Float32Array).fill(weather === "snow" ? 0.95 : 0.5);
+      (attr.array as Float32Array).fill(weather === "snow" ? 0.95 : 0.65);
       attr.needsUpdate = true;
     }
     h.quantMat.uniforms.uFog.value = weather === "fog" ? 1 : 0;
@@ -2468,9 +3209,17 @@ export function City3D({
   }, [loop]);
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (event.isPrimary) {
+      // the first finger down: whatever an earlier touch left behind is stale
+      pointersRef.current.clear();
+      pinchRef.current = null;
+      gestureRef.current = false;
+    }
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointersRef.current.size === 2) {
       // second finger: switch from drag to pinch-zoom
+      if (encRef.current) encRef.current.viewBack = null;
+      if (!overtureTweenRef.current?.sweep) overtureTweenRef.current = null; // your hand outranks the shot
       gestureRef.current = true;
       const [a, b] = [...pointersRef.current.values()];
       pinchRef.current = {
@@ -2631,7 +3380,8 @@ export function City3D({
       }
       const drag = dragRef.current;
       dragRef.current = null;
-      if (drag && drag.moved) {
+      if (!drag) return; // a tap goes down here before it comes up
+      if (drag.moved) {
         if (!drag.pan) {
           // snap yaw to the nearest 45° detent
           yawTargetRef.current = Math.round(yawRef.current / YAW_DETENT) * YAW_DETENT;
@@ -2685,6 +3435,8 @@ export function City3D({
         return;
       }
       viewGoalRef.current = null;
+      if (!overtureTweenRef.current?.sweep) overtureTweenRef.current = null;
+      if (encRef.current) encRef.current.viewBack = null;
       viewRef.current = clampView(viewRef.current * (event.deltaY > 0 ? 1.09 : 0.92));
       scheduleViewSnap();
       loop();
@@ -2719,16 +3471,24 @@ export function City3D({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [panBy, loop]);
 
-  const onPointerLeave = useCallback(() => {
-    pointersRef.current.clear();
-    pinchRef.current = null;
-    dragRef.current = null;
-    gestureRef.current = false; // no stale gesture may eat the next tap
+  /* every finger leaves for itself. A lifted finger also "leaves", and that
+     used to end the whole gesture: the second one to lift from a pinch then
+     counted as a tap on the ground, and called off the walk to a neighbour */
+  const onPointerLeave = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
+    pointersRef.current.delete(event.pointerId);
+    if (pointersRef.current.size < 2 && pinchRef.current) {
+      pinchRef.current = null;
+      scheduleViewSnap();
+    }
+    if (pointersRef.current.size === 0) {
+      dragRef.current = null;
+      gestureRef.current = false; // no stale gesture may eat the next tap
+    }
     if (hoverRef.current !== null) {
       hoverRef.current = null;
       onHover(null, 0, 0);
     }
-  }, [onHover]);
+  }, [onHover, scheduleViewSnap]);
 
   return (
     <canvas

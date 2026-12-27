@@ -16,6 +16,8 @@ export type NoteMetric = {
   links?: string[];
   /** #tags found in the body */
   tags?: string[];
+  /** the page's opening words, for finding it again in the archive */
+  lead?: string;
 };
 
 export type Building = {

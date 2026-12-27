@@ -9,8 +9,6 @@
  * drawing quietly disappears.
  */
 
-import { SPRITES } from "./data";
-
 const DRAWN: Record<string, string[]> = {
   heart: [
     ".22.22.",
@@ -78,19 +76,83 @@ const DRAWN: Record<string, string[]> = {
 };
 
 /*
- * The six borrowed from the city need no translation: each one is outlined in
- * the bottom steps, which read as ink on paper as readily as they read as
- * shadow at night. Flipping them was tried and thrown away — it buys contrast
- * the drawings already had, and spends every highlight to get it.
+ * Six residents of the city, redrawn small. They sit inside a line of
+ * writing, so they keep to nine rows or so; the city's own drawings are
+ * twice that and would push the lines apart. Each is outlined in the bottom
+ * steps, which read as ink on paper as readily as shadow at night.
  */
+const TOWNSFOLK: Record<string, string[]> = {
+  cat: [
+    ".0...0..",
+    ".00.00..",
+    ".044440.",
+    "04747400",
+    ".044440.",
+    ".044440.",
+    "04554400",
+    "04554040",
+    ".000000.",
+  ],
+  dog: [
+    ".00.00..",
+    "0550550.",
+    "05555550",
+    "05715750",
+    ".055550.",
+    ".011110.",
+    ".055550.",
+    ".05..50.",
+    ".00..00.",
+  ],
+  ship: [
+    "....0000....",
+    "..00577500..",
+    "005777177500",
+    "..00577500..",
+    "....0000....",
+  ],
+  tree: [
+    "......000......",
+    "....0044400....",
+    "...004455400...",
+    "..00445565400..",
+    ".0044556655400.",
+    "004445566554400",
+    "044455666554440",
+    "044455665544440",
+    "004444555444400",
+    ".0044444444400.",
+    "..00444444400..",
+    "...004434400...",
+    ".....00300.....",
+    ".....04430.....",
+    ".....04430.....",
+    ".....04430.....",
+    "....0044300....",
+    "...111111111...",
+  ],
+  bell: [
+    "..000..",
+    ".05550.",
+    ".05550.",
+    ".05550.",
+    "..050..",
+    "...5...",
+    ".......",
+  ],
+  boat: [
+    "....4....",
+    "....4....",
+    "..44444..",
+    ".3333333.",
+    "..33333..",
+    ".........",
+  ],
+};
+
 /** canonical stamp id → sprite rows */
 export const STAMPS: Record<string, string[]> = {
-  cat: SPRITES.cat_S_i,
-  dog: SPRITES.dog_S_i,
-  ship: SPRITES.ship_E_a,
-  tree: SPRITES.tree_round,
-  bell: SPRITES.bell_a,
-  boat: SPRITES.boat_a,
+  ...TOWNSFOLK,
   ...DRAWN,
 };
 

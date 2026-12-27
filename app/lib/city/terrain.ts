@@ -81,7 +81,11 @@ function stampOver(
   }
 }
 
-export function terrainFor(plan: CityPlan): TerrainMap {
+/** ground a landmark needs outside its month: the footprint, and the z of the
+ *  road its front path runs down to */
+export type Plot = { x0: number; z0: number; x1: number; z1: number; doorX: number; roadZ: number };
+
+export function terrainFor(plan: CityPlan, plots: Plot[] = []): TerrainMap {
   const b = plan.bounds;
   let minX = b.minX;
   let maxX = b.maxX;
@@ -92,6 +96,12 @@ export function terrainFor(plan: CityPlan): TerrainMap {
     maxX = Math.max(maxX, block.x + 8.5 * CELL);
     minZ = Math.min(minZ, block.z - CELL);
     maxZ = Math.max(maxZ, block.z + 7.5 * CELL);
+  }
+  for (const p of plots) {
+    minX = Math.min(minX, p.x0);
+    maxX = Math.max(maxX, p.x1);
+    minZ = Math.min(minZ, p.z0);
+    maxZ = Math.max(maxZ, p.z1);
   }
   const span = Math.max(maxX - minX, maxZ - minZ);
   const margin = Math.min(20, Math.max(6, span * 0.16));
@@ -113,6 +123,9 @@ export function terrainFor(plan: CityPlan): TerrainMap {
     z0: bl.z - 0.85 * CELL,
     z1: bl.z + 6.85 * CELL,
   }));
+  // the public works stand north of their month: the coast bulges out to
+  // carry them, so nothing is built on open water
+  for (const p of plots) rects.push({ x0: p.x0, x1: p.x1, z0: p.z0, z1: Math.max(p.z1, p.roadZ) });
   const distTo = (x: number, z: number) => {
     let best = Infinity;
     for (const r of rects) {
@@ -157,6 +170,15 @@ export function terrainFor(plan: CityPlan): TerrainMap {
     }
   }
 
+  // a front path from each landmark's door to the ring road
+  for (const p of plots) {
+    stampOver(data, w, h, originX, originZ, p.doorX - 0.75, p.z1 - 0.5, p.doorX + 0.75, p.roadZ + 0.5, T_PATH);
+  }
+
+  // where two shores have closed around a scrap of sea it is no strait any
+  // more, only a black hole in the ground: those fill in as meadow
+  fillPuddles(data, w, h, Math.round(0.8 * TERRAIN_RES));
+
   // streets & plazas stamped over the meadow, block by block
   const stamp = (x0: number, z0: number, x1: number, z1: number, id: number) => {
     const ax = Math.max(0, Math.floor((x0 - originX) * TERRAIN_RES));
@@ -177,6 +199,20 @@ export function terrainFor(plan: CityPlan): TerrainMap {
     const rx1 = block.x + 7.85 * CELL;
     const rz0 = block.z - CELL * 0.85;
     const rz1 = block.z + 6.85 * CELL;
+    // a day nobody wrote keeps its grass: the month starts as a garden, and
+    // every page paves one more plot of it
+    const built = new Set<string>();
+    for (const l of [...plan.lots, ...(plan.tonight ? [plan.tonight] : [])]) {
+      built.add(`${Math.floor((l.x - block.x) / CELL)},${Math.floor((l.z - block.z) / CELL)}`);
+    }
+    for (let row = 0; row < 6; row += 1) {
+      for (let col = 0; col < 7; col += 1) {
+        if (built.has(`${col},${row}`)) continue;
+        const gx = block.x + col * CELL;
+        const gz = block.z + row * CELL;
+        stamp(gx + 0.5, gz + 0.5, gx + CELL - 0.5, gz + CELL - 0.5, T_GRASS);
+      }
+    }
     stamp(rx0, rz0, rx1, block.z - CELL * 0.15, T_PATH); // north
     stamp(rx0, block.z + 6.15 * CELL, rx1, rz1, T_PATH); // south
     stamp(rx0, rz0, block.x - CELL * 0.15, rz1, T_PATH); // west
@@ -184,4 +220,65 @@ export function terrainFor(plan: CityPlan): TerrainMap {
   }
 
   return { minX: originX, minZ: originZ, w, h, worldW: w / TERRAIN_RES, worldH: h / TERRAIN_RES, data };
+}
+
+/** how many cells each one is from the nearest marked cell, diagonals as one */
+function stepsFrom(marked: (i: number) => boolean, w: number, h: number): Uint16Array {
+  const d = new Uint16Array(w * h).fill(65000);
+  const near = (i: number, j: number) => {
+    if (d[j] + 1 < d[i]) d[i] = d[j] + 1;
+  };
+  for (let i = 0; i < d.length; i += 1) {
+    if (marked(i)) d[i] = 0;
+    const x = i % w;
+    if (x > 0) near(i, i - 1);
+    if (i < w) continue;
+    near(i, i - w);
+    if (x > 0) near(i, i - w - 1);
+    if (x < w - 1) near(i, i - w + 1);
+  }
+  for (let i = d.length - 1; i >= 0; i -= 1) {
+    const x = i % w;
+    if (x < w - 1) near(i, i + 1);
+    if (i >= w * (h - 1)) continue;
+    near(i, i + w);
+    if (x > 0) near(i, i + w - 1);
+    if (x < w - 1) near(i, i + w + 1);
+  }
+  return d;
+}
+
+/** water turns to grass, in place, unless it is part of the open sea: a pool
+ *  with no way out does, and so does a slit no wider than twice `reach` */
+export function fillPuddles(data: Uint8Array, w: number, h: number, reach = 0): void {
+  const wet = (i: number) => data[i] === T_WATER || data[i] === 0;
+  const shore = stepsFrom((i) => !wet(i), w, h);
+  const open = new Uint8Array(w * h);
+  const queue: number[] = [];
+  const flood = (i: number) => {
+    if (open[i] || shore[i] <= reach) return;
+    open[i] = 1;
+    queue.push(i);
+  };
+  for (let x = 0; x < w; x += 1) {
+    flood(x);
+    flood((h - 1) * w + x);
+  }
+  for (let z = 0; z < h; z += 1) {
+    flood(z * w);
+    flood(z * w + w - 1);
+  }
+  while (queue.length > 0) {
+    const i = queue.pop()!;
+    const x = i % w;
+    if (x > 0) flood(i - 1);
+    if (x < w - 1) flood(i + 1);
+    if (i >= w) flood(i - w);
+    if (i < w * (h - 1)) flood(i + w);
+  }
+  // the flood kept its distance from the shore: give it the last steps back
+  const sea = stepsFrom((i) => open[i] === 1, w, h);
+  for (let i = 0; i < data.length; i += 1) {
+    if (wet(i) && sea[i] > reach) data[i] = T_GRASS;
+  }
 }

@@ -37,23 +37,23 @@ export type NudgeLine = { en: string; zh: string };
  */
 export const NUDGE_LINES: NudgeLine[] = [
   { en: "The cat is at the observatory pillars again. Three nights now.",
-    zh: "貓又在抓天文台的柱子,這是第三個晚上。" },
+    zh: "貓又在抓天文台的柱子，這是第三個晚上。" },
   { en: "Someone was in the registry, looking your name up.",
     zh: "有人在名冊上翻你的名字。" },
-  { en: "A messenger ship docked. Nothing aboard for you.",
-    zh: "信使船靠港了,沒有你的信。" },
+  { en: "A little ship docked. Nothing aboard for you.",
+    zh: "小飛船靠港了，沒有你的信。" },
   { en: "The weathervane turned all night. There was no wind.",
-    zh: "風向雞轉了一整晚,今晚沒有風。" },
+    zh: "風向雞轉了一整晚，今晚沒有風。" },
   { en: "Somebody moved the bench half a metre and said nothing about it.",
-    zh: "有人把長椅搬了半公尺,沒說為什麼。" },
+    zh: "有人把長椅搬了半公尺，沒說為什麼。" },
   { en: "The greenhouse light is on. Nobody will admit to leaving it.",
-    zh: "溫室的燈亮著,沒有人承認是自己開的。" },
+    zh: "溫室的燈亮著，沒有人承認是自己開的。" },
   { en: "The baker shut the oven hours ago. The smell is still around.",
-    zh: "麵包師早就關了烤爐,香味留到現在。" },
+    zh: "麵包師早就關了烤爐，香味留到現在。" },
   { en: "The postbox is empty tonight. That is rare.",
-    zh: "郵筒今晚是空的,這很少見。" },
+    zh: "郵筒今晚是空的，這很少見。" },
   { en: "Someone stood outside your door a moment, then went home.",
-    zh: "有人在你家門口站了一下,然後回去了。" },
+    zh: "有人路過你家門口，放慢了腳步。" },
 ];
 
 /**

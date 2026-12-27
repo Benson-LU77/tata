@@ -126,6 +126,7 @@ export type CityRecord = {
   date: string;
   words: number;
   mtime: number;
+  lead?: string;
 };
 
 export const cityCache = {

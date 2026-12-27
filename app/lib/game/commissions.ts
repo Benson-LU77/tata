@@ -129,12 +129,12 @@ export function letterBody(
   const def = commissionDef(id);
   const name = def?.caretaker ?? "A neighbour";
   const zh: Record<string, string> = {
-    library: `寫字的人。\n\n圖書館今天開門了。我把你的 ${ctx.pages} 頁都登記進了目錄——不是抄本,只是記得它們在哪裡。\n這座城市寫了 ${ctx.months} 個月,現在終於有一個地方,讓字可以安靜地站在架上。\n\n門不鎖。夜裡也不鎖。\n\n—— ${name},圖書館`,
-    greenhouse: `寫字的人。\n\n溫室的玻璃今天裝上了最後一塊。外面是太空,裡面是潮濕的土。\n我數過了,這座城市有 ${ctx.pages} 頁的字,夠養活很多株安靜的植物。\n\n有空來看看。植物不說話,跟你的筆記處得很好。\n\n—— ${name},溫室`,
-    teahouse: `寫字的人。\n\n茶館開張了。第一壺茶給了路過的貓,第二壺留給你。\n${ctx.months} 個月的字,值得有個地方坐下來,不寫。\n\n慢慢來。\n\n—— ${name},茶館`,
-    belltower: `寫字的人。\n\n鐘塔今天敲了第一聲。聲音走過 ${ctx.months} 個月的街區,沒有一棟樓漏掉。\n以後每個整點都會敲——不是提醒你寫,是提醒這座城市:有人在這裡寫過。\n\n—— ${name},鐘塔`,
-    skybridge: `寫字的人。\n\n天橋合攏了。兩個月份之間,現在可以不落地地走過去。\n工程隊說跨距是 ${ctx.pages} 頁——他們用你的字數算工程,我沒攔。\n\n風大的時候記得扶著。\n\n—— ${name},天橋`,
-    planetarium: `寫字的人。\n\n天象館今晚啟用。圓頂裡放的不是別的星空,是這座城市外面那一片——只是慢了一點,好看清楚。\n${ctx.months} 個月,${ctx.pages} 頁。你抬頭的時候,它們都在。\n\n—— ${name},天象館`,
+    library: `寫字的人。\n\n圖書館今天開門了。我把你的 ${ctx.pages} 頁都登記進了目錄——不是抄本，只是記得它們在哪裡。\n這座城市寫了 ${ctx.months} 個月，現在終於有一個地方，讓字可以安靜地站在架上。\n\n門不鎖。夜裡也不鎖。\n\n—— ${name}，圖書館`,
+    greenhouse: `寫字的人。\n\n溫室的玻璃今天裝上了最後一塊。外面是太空，裡面是潮濕的土。\n我數過了，這座城市有 ${ctx.pages} 頁的字，夠養活很多株安靜的植物。\n\n有空來看看。植物不說話，跟你的筆記處得很好。\n\n—— ${name}，溫室`,
+    teahouse: `寫字的人。\n\n茶館開張了。第一壺茶給了路過的貓，第二壺留給你。\n${ctx.months} 個月的字，值得有個地方坐下來，不寫。\n\n慢慢來。\n\n—— ${name}，茶館`,
+    belltower: `寫字的人。\n\n鐘塔今天敲了第一聲。聲音走過 ${ctx.months} 個月的街區，沒有一棟樓漏掉。\n以後每個整點都會敲——不是提醒你寫，是提醒這座城市：有人在這裡寫過。\n\n—— ${name}，鐘塔`,
+    skybridge: `寫字的人。\n\n天橋合攏了。兩個月份之間，現在可以不落地地走過去。\n工程隊說跨距是 ${ctx.pages} 頁——他們用你的字數算工程，我沒攔。\n\n風大的時候記得扶著。\n\n—— ${name}，天橋`,
+    planetarium: `寫字的人。\n\n天象館今晚啟用。圓頂裡放的不是別的星空，是這座城市外面那一片——只是慢了一點，好看清楚。\n${ctx.months} 個月，${ctx.pages} 頁。你抬頭的時候，它們都在。\n\n—— ${name}，天象館`,
   };
   const en: Record<string, string> = {
     library: `To the one who writes.\n\nThe library opened today. I catalogued all ${ctx.pages} of your pages — not copies, just a memory of where they stand.\nThis city has been writing for ${ctx.months} months. Now the words have somewhere to stand quietly.\n\nThe door doesn't lock. Not at night either.\n\n— ${name}, the library`,

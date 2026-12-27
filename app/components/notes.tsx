@@ -18,8 +18,9 @@ import { nativeAvailable, pickVaultFolder, forgetVaultFolder } from "../lib/brid
 import { logDebug } from "../lib/debuglog";
 import { loadConfig } from "../lib/obsidian";
 import { migrateLegacyDraft } from "../lib/drafts";
-import { countWords } from "../lib/city/metrics";
-import { CABINET_ICON } from "../lib/game/icons";
+import { countWords, displayFile } from "../lib/city/metrics";
+import { ARCHIVE_PX, STAR_PAL } from "../lib/game/star";
+import { TOOL_PAL, TOOL_PX } from "../lib/game/icons";
 import { PixelIcon } from "./pixel-icon";
 import { floorsOf } from "../lib/city/plan";
 import { wordWatts } from "../lib/game/watts";
@@ -68,16 +69,32 @@ const FOLDER_PICKING_SHIPPED = false;
 const noSubscription = () => () => {};
 const readNotebookFlag = () => !new URLSearchParams(window.location.search).has("oldnotes");
 
-/** flag label: just the day — the flag is small, the title says the rest */
+/** flag label: just the day — the flag is small, the title says the rest.
+ *  An undated page shows how its name begins: three letters, or the two
+ *  full-width characters that take the same room */
 function shortLabel(file: string) {
-  const m = file.match(/^\d{4}-\d{2}-(\d{2})/);
+  const name = displayFile(file).replace(/^.*\//, "").replace(/\.md$/, "");
+  const m = name.match(/^\d{4}-\d{2}-(\d{2})/);
   if (m) return String(Number(m[1]));
-  return file.replace(/\.md$/, "").slice(-3);
+  const head = Array.from(name);
+  return head.slice(0, head.slice(0, 3).some((c) => c > "\u2e7f") ? 2 : 3).join("");
 }
 
-function prettyName(file: string) {
+export function prettyName(raw: string, lang?: "en" | "zh") {
+  const file = displayFile(raw);
   const daily = file.match(/^(\d{4})-(\d{2})-(\d{2}) (Today|Tonight)\.md$/);
-  if (daily) return `${MONTHS[Number(daily[2]) - 1]} ${Number(daily[3])} · Today`;
+  if (lang === "zh") {
+    const d = daily ?? file.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2})\.(\d{2})\.md$/);
+    if (!d) return file.replace(/\.md$/, "");
+    const day = `${Number(d[2])} 月 ${Number(d[3])} 日`;
+    if (!daily) return `${day} · ${d[4]}:${d[5]}`;
+    // a daily page keeps "Today" in its file name forever; only today's is
+    return file.startsWith(todayStamp()) ? `${day} · 今天` : day;
+  }
+  if (daily) {
+    const day = `${MONTHS[Number(daily[2]) - 1]} ${Number(daily[3])}`;
+    return file.startsWith(todayStamp()) ? `${day} · Today` : day;
+  }
   const m = file.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2})\.(\d{2})\.md$/);
   if (!m) return file.replace(/\.md$/, "");
   return `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])} · ${m[4]}:${m[5]}`;
@@ -104,6 +121,8 @@ export function NotesPanel({
   onActiveFile,
   onPutAway,
   requestArchive,
+  words,
+  leads,
   t,
 }: {
   open: boolean;
@@ -134,7 +153,7 @@ export function NotesPanel({
   /** the page-level sync state — when the city reconnects, so do we */
   cityLive?: boolean;
   /** live word count while typing — feeds the city */
-  onWords: (file: string, words: number) => void;
+  onWords: (file: string, words: number, lead: string) => void;
   /** a save landed in the vault; isNew = the structure just settled */
   onSaved: (file: string, isNew: boolean) => void;
   onActiveFile: (file: string | null) => void;
@@ -142,6 +161,10 @@ export function NotesPanel({
   onPutAway?: (file: string | null) => void;
   /** bumped by the compass: open the book straight onto the archive */
   requestArchive?: number;
+  /** words per page, by vault path */
+  words?: ReadonlyMap<string, number>;
+  /** the opening words of each page, by vault path */
+  leads?: ReadonlyMap<string, string>;
   t: (key: string) => string;
 }) {
   const [view, setView] = useState<View>("edit");
@@ -224,13 +247,26 @@ export function NotesPanel({
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
-    const apply = () =>
-      document.documentElement.style.setProperty("--vvh", `${Math.round(vv.height)}px`);
+    const root = document.documentElement;
+    /* iOS never resizes the page for its keyboard; it lays the keys over
+       the page and scrolls. The part still in view is published here, so
+       the open book can sit inside it (see .kb-open). */
+    const apply = () => {
+      root.style.setProperty("--vvh", `${Math.round(vv.height)}px`);
+      root.style.setProperty("--vvt", `${Math.round(vv.pageTop)}px`);
+      root.classList.toggle("kb-open", root.clientHeight - vv.height > 120);
+    };
     apply();
     vv.addEventListener("resize", apply);
+    vv.addEventListener("scroll", apply);
+    window.addEventListener("scroll", apply);
     return () => {
       vv.removeEventListener("resize", apply);
-      document.documentElement.style.removeProperty("--vvh");
+      vv.removeEventListener("scroll", apply);
+      window.removeEventListener("scroll", apply);
+      root.style.removeProperty("--vvh");
+      root.style.removeProperty("--vvt");
+      root.classList.remove("kb-open");
     };
   }, []);
 
@@ -623,6 +659,9 @@ export function NotesPanel({
             ? t("notes.status.loading")
             : "";
 
+  /* the page's own hour is not a word: a page nobody has touched counts none */
+  const written = countWords(content);
+
   const shownError = error ?? (snap.errorKey ? t(snap.errorKey) : null);
 
   /* past days are the record, not the draft: sealed here, editable only
@@ -833,7 +872,10 @@ export function NotesPanel({
       {view === "edit" && notebookSkin && archiveOpen && !bookOpen && (
         <div className="archive-stand" role="dialog" aria-label={t("notes.archive")}>
           <div className="archive-head">
-            <strong>{t("notes.archive")}</strong>
+            <strong className="panel-mark">
+              <PixelIcon rows={ARCHIVE_PX} dot={2} pal={STAR_PAL} />
+              {t("notes.archive")}
+            </strong>
             <button
               type="button"
               className="archive-close"
@@ -848,7 +890,7 @@ export function NotesPanel({
             // their name gather on the loose-pages shelf at the bottom
             const groups = new Map<string, string[]>();
             for (const f of pages ?? []) {
-              const m2 = f.match(/^(\d{4}-\d{2})/);
+              const m2 = displayFile(f).match(/^(\d{4}-\d{2})/);
               const key2 = m2 ? m2[1] : "";
               groups.set(key2, [...(groups.get(key2) ?? []), f]);
             }
@@ -858,9 +900,12 @@ export function NotesPanel({
               )
               .map(([month, files]) => (
                 <div key={month || "loose"} className="archive-month">
-                  <em>{month || t("notes.archive.loose")}</em>
+                  <em>
+                    {month || t("notes.archive.loose")}
+                    <small>{files.length}{t("archive.pages")}</small>
+                  </em>
                   {files
-                    .sort((a, b) => (a < b ? 1 : -1))
+                    .sort((a, b) => (displayFile(a) < displayFile(b) ? 1 : -1))
                     .map((f) => (
                       <button
                         key={f}
@@ -871,7 +916,11 @@ export function NotesPanel({
                           void openNote(f);
                         }}
                       >
-                        {prettyName(f)}
+                        <span className="archive-day">
+                          <span>{prettyName(f, lang)}</span>
+                          {(words?.get(f) ?? 0) > 0 && <small>{words?.get(f)}{t("archive.words")}</small>}
+                        </span>
+                        {leads?.get(f) && <span className="archive-lead">{leads.get(f)}</span>}
                       </button>
                     ))}
                 </div>
@@ -916,9 +965,9 @@ export function NotesPanel({
                   type="button"
                   className={f === activeFile ? "current" : ""}
                   onClick={() => void openNote(f)}
-                  title={prettyName(f)}
+                  title={prettyName(f, lang)}
                 >
-                  {notebookSkin ? shortLabel(f) : prettyName(f)}
+                  {notebookSkin ? shortLabel(f) : prettyName(f, lang)}
                 </button>
               ))}
             </div>
@@ -931,14 +980,14 @@ export function NotesPanel({
                     aria-label={t("notes.archive")}
                     title={t("notes.archive")}
                   >
-                    <PixelIcon rows={CABINET_ICON} size={18} />
+                    <PixelIcon rows={ARCHIVE_PX} dot={1} pal={STAR_PAL} />
                   </button>
                   {archiveOpen && (
                     <div className="notes-archive" role="dialog" aria-label={t("notes.archive")}>
               {(() => {
                 const groups = new Map<string, string[]>();
                 for (const f of pages ?? []) {
-                  const m = f.match(/^(\d{4}-\d{2})/);
+                  const m = displayFile(f).match(/^(\d{4}-\d{2})/);
                   const key2 = m ? m[1] : "…";
                   groups.set(key2, [...(groups.get(key2) ?? []), f]);
                 }
@@ -948,7 +997,7 @@ export function NotesPanel({
                     <div key={month} className="archive-month">
                       <em>{month}</em>
                       {files
-                        .sort((a, b) => (a < b ? 1 : -1))
+                        .sort((a, b) => (displayFile(a) < displayFile(b) ? 1 : -1))
                         .map((f) => (
                           <button
                             key={f}
@@ -958,7 +1007,7 @@ export function NotesPanel({
                               void openNote(f);
                             }}
                           >
-                            {prettyName(f)}
+                            {prettyName(f, lang)}
                           </button>
                         ))}
                     </div>
@@ -973,12 +1022,12 @@ export function NotesPanel({
           <div className="book">
           <div className="book-page-left">
           <div className="notes-editor-bar">
-            <strong>{activeFile ? prettyName(activeFile) : t("notes.today")}</strong>
+            <strong>{activeFile ? prettyName(activeFile, lang) : t("notes.today")}</strong>
             <span className="bar-side">
               <em>
                 {(() => {
-                  const w = countWords(content);
-                  if (w <= 0) return "";
+                  if (written <= 0) return t("notes.blank");
+                  const w = written;
                   // the exact price of the next floor, spelled out
                   const f = floorsOf(w);
                   let need = 0;
@@ -988,14 +1037,13 @@ export function NotesPanel({
                       break;
                     }
                   }
-                  const tonight = Math.floor(Math.min(105, wordWatts(w)) + 28);
-                  return (
-                    `${w}${t("notes.wordunit")} · ` +
-                    (need > 0 ? `${t("notes.floor.pre")}${need}${t("notes.floor.post")} · ` : "") +
-                    `${t("notes.tonight")}${tonight}W · `
-                  );
+                  return [
+                    `${w}${t("notes.wordunit")}`,
+                    need > 0 && !sealed ? `${t("notes.floor.pre")}${need}${t("notes.floor.post")}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
                 })()}
-                {statusLabel}
               </em>
               {connected && activeFile && canObsidian && (
                 <button
@@ -1024,14 +1072,14 @@ export function NotesPanel({
               onClick={() => editorRef.current?.toggle("list")}
               aria-label={t("notes.tool.list")}
             >
-              •–
+              <PixelIcon rows={TOOL_PX.list} dot={1} pal={TOOL_PAL} />
             </button>
             <button
               type="button"
               onClick={() => editorRef.current?.toggle("todo")}
               aria-label={t("notes.tool.todo")}
             >
-              ☑
+              <PixelIcon rows={TOOL_PX.todo} dot={1} pal={TOOL_PAL} />
             </button>
             {onPin && (
               <button
@@ -1040,7 +1088,7 @@ export function NotesPanel({
                 aria-label={t("notes.tool.pin")}
                 title={t("notes.tool.pin")}
               >
-                {t("notes.tool.pin.icon")}
+                <PixelIcon rows={TOOL_PX.pin} dot={1} pal={TOOL_PAL} />
               </button>
             )}
             <button
@@ -1048,13 +1096,34 @@ export function NotesPanel({
               onClick={() => editorRef.current?.toggle("heading")}
               aria-label={t("notes.tool.heading")}
             >
-              H
+              <PixelIcon rows={TOOL_PX.heading} dot={1} pal={TOOL_PAL} />
             </button>
-            <span className="tools-hint">{t("notes.tool.hint")}</span>
-            <span className="tools-gap" />
             <button type="button" onClick={cycleFontSize} aria-label={t("notes.tool.size")}>
-              aA
+              <PixelIcon rows={TOOL_PX.size} dot={1} pal={TOOL_PAL} />
             </button>
+            {/* one line does both jobs: how to begin, then what it is worth */}
+            <span className="tools-hint">
+              {written <= 0
+                ? t("notes.tool.hint")
+                : [statusLabel, sealed ? "" : `${t("notes.tonight")}${Math.floor(Math.min(105, wordWatts(written)) + 28)}W`]
+                    .filter(Boolean)
+                    .join(" · ")}
+            </span>
+            {/* in the shell there is exactly one place pages can live, so the
+                vault button only appears where there is a choice to make —
+                or a folder grant to repair */}
+            {notebookSkin && (!nativeAvailable() || FOLDER_PICKING_SHIPPED || needsPermission) && (
+              <button
+                type="button"
+                className="page-gear"
+                disabled={lockAll}
+                onClick={() => setView("setup")}
+                aria-label={t("notes.settings.aria")}
+                title={t("notes.vault.title")}
+              >
+                <PixelIcon rows={TOOL_PX.gear} dot={1} pal={TOOL_PAL} />
+              </button>
+            )}
           </div>
           {backlinks && backlinks.length > 0 && (
             <div className="notes-backlinks">
@@ -1077,21 +1146,6 @@ export function NotesPanel({
             </em>
           )}
           {shownError && view === "edit" && <p className="notes-error">{shownError}</p>}
-          {/* in the shell there is exactly one place pages can live, so the
-              vault button only appears where there is a choice to make —
-              or a folder grant to repair */}
-          {notebookSkin &&
-            (!nativeAvailable() || FOLDER_PICKING_SHIPPED || needsPermission) && (
-            <button
-              type="button"
-              className="page-gear"
-              disabled={lockAll}
-              onClick={() => setView("setup")}
-              aria-label={t("notes.settings.aria")}
-            >
-              ⚙ {t("notes.vault.title")}
-            </button>
-          )}
           {!connected && (
             <button
               type="button"

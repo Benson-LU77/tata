@@ -9,21 +9,11 @@
  */
 
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { PARTS, type PartSlot } from "../lib/city/sprites/parts";
-import { composeYou, type YouLook } from "../lib/city/sprites/compose";
-import { PALETTE } from "../lib/city/palette";
-
-/** preview colours — the shader's amber remap, reproduced in CSS space */
-const GREY = [PALETTE.v0, PALETTE.v1, PALETTE.v2, PALETTE.v3, PALETTE.v4, PALETTE.v5, PALETTE.v6, PALETTE.v7];
-function pixelColor(ch: string): string | null {
-  if (ch === ".") return null;
-  const i = ch.charCodeAt(0) - 48;
-  if (i <= 1) return GREY[i];
-  if (i <= 3) return "#8a6c3c";
-  if (i <= 5) return "#be9050";
-  if (i === 6) return PALETTE.amber;
-  return "#ffcd82";
-}
+import { COAT_INKS, composeYou, type YouLook } from "../lib/city/sprites/compose";
+import { FIGURE_H, FIGURE_W, PARTS, type PartSlot } from "../lib/city/sprites/parts";
+import { AMBER_INK } from "../lib/city/sprites/ink";
+import { MIRROR_PX, STAR_PAL } from "../lib/game/star";
+import { PixelIcon } from "./pixel-icon";
 
 const SLOTS: PartSlot[] = ["hat", "hair", "acc"];
 
@@ -94,14 +84,16 @@ export function MirrorPanel({
       const ctx = canvas?.getContext("2d");
       if (!canvas || !ctx) return;
       const rows = frames[fi % frames.length];
-      const sc = canvas.width / 8;
+      // whole canvas pixels per drawn pixel; the figure stands centred
+      const sc = Math.floor(Math.min(canvas.width / FIGURE_W, canvas.height / FIGURE_H));
+      const ox = Math.floor((canvas.width - FIGURE_W * sc) / 2);
+      const oy = Math.floor((canvas.height - FIGURE_H * sc) / 2);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       rows.forEach((row, y) => {
         for (let x = 0; x < row.length; x += 1) {
-          const c = pixelColor(row[x]);
-          if (!c) continue;
-          ctx.fillStyle = c;
-          ctx.fillRect(x * sc, y * sc, sc, sc);
+          if (row[x] === ".") continue;
+          ctx.fillStyle = AMBER_INK[Number(row[x])];
+          ctx.fillRect(ox + x * sc, oy + y * sc, sc, sc);
         }
       });
       fi += 1;
@@ -117,13 +109,17 @@ export function MirrorPanel({
   return (
     <aside className="settings-panel mirror-panel" aria-label={t("mirror.title")} aria-hidden={!open} inert={!open}>
       <div className="panel-heading">
-        <span>{t("mirror.title")}</span>
+        <span className="panel-mark">
+          <PixelIcon rows={MIRROR_PX} dot={2} pal={STAR_PAL} />
+          {t("mirror.title")}
+        </span>
         {/* the purse, in view while the wardrobe quotes its prices */}
         <b className="mirror-watts">{watts} W</b>
         <button type="button" onClick={onClose} aria-label={t("common.close")}>
           ×
         </button>
       </div>
+      <div className="panel-scroll">
       <label className="mirror-name">
         <span>{t("mirror.name")}</span>
         <input
@@ -185,7 +181,7 @@ export function MirrorPanel({
                 >
                   <span
                     className="tone-chip"
-                    style={{ background: ["#8a6c3c", "#be9050", PALETTE.amber, "#ffcd82"][tone] }}
+                    style={{ background: AMBER_INK[Number(COAT_INKS[tone])] }}
                   />
                 </button>
               ))}
@@ -213,6 +209,7 @@ export function MirrorPanel({
             );
           })()}
         </div>
+      </div>
       </div>
     </aside>
   );

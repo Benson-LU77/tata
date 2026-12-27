@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { City3D } from "./components/city3d";
-import { NotesPanel } from "./components/notes";
+import { OVERTURE_MS, RISE_SEEN_MS } from "./lib/city/overture";
+import { NotesPanel, prettyName } from "./components/notes";
 import { Hum } from "./lib/hum";
 import { planCity } from "./lib/city/plan";
 import { CityMinimap } from "./components/city-minimap";
 import { DebugPanel } from "./components/debug-panel";
-import { demoMetrics, loadCityMetrics, dateOf } from "./lib/city/metrics";
+import { demoMetrics, displayFile, loadCityMetrics, dateOf, snippetOf } from "./lib/city/metrics";
 import type { NoteMetric } from "./lib/city/metrics";
 import { loadConfig } from "./lib/obsidian";
 import { resolveBridge } from "./lib/bridge";
@@ -17,14 +18,15 @@ import type { VaultBridge } from "./lib/bridge/types";
 import { cityCache } from "./lib/drafts";
 import { bestStreakOf, earnedWatts, favourPick, levelFromWatts, levelProgress, orderBonus, skylineCap, streakBonus, streakOf, workOrders } from "./lib/game/watts";
 import { dateAtCell, floorsOf } from "./lib/city/plan";
-import { CATALOG, EMPTY_STATE, cachedGameState, dailyOrnament, demoGameState, loadGameState, saveGameState } from "./lib/game/shop";
-import { ORNAMENTS_PX } from "./lib/city/sprites/data";
+import { CATALOG, DEMO_STREET, EMPTY_STATE, cachedGameState, dailyOrnaments, demoGameState, isMovable, loadGameState, saveGameState } from "./lib/game/shop";
+import { ORNAMENTS_PX, SPRITES } from "./lib/city/sprites/data";
 import type { GameState } from "./lib/game/shop";
-import { greet, tierOf, nameOf, lineFor, lineId, markSaid, tierName, errandId, errandSaid, errandMark, type Tier, type Topic } from "./lib/game/bonds";
+import { daysBetween, greet, tierOf, nameOf, lineFor, lineId, markSaid, tierName, errandId, errandSaid, errandMark, type Tier, type Topic } from "./lib/game/bonds";
 import type { CreatureKind } from "./lib/city/residents";
 import { creaturesFor } from "./lib/city/residents";
 import { hash32 } from "./lib/city/layout";
 import { MirrorPanel } from "./components/mirror";
+import { SpokenLine } from "./components/spoken-line";
 import { composeCitizens, professionOf } from "./lib/city/npc";
 import {
   COMMISSION_CATALOG,
@@ -38,45 +40,28 @@ import { PET_ACTIONS, QUEST_LINES } from "./lib/game/bonds-lines";
 import { repliesFor, closerFor, type ReplyDef } from "./lib/game/replies";
 import { nativeAvailable } from "./lib/bridge/native";
 import { allShadows } from "./lib/bridge/shadow";
-import { iconOf, BACKPACK_ICON, MIRROR_ICON, COMPASS_RING, DEPOT_PX, REGISTRY_PX, CABINET_ICON } from "./lib/game/icons";
+import { ARCHIVE_PX, BAG_PX, DIAL_PX, MIRROR_PX, MORE_PX, PLATE_CORE_PX, PLATE_PX, ROLL_PX, SHOP_PX, STAR_PAL, STAR_PX } from "./lib/game/star";
+import { mailFrameAt, mailFrames } from "./lib/game/letter";
+import { iconOf, PAGE_TO_BUILDING } from "./lib/game/icons";
 import { AMBER_PAL, PixelIcon } from "./components/pixel-icon";
 import { composeYou } from "./lib/city/sprites/compose";
+import { INK } from "./lib/city/sprites/ink";
 import { loadLang, saveLang, makeT } from "./lib/i18n";
 import type { Lang } from "./lib/i18n";
 
-/* the first thing a newcomer sees: a letter, waiting to be opened.
-   Index 5 of the palette is bent to amber for the wax seal. */
-const MAIL_ICON = [
-  "00000000000000",
-  "04666666666640",
-  "06466666666460",
-  "06646666664660",
-  "06664666646660",
-  "06666466466660",
-  "06666655666660",
-  "06666666666660",
-  "06666666666660",
-  "00000000000000",
-];
-const MAIL_PAL = ["#06070a", "#0d0f13", "#171a20", "#2a2e36", "#8b9099", "#e0a84f", "#c9ccd2", "#f2f3f5"];
+/* the first thing a newcomer sees: a letter, waiting to be opened. The
+   greys, then three ambers for the wax seal and the pencil. */
+/** rows a search lists before it asks for a longer word */
+const SEARCH_ROWS = 40;
+
+const MAIL_PAL = [...INK.slice(0, 10), "#e0a84f", "#9a6a2a", "#f6d08a"];
 
 /** frozen archetype verdicts — module-level so render stays pure while the
  *  map quietly grows; persisted to localStorage after each plan */
-/* the compass draws in the city's own greys */
-const BOOK_PAL_PAGE = ["#06070a", "#0d0f13", "#171a20", "#2a2e36", "#4a4f59", "#8b9099", "#e0a84f", "#f2f3f5"];
-
 /* screenshot mode: set true to hide the 「這是示範城市 ← 回到你的城市」
    bar (appears after 先讓我逛逛 / a cancelled walk-over / the 90s
    failsafe, as .demo-exit fixed at top calc(96px + safe-area)). */
 const DEMO_EXIT_HIDDEN = false;
-
-/* the tour scales the ring to 2.6x — the core's dark backing plate reads
-   as a stray square at that size, so the lesson uses a plateless ring */
-const COMPASS_RING_TOUR = COMPASS_RING.map((row, y) =>
-  y >= 13 && y <= 26 ? row.slice(0, 12) + row.slice(12, 28).replace(/[01]/g, ".") + row.slice(28) : row,
-);
-/* same story for the core icon: its black grid-lines read as a slab at 2.6x */
-const REGISTRY_TOUR = REGISTRY_PX.map((r) => r.replace(/0/g, "."));
 
 const ARCH_PINS: Record<string, number> = (() => {
   if (typeof window === "undefined") return {};
@@ -89,19 +74,6 @@ const ARCH_PINS: Record<string, number> = (() => {
 
 const HUM_KEY = "yeyufm.hum";
 const CHIME_KEY = "yeyufm.chime";
-
-/* a nine-pixel compass rose for the summon button */
-const COMPASS_ROSE = [
-  "....6....",
-  "....6....",
-  "..6.6.6..",
-  "...666...",
-  "66655666.",
-  "...666...",
-  "..6.6.6..",
-  "....6....",
-  "....6....",
-];
 
 export default function Home() {
   const [metrics, setMetrics] = useState<NoteMetric[]>([]);
@@ -124,6 +96,9 @@ export default function Home() {
   const [canFullscreen, setCanFullscreen] = useState(true);
   const [humOn, setHumOn] = useState(false);
   const [chimeOn, setChimeOn] = useState(true);
+  /* the first look into the vault is back: from here on, no pages means no
+     pages, not "still reading" */
+  const [looked, setLooked] = useState(false);
   const [synced, setSynced] = useState<"live" | "cached" | "local">("local");
   const [gl3d, setGl3d] = useState(true);
   const [shopOpen, setShopOpen] = useState(false);
@@ -131,19 +106,25 @@ export default function Home() {
   const [depotPick, setDepotPick] = useState<string | null>(null);
   /* feedback: written here, carried by the visitor's own mail */
   const [fbOpen, setFbOpen] = useState(false);
+  /* what a tap just opened may have opened below the fold — bring it up.
+     The callback is stable, so it runs when the element arrives, not on
+     every render; captions are keyed so each new pick is a new arrival. */
+  const revealRef = useCallback((el: HTMLElement | null) => {
+    el?.scrollIntoView({ block: "nearest" });
+  }, []);
   const [fbText, setFbText] = useState("");
   const [fbNote, setFbNote] = useState<string | null>(null);
   // boot from the synchronous cache: the async load still runs and
   // wins, but the first frame already wears your clothes
   const [game, setGame] = useState<GameState>(() => cachedGameState());
-  const [searchHits, setSearchHits] = useState<Set<string> | null>(null);
+  const [searchHits, setSearchHits] = useState<Map<string, string> | null>(null);
   /* the slow-road search cache: page text by file, keyed off mtime */
   const searchDocsRef = useRef(new Map<string, { mtime: number; text: string }>());
   const [monthIx, setMonthIx] = useState(-1);
   const [goMonth, setGoMonth] = useState<{ x: number; z: number; n: number } | null>(null);
   const [requestSetup, setRequestSetup] = useState(0);
   const [zen, setZen] = useState(false);
-  const [ceremony, setCeremony] = useState<{ file: string; n: number } | null>(null);
+  const [ceremony, setCeremony] = useState<{ file: string; n: number; from?: number } | null>(null);
   const [dexOpen, setDexOpen] = useState(false);
   const [mirrorOpen, setMirrorOpen] = useState(false);
   const [monthListOpen, setMonthListOpen] = useState(false);
@@ -151,6 +132,23 @@ export default function Home() {
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   /* the welcome arrives as sealed mail — the card waits inside */
   const [mailOpened, setMailOpened] = useState(false);
+  /** which picture of the letter being opened is up; 0 is still sealed */
+  const [mailStep, setMailStep] = useState(0);
+  const mailOpening = mailStep > 0;
+  useEffect(() => {
+    if (!mailOpening) return;
+    let raf = 0;
+    let t0 = -1;
+    const tick = (now: number) => {
+      if (t0 < 0) t0 = now;
+      const k = mailFrameAt(now - t0);
+      setMailStep(k);
+      if (k >= mailFrames().length - 1) setMailOpened(true);
+      else raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [mailOpening]);
   /* during the demo tour, the guide crosses the street to you */
   const [tourApproach, setTourApproach] = useState(false);
   const [tourWonder, setTourWonder] = useState(false);
@@ -216,6 +214,7 @@ export default function Home() {
      which replies are spent, and whose meeting this is */
   const encTopicRef = useRef<Topic | undefined>(undefined);
   const encTierRef = useRef<Tier>(0);
+  const encWroteRef = useRef(false);
   const encRoundRef = useRef(1);
   const encUsedRef = useRef<ReplyDef[]>([]);
   const encKeyRef = useRef<string | null>(null);
@@ -232,6 +231,8 @@ export default function Home() {
     text: string;
     until: number;
     choices?: { label: string; pick: () => void }[];
+    /** a tap turns the page: the box shows the arrow that says so */
+    more?: boolean;
   } | null>(null);
   const [emote, setEmote] = useState<{ key: string; icon: string; until: number } | null>(null);
   const [lang, setLang] = useState<Lang>("en");
@@ -414,8 +415,10 @@ export default function Home() {
       void loadCityMetrics(client, (fresh) => {
         setMetrics(fresh);
         setSynced("live");
+        setLooked(true);
       }).then((quick) => {
         setMetrics((prev) => (prev.length > 0 ? prev : quick));
+        if (!client) setLooked(true);
         setSynced(client ? "cached" : "local");
       });
       // game state heals from the vault copy when connected
@@ -431,14 +434,22 @@ export default function Home() {
     const d = new Date(nowTs);
     return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   }, [nowTs]);
+  const today = useMemo(() => {
+    if (!nowTs) return "";
+    const d = new Date(nowTs);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }, [nowTs]);
   const cityPlan = useMemo(
     () =>
       planCity(
         replayDate ? metrics.filter((m) => m.date <= replayDate) : metrics,
         dayTs,
         ARCH_PINS,
+        // the sample city has no tonight of its own, and nor does a replay
+        looked && !isDemoCity && !replayDate ? today || undefined : undefined,
       ),
-    [metrics, dayTs, replayDate],
+    [metrics, dayTs, replayDate, looked, isDemoCity, today],
   );
   useEffect(() => {
     const pins = ARCH_PINS;
@@ -460,12 +471,6 @@ export default function Home() {
 
   /* ---------- watts & the depot ---------- */
 
-  const today = useMemo(() => {
-    if (!nowTs) return "";
-    const d = new Date(nowTs);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  }, [nowTs]);
   useEffect(() => {
     metricsRef.current = metrics;
   }, [metrics]);
@@ -527,6 +532,8 @@ export default function Home() {
     [metrics],
   );
   const youRows = useMemo(() => composeYou(game.look).you_S_i, [game.look]);
+  /* the nameplate wears a portrait: hat to lapels, no legs */
+  const youBust = useMemo(() => youRows.slice(0, 18), [youRows]);
   const npcSheet = useMemo(() => composeCitizens(), []);
 
   /* the citizen card: everything on it derives from the vault */
@@ -568,7 +575,7 @@ export default function Home() {
       { id: "birds", name: t("shop.birds.name"), line: t("shop.birds.line"), n: own("birds", 6), icon: iconOf("birds") },
       { id: "dog", name: t("shop.dog.name"), line: t("shop.dog.line"), n: own("dog", 1), icon: iconOf("dog") },
     ];
-    for (const id of ["trees", "lamps", "fountain", "harbor", "viaduct", "observatory", "sister", "comet"]) {
+    for (const id of ["trees", "lamps", "fountain", "harbor", "viaduct", "observatory", "sister", "comet", "balloon", "windmill", "ferris"]) {
       entries.push({ id, name: t("shop." + id + ".name"), line: t("shop." + id + ".line"), n: own(id, 1), icon: iconOf(id) });
     }
     for (const def of COMMISSION_CATALOG) {
@@ -733,7 +740,7 @@ export default function Home() {
       // answered once, with words neither of you has used tonight
       const followups =
         encRoundRef.current < 2
-          ? repliesFor(encTopicRef.current, encTierRef.current, Math.random(), encUsedRef.current)
+          ? repliesFor(encTopicRef.current, encTierRef.current, Math.random(), encUsedRef.current, encWroteRef.current)
           : [];
       if (followups.length > 0) {
         encRoundRef.current += 1;
@@ -781,6 +788,7 @@ export default function Home() {
       clearEncounterTimers();
       encStageRef.current = null;
       setBubble(null);
+      setTouchPick(null); // a day picked earlier would lie across the talk
       hum().click();
       setEmote({ key: hit.key, icon: "emote_wave", until: Date.now() + 2200 });
       setEncounterKey(hit.key);
@@ -832,9 +840,9 @@ export default function Home() {
       const tierBefore = tierOf(had);
       const tierAfter = tierOf(nextBonds[hit.key]);
       const name = nameOf(kind, hit.seed);
-      const sinceGreet = had
-        ? Math.round((now - new Date(had.last + "T00:00:00").getTime()) / 86400000)
-        : 0;
+      const sinceGreet = had ? daysBetween(had.last, today) : 0;
+      const wroteTonight = metrics.some((m) => m.date === today);
+      encWroteRef.current = wroteTonight;
       const quest = questRef.current;
       const isGiver = quest !== null && hit.key === quest.key;
       // the favour is an event, not a script: the ask lands once, the thanks
@@ -861,22 +869,20 @@ export default function Home() {
           weather: effectiveWeather === "none" ? "base" : effectiveWeather,
           firstMeet: !had,
           profession: kind === "person" ? professionOf(hit.seed) : undefined,
-          wroteTonight: metrics.some((m) => m.date === today),
+          wroteTonight,
           streak: streakOf(metrics, today),
           totalNotes: metrics.length,
-          daysSinceGreet: Math.max(0, sinceGreet),
+          daysSinceGreet: sinceGreet,
           name: game.name || undefined,
           echo: weekEchoRef.current ?? undefined,
           bench: game.owned.includes("bench"),
+          dog: game.owned.includes("dog") && !(game.stashed ?? []).includes("dog"),
           said: game.talk?.said,
           today,
           lastReply: (() => {
             const r = game.talk?.replies[hit.key];
             if (!r) return undefined;
-            const days = Math.round(
-              (new Date(today + "T00:00:00").getTime() - new Date(r.at + "T00:00:00").getTime()) / 86400000,
-            );
-            return { id: r.id, topic: r.topic, daysAgo: Math.max(0, days) };
+            return { id: r.id, topic: r.topic, daysAgo: daysBetween(r.at, today) };
           })(),
         },
         Math.random(),
@@ -940,7 +946,7 @@ export default function Home() {
           const shuffled = [...bespoke].sort(() => Math.random() - 0.5).slice(0, 2);
           choices = replyChoices(shuffled);
         } else {
-          const pool = repliesFor(spoken.topic, tierAfter, Math.random());
+          const pool = repliesFor(spoken.topic, tierAfter, Math.random(), [], wroteTonight);
           choices = replyChoices([...bespoke, ...pool].slice(0, 2));
         }
       }
@@ -1306,20 +1312,22 @@ export default function Home() {
     }
     tourHoldRef.current = true;
     const ids: number[] = [];
-    // the clock starts when the veil lifts: the crane shot descends for
-    // 5s; then you stop, the camera steps in, and you look around for a
-    // beat before wondering aloud — only when the line has faded do you
+    // the clock starts when the veil lifts: the camera sweeps the city and
+    // closes in on you; you stop and look around for a beat before
+    // wondering aloud — only when the line has faded do you
     // turn back to the street, and the neighbour crosses over
-    ids.push(window.setTimeout(() => setTourWonder(true), 5000));
+    ids.push(window.setTimeout(() => setTourWonder(true), OVERTURE_MS + 60));
     ids.push(
       window.setTimeout(() => {
         setBubble({
           key: "you:0",
           name: t("bubble.you"),
           text: t("tour.walk"),
-          until: Date.now() + 3200,
+          // outlasts the wait on purpose: the call replaces it. Expiring on
+          // the same tick used to wipe the call off the screen too
+          until: Date.now() + 8000,
         });
-      }, 8200),
+      }, OVERTURE_MS + 900),
     );
     ids.push(
       window.setTimeout(() => {
@@ -1329,7 +1337,15 @@ export default function Home() {
         setTourWonder(false);
         setTourApproach(true);
         setEncounterKey("person:0");
-      }, 11600),
+        // a voice first, then the camera turns to see whose it is
+        setEmote({ key: "person:0", icon: "emote_wave", until: Date.now() + 5600 });
+        setBubble({
+          key: "person:0",
+          name: nameOf("person", hash32("person:0")),
+          text: t("tour.call"),
+          until: Date.now() + 12000,
+        });
+      }, OVERTURE_MS + 3300),
     );
     // failsafe: if the guide never reached you, the way home shows up —
     // but never mid-ceremony over a conversation that IS happening
@@ -1343,8 +1359,10 @@ export default function Home() {
     };
   }, [isDemoCity, demoRoam, introDone, metrics, t]);
 
-  /* the favour's receipt: the moment tonight's asked-for order lands,
-     say so once — otherwise the tip arrives in silence */
+  /* the favour's receipt: when tonight's asked-for order lands, say so
+     once — otherwise the tip arrives in silence. It lands mid-sentence,
+     so the word waits until the book is away */
+  const [questDue, setQuestDue] = useState(false);
   const [questToast, setQuestToast] = useState(false);
   const questDoneSeenRef = useRef<boolean | null>(null);
   useEffect(() => {
@@ -1354,8 +1372,19 @@ export default function Home() {
     const now = quest ? quest.done : null;
     const was = questDoneSeenRef.current;
     questDoneSeenRef.current = now;
-    if (was === false && now === true) setQuestToast(true);
+    if (was === false && now === true) setQuestDue(true);
   }, [quest]);
+  // after the building has gone up and the camera steps back, and never on
+  // top of another notice
+  useEffect(() => {
+    if (!questDue || writeOpen || foundToast || worksToast || moveToast) return;
+    const rising = ceremony?.from !== undefined ? ceremony.n + RISE_SEEN_MS - Date.now() : 0;
+    const id = window.setTimeout(() => {
+      setQuestDue(false);
+      setQuestToast(true);
+    }, Math.max(900, rising));
+    return () => window.clearTimeout(id);
+  }, [questDue, writeOpen, foundToast, worksToast, moveToast, ceremony]);
   // the hide timer lives on the toast itself — hanging it on `quest`
   // meant every city replan rebuilt the effect, cancelled the alarm,
   // and the receipt stayed up forever
@@ -1375,6 +1404,9 @@ export default function Home() {
       observatory: on("observatory"),
       sister: on("sister"),
       comet: on("comet"),
+      balloon: on("balloon"),
+      windmill: on("windmill"),
+      ferris: on("ferris"),
     };
   }, [game.owned, game.stashed]);
 
@@ -1389,13 +1421,13 @@ export default function Home() {
     }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      const finish = (names: string[]) => {
-        if (!controller.signal.aborted) setSearchHits(new Set(names));
+      const finish = (found: [string, string][]) => {
+        if (!controller.signal.aborted) setSearchHits(new Map(found));
       };
       if (client.search) {
         client
           .search(q, controller.signal)
-          .then((found) => finish(found.map((f) => f.name)))
+          .then((found) => finish(found.map((f) => [f.name, snippetOf(f.snippet, q)])))
           .catch(() => {});
         return;
       }
@@ -1405,7 +1437,7 @@ export default function Home() {
       void (async () => {
         const ql = q.toLowerCase();
         const cache = searchDocsRef.current;
-        const hits: string[] = [];
+        const hits: [string, string][] = [];
         const files = metrics.map((m) => ({ file: m.file, mtime: m.mtime }));
         for (let i = 0; i < files.length && !controller.signal.aborted; i += 8) {
           await Promise.all(
@@ -1414,13 +1446,13 @@ export default function Home() {
               if (!entry || entry.mtime !== mtime) {
                 try {
                   const doc = await client.readDoc(file);
-                  entry = { mtime, text: (doc.content ?? "").toLowerCase() };
+                  entry = { mtime, text: doc.content ?? "" };
                   cache.set(file, entry);
                 } catch {
                   return; // an unreadable page just isn't a hit
                 }
               }
-              if (entry.text.includes(ql)) hits.push(file);
+              if (entry.text.toLowerCase().includes(ql)) hits.push([file, snippetOf(entry.text, q)]);
             }),
           );
         }
@@ -1446,11 +1478,22 @@ export default function Home() {
       );
     }
     const byName = new Set(
-      metrics.filter((m) => m.file.toLowerCase().includes(q)).map((m) => m.file),
+      metrics.filter((m) => displayFile(m.file).toLowerCase().includes(q)).map((m) => m.file),
     );
     if (!searchHits) return byName;
-    return new Set([...byName, ...searchHits]);
+    return new Set([...byName, ...searchHits.keys()]);
   }, [searchOpen, query, metrics, searchHits]);
+
+  /** what the search lists: newest day first, whatever was edited last */
+  const found = useMemo(
+    () =>
+      matches
+        ? metrics
+            .filter((m) => matches.has(m.file))
+            .sort((a, b) => (a.date === b.date ? b.mtime - a.mtime : a.date < b.date ? 1 : -1))
+        : [],
+    [matches, metrics],
+  );
 
   /* ---------- month travel ---------- */
 
@@ -1494,6 +1537,9 @@ export default function Home() {
       const d = new Date(t2);
       return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
     };
+    // a young city has few days to show: each one stays up longer, so the
+    // whole of it lasts some eight seconds, but never a second and a half a day
+    const beat = Math.min(1500, Math.max(130, 8000 / Math.ceil(total / stepDays)));
     let cur = startT;
     const kick = window.setTimeout(() => setReplayDate(fmt(startT)), 0);
     const id = window.setInterval(() => {
@@ -1504,13 +1550,17 @@ export default function Home() {
         return;
       }
       setReplayDate(fmt(cur));
-    }, 130);
+    }, beat);
     return () => {
       window.clearTimeout(kick);
       window.clearInterval(id);
       setReplayDate(null);
     };
   }, [replayOn, metrics, today]);
+
+  /** how long each page is — the archive says so beside its date */
+  const wordsByFile = useMemo(() => new Map(metrics.map((m) => [m.file, m.words])), [metrics]);
+  const leadsByFile = useMemo(() => new Map(metrics.map((m) => [m.file, m.lead ?? ""])), [metrics]);
 
   /* the star was tapped: the compass takes centre stage and the guide
      names each of its points in turn — the show runs itself, and only
@@ -1526,7 +1576,8 @@ export default function Home() {
       text: string,
       choices?: { label: string; pick: () => void }[],
       until = 86400000,
-    ) => setBubble({ key: "person:0", name: gName, text, until: Date.now() + until, choices });
+      more = false,
+    ) => setBubble({ key: "person:0", name: gName, text, until: Date.now() + until, choices, more });
     const endShowcase = () => {
       setTourShowcase(false);
       setTourFold(false);
@@ -1556,7 +1607,7 @@ export default function Home() {
     const showStep = () => {
       setTourHi(step);
       setUiVisible(true);
-      gSay(t(lines[step]));
+      gSay(t(lines[step]), undefined, undefined, true);
     };
     const next = () => {
       hum().click();
@@ -1754,7 +1805,8 @@ export default function Home() {
     if (!introDone) return;
     if (window.localStorage.getItem("tata.firstpage") !== "1") return;
     window.localStorage.removeItem("tata.firstpage");
-    const id = window.setTimeout(() => openWrite(), 500);
+    // long enough to see whose land this is
+    const id = window.setTimeout(() => openWrite(), 2200);
     return () => window.clearTimeout(id);
   }, [introDone, openWrite]);
 
@@ -1785,12 +1837,30 @@ export default function Home() {
         out.push({ id: item.id, ...forced });
         continue;
       }
+      // the sample city dresses the street its opening is staged on
+      const staged = isDemoCity ? DEMO_STREET[item.id] : undefined;
+      if (staged !== undefined) {
+        const front = cityPlan.blocks[cityPlan.blocks.length - 1];
+        out.push({ id: item.id, x: front.x + staged, z: front.z + 18 + 1.6 });
+        continue;
+      }
       const h = hash32("orn:" + item.id);
       const b = cityPlan.blocks[h % cityPlan.blocks.length];
-      out.push({ id: item.id, x: b.x + 2 + ((h >>> 4) % 17), z: b.z + 18 + 1.6 });
+      // each takes its own stretch of kerb: slide along until nobody is
+      // standing there, then try the street on the north side
+      const home = (h >>> 4) % 17;
+      let spot = { x: b.x + 2 + home, z: b.z + 18 + 1.6 };
+      for (let i = 0; i < 34; i += 1) {
+        const at = { x: b.x + 2 + ((home + i) % 17), z: i < 17 ? b.z + 18 + 1.6 : b.z - 1.6 };
+        if (out.every((o) => Math.abs(o.z - at.z) > 1 || Math.abs(o.x - at.x) >= 2.4)) {
+          spot = at;
+          break;
+        }
+      }
+      out.push({ id: item.id, ...spot });
     }
     return out;
-  }, [game.owned, game.stashed, placements, cityPlan.blocks]);
+  }, [game.owned, game.stashed, placements, cityPlan.blocks, isDemoCity]);
 
   /* the daily shelf's clock — ticks only while the depot is open */
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -1890,7 +1960,7 @@ export default function Home() {
             : `${date}.md`; // backfill: a page for a day that stayed dark
       // on touch, nothing bursts open from a graze — a chip names the
       // page first, and only a second, meant tap unfolds the notebook
-      if (window.matchMedia("(pointer: coarse)").matches && touchPick !== file) {
+      if (metrics.length > 0 && window.matchMedia("(pointer: coarse)").matches && touchPick !== file) {
         hum().click();
         setTouchPick(file);
         return;
@@ -1910,9 +1980,21 @@ export default function Home() {
     setRequestOpen(null);
   }, []);
 
+  /** what each page came to by its last keystroke: the city redraws only when
+   *  a storey changes, so the exact count and first line wait here */
+  const latestRef = useRef(new Map<string, { words: number; lead: string }>());
+  /** how tall each page stood when the book was opened on it */
+  const openedAtRef = useRef(new Map<string, number>());
+  const firstPageRef = useRef(false);
+
   /** live growth: the building breathes while you type */
-  const onWords = useCallback((file: string, words: number) => {
+  const onWords = useCallback((file: string, words: number, lead: string) => {
     const now = Date.now();
+    latestRef.current.set(file, { words, lead });
+    if (!openedAtRef.current.has(file)) {
+      const before = metricsRef.current.find((m) => m.file === file);
+      openedAtRef.current.set(file, before ? floorsOf(before.words) : 0);
+    }
     if (now - wordsThrottleRef.current < 300) return;
     wordsThrottleRef.current = now;
     setMetrics((prev) => {
@@ -1923,7 +2005,7 @@ export default function Home() {
         next[index] = { ...next[index], words, mtime: now };
         return next;
       }
-      return [...prev, { file, date: dateOf(file, now), words, mtime: now }];
+      return [...prev, { file, date: dateOf(file, now), words, mtime: now, lead }];
     });
     setFocusFile(file);
   }, []);
@@ -1932,6 +2014,28 @@ export default function Home() {
      amber — once per day, so the ritual stays a ritual */
   const putAwayDayRef = useRef("");
   const onPutAway = useCallback((file: string | null) => {
+    const latest = new Map(latestRef.current);
+    const from = file ? openedAtRef.current.get(file) : undefined;
+    latestRef.current.clear();
+    openedAtRef.current.clear();
+    if (latest.size > 0) {
+      setMetrics((prev) => prev.map((m) => (latest.has(m.file) ? { ...m, ...latest.get(m.file) } : m)));
+    }
+    const first = firstPageRef.current;
+    firstPageRef.current = false;
+    if (first) {
+      setFoundToast(true);
+      window.setTimeout(() => setFoundToast(false), 7000);
+    }
+    // on a phone the book covers the street, so nobody saw it go up: it
+    // rises now. Where the city was in view all along, only the first does
+    const covered = window.matchMedia("(max-width: 900px)").matches;
+    if (file && from !== undefined && (covered || first) && floorsOf(latest.get(file)?.words ?? 0) > from) {
+      putAwayDayRef.current = new Date().toISOString().slice(0, 10);
+      hum().settle();
+      setCeremony({ file, n: Date.now(), from });
+      return;
+    }
     const day = new Date().toISOString().slice(0, 10);
     if (putAwayDayRef.current === day) return;
     putAwayDayRef.current = day;
@@ -1947,15 +2051,17 @@ export default function Home() {
         setCeremony({ file, n: Date.now() });
         setMetrics((prev) => {
           if (prev.filter((m) => !m.file.startsWith("__")).length === 1) {
-            setFoundToast(true);
-            window.setTimeout(() => setFoundToast(false), 7000);
+            firstPageRef.current = true; // said when the book closes, not behind it
           }
           return prev;
         });
       }
       setMetrics((prev) => {
         const m = prev.find((x) => x.file === file);
-        if (m) void cityCache.put({ file: m.file, date: m.date, words: m.words, mtime: Date.now() });
+        if (m) {
+          const { words, lead } = { ...m, ...latestRef.current.get(file) };
+          void cityCache.put({ file: m.file, date: m.date, words, lead, mtime: Date.now() });
+        }
         return prev;
       });
     },
@@ -2060,7 +2166,7 @@ export default function Home() {
     writeOpen ? "writing" : "",
     bubble ? "talking" : "",
     compassOpen ? "compass-open" : "",
-    uiVisible || writeOpen || settingsOpen ? "ui-visible" : "ui-hidden",
+    uiVisible || writeOpen || settingsOpen || searchOpen ? "ui-visible" : "ui-hidden",
     introDone ? "intro-done" : "intro-running",
     zen ? "zen" : "",
   ]
@@ -2125,6 +2231,7 @@ export default function Home() {
             encounterApproach={tourApproach}
             overture={demoParam || isDemoCity}
             overtureGo={introDone}
+            overtureFocus={!demoRoam}
             wonder={tourWonder}
             ornaments={ornaments}
             onEncounterMeet={onEncounterMeet}
@@ -2138,8 +2245,8 @@ export default function Home() {
             <span>{t("nogl.body")}</span>
           </div>
         )}
-        {questToast && (
-          <div className="levelup-toast" role="status">
+        {questToast && !writeOpen && (
+          <div className="levelup-toast quest-toast" role="status">
             {t("quest.delivered")}
           </div>
         )}
@@ -2154,7 +2261,9 @@ export default function Home() {
               {t("move.banner.pre")}
               {commissionDef(moveMode)
                 ? t("comm." + moveMode + ".name")
-                : t("shop." + moveMode + ".name")}
+                : lang === "en"
+                  ? (CATALOG.find((c) => c.id === moveMode)?.name ?? moveMode)
+                  : t("shop." + moveMode + ".name")}
               {t("move.banner.post")}
             </span>
             <button type="button" onClick={() => setMoveMode(null)} aria-label={t("common.close")}>
@@ -2187,7 +2296,7 @@ export default function Home() {
         )}
         {touchPick && !writeOpen && (
           <div className="pick-chip" role="dialog">
-            <strong>{touchPick.replace(/\.md$/, "")}</strong>
+            <strong>{prettyName(touchPick, lang)}</strong>
             <em>
               {metrics.find((m) => m.file === touchPick)?.words ?? 0}
               {t("notes.wordunit")}
@@ -2209,8 +2318,9 @@ export default function Home() {
           </div>
         )}
         {foundToast && (
-          <div className="levelup-toast" role="status">
+          <div className="levelup-toast found-toast" role="status">
             {t("found.toast")}
+            <small>{t("found.next")}</small>
           </div>
         )}
         {swApply && !writeOpen && (
@@ -2225,12 +2335,12 @@ export default function Home() {
             className="city-bubble city-bubble--docked"
             aria-live="polite"
             onClick={() => {
-              if (tourHoldRef.current) return; // the opening is not skippable
               // during the compass lesson, any tap is "next"
               if (tourNextRef.current) {
                 tourNextRef.current();
                 return;
               }
+              if (tourHoldRef.current) return; // the opening is not skippable
               // during a meeting the bubble itself turns the page;
               // outside one, a tap simply puts the notice away
               if (encounterKey) advanceEncounter();
@@ -2238,7 +2348,12 @@ export default function Home() {
             }}
           >
             <strong>{bubble.name}</strong>
-            <span>{bubble.text}</span>
+            <SpokenLine text={bubble.text} />
+            {bubble.more && (
+              <span className="bubble-more" aria-hidden="true">
+                <PixelIcon rows={MORE_PX} dot={2} pal={STAR_PAL} />
+              </span>
+            )}
             {bubble.choices && (
               <div className="bubble-choices">
                 {bubble.choices.map((c) => (
@@ -2256,35 +2371,40 @@ export default function Home() {
             style={{ left: hover.x, top: hover.y - 34 }}
             aria-hidden="true"
           >
-            {hover.file === "__billboard__" ? t("board.name") : hover.file.replace(/\.md$/, "")}
+            {hover.file === "__billboard__" ? t("board.name") : prettyName(hover.file, lang)}
           </div>
         )}
-        {empty && introDone && !welcomeOpen && (
+        {empty && looked && introDone && !welcomeOpen && !writeOpen && (
           <button type="button" className="city-first" onClick={() => openWrite()}>
-            <span className="first-foundation" aria-hidden="true" />
-            {t("city.first")}
+            <span>{t("city.first")}</span>
+            <b>{t("welcome.write")}</b>
           </button>
         )}
 
-        {welcomeOpen && introDone && !mailOpened && (
-          <div className="mail-veil">
+        {welcomeOpen && introDone && (
+          <div className={"mail-veil" + (mailOpened ? " mail-veil--out" : "")} aria-hidden={mailOpened}>
             <button
               type="button"
-              className="mail-drop"
+              className={"mail-drop" + (mailStep > 0 ? " mail-drop--opening" : "")}
               aria-label={t("welcome.mail")}
+              disabled={mailStep > 0}
               onClick={() => {
                 hum().click();
-                setMailOpened(true);
+                if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setMailOpened(true);
+                setMailStep(1);
               }}
             >
-              <PixelIcon rows={MAIL_ICON} size={112} pal={MAIL_PAL} />
+              <PixelIcon rows={mailFrames()[mailStep]} dot={4} pal={MAIL_PAL} />
+              <span>{t("welcome.mail")}</span>
             </button>
           </div>
         )}
         {welcomeOpen && introDone && mailOpened && (
           <div className="welcome-card" role="dialog" aria-label="Tata">
+            <PixelIcon rows={PAGE_TO_BUILDING} dot={3} pal={MAIL_PAL} />
             <p>{t("welcome.l1")}</p>
             <p>{t("welcome.l2")}</p>
+            <p>{t("welcome.l3")}</p>
             <div className="welcome-actions">
               {/* one road in: the city shows itself first, and the guide
                   hands over the pen at the end of the walk */}
@@ -2306,7 +2426,7 @@ export default function Home() {
 
       <div className={"intro-veil" + (introDone ? " done" : "")} aria-hidden={introDone}>
         <h1 className="intro-brand">Tata</h1>
-        <p className="intro-line">Signal becomes structure.</p>
+        <p className="intro-line">{t("intro.line")}</p>
       </div>
 
       <header className="topbar immersion-ui">
@@ -2318,7 +2438,7 @@ export default function Home() {
             title={t("id.title")}
             aria-label={t("id.title")}
           >
-            <PixelIcon rows={youRows} size={30} pal={AMBER_PAL} />
+            <PixelIcon rows={youBust} dot={2} pal={AMBER_PAL} />
           </button>
           <div className="brand-col">
           <span className="brand-eyebrow" aria-hidden="true">Tata</span>
@@ -2389,15 +2509,10 @@ export default function Home() {
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return; // picking a candidate, not submitting
-                if (event.key === "Enter" && matches && matches.size > 0) {
-                  const best = metrics
-                    .filter((m) => matches.has(m.file))
-                    .sort((a, b) => b.mtime - a.mtime)[0];
-                  if (best) {
-                    openWrite(best.file);
-                    setSearchOpen(false);
-                    setQuery("");
-                  }
+                if (event.key === "Enter" && found.length > 0) {
+                  openWrite(found[0].file);
+                  setSearchOpen(false);
+                  setQuery("");
                 }
               }}
               placeholder={t("search.placeholder")}
@@ -2415,13 +2530,14 @@ export default function Home() {
               ×
             </button>
           </div>
-          {matches && matches.size > 0 && (
+          {found.length > 0 && (
             <div className="search-results">
-              {metrics
-                .filter((m) => matches.has(m.file))
-                .sort((a, b) => b.mtime - a.mtime)
-                .slice(0, 12)
-                .map((m) => (
+              {found.slice(0, SEARCH_ROWS).map((m) => {
+                const line = searchHits?.get(m.file) || m.lead || "";
+                const q = query.trim();
+                const at = q ? line.toLowerCase().indexOf(q.toLowerCase()) : -1;
+                const year = m.date.slice(0, 4);
+                return (
                   <button
                     key={m.file}
                     type="button"
@@ -2431,13 +2547,33 @@ export default function Home() {
                       setQuery("");
                     }}
                   >
-                    <strong>{m.file.replace(/\.md$/, "")}</strong>
-                    <em>
-                      {m.words}
-                      {t("notes.wordunit")}
-                    </em>
+                    <span className="search-day">
+                      <strong>
+                        {prettyName(m.file, lang)}
+                        {today && year !== today.slice(0, 4) && <small>{year}</small>}
+                      </strong>
+                      <em>
+                        {m.words}
+                        {t("notes.wordunit")}
+                      </em>
+                    </span>
+                    {line && (
+                      <span className="search-line">
+                        {at < 0 ? line : (
+                          <>
+                            {line.slice(0, at)}
+                            <mark>{line.slice(at, at + q.length)}</mark>
+                            {line.slice(at + q.length)}
+                          </>
+                        )}
+                      </span>
+                    )}
                   </button>
-                ))}
+                );
+              })}
+              {found.length > SEARCH_ROWS && (
+                <p>{t("search.more").replace("{n}", String(found.length - SEARCH_ROWS))}</p>
+              )}
             </div>
           )}
           {query.trim() !== "" && matches && matches.size === 0 && (
@@ -2459,7 +2595,7 @@ export default function Home() {
           aria-label={t("compass.aria")}
           aria-expanded={compassOpen}
         >
-          <PixelIcon rows={COMPASS_ROSE} size={22} />
+          <PixelIcon rows={STAR_PX} dot={2} pal={STAR_PAL} />
         </button>
         {isDemoCity && !demoExitVisible && (
           <div
@@ -2490,7 +2626,7 @@ export default function Home() {
           aria-label={t("topbar.settings")}
           onClickCapture={() => setCompassOpen(false)}
         >
-          <PixelIcon rows={tourShowcase ? COMPASS_RING_TOUR : COMPASS_RING} size={148} pal={BOOK_PAL_PAGE} />
+          <PixelIcon rows={DIAL_PX} dot={2} pal={STAR_PAL} />
           <button
             type="button"
             className={"dpad-btn dpad-up" + (tourHi === 0 ? " tour-hi" : "")}
@@ -2501,7 +2637,9 @@ export default function Home() {
             title={t("today.title")}
             aria-label={t("notes.today")}
           >
-            <PixelIcon rows={BACKPACK_ICON} size={24} />
+            <PixelIcon rows={PLATE_PX} dot={2} pal={STAR_PAL} />
+            <PixelIcon rows={BAG_PX} dot={2} pal={STAR_PAL} />
+            <span className="dpad-name" aria-hidden="true">{t("star.bag")}</span>
           </button>
           <button
             type="button"
@@ -2513,7 +2651,9 @@ export default function Home() {
             aria-label={t("notes.archive")}
             title={t("notes.archive")}
           >
-            <PixelIcon rows={CABINET_ICON} size={20} />
+            <PixelIcon rows={PLATE_PX} dot={2} pal={STAR_PAL} />
+            <PixelIcon rows={ARCHIVE_PX} dot={2} pal={STAR_PAL} />
+            <span className="dpad-name" aria-hidden="true">{t("star.archive")}</span>
           </button>
           <button
             type="button"
@@ -2525,7 +2665,9 @@ export default function Home() {
             aria-label={t("registry.mirror")}
             title={t("registry.mirror")}
           >
-            <PixelIcon rows={MIRROR_ICON} size={20} />
+            <PixelIcon rows={PLATE_PX} dot={2} pal={STAR_PAL} />
+            <PixelIcon rows={MIRROR_PX} dot={2} pal={STAR_PAL} />
+            <span className="dpad-name" aria-hidden="true">{t("mirror.title")}</span>
           </button>
           <button
             type="button"
@@ -2537,7 +2679,9 @@ export default function Home() {
             aria-label={t("topbar.depot")}
             title={t("topbar.depot")}
           >
-            <PixelIcon rows={DEPOT_PX} size={20} />
+            <PixelIcon rows={PLATE_PX} dot={2} pal={STAR_PAL} />
+            <PixelIcon rows={SHOP_PX} dot={2} pal={STAR_PAL} />
+            <span className="dpad-name" aria-hidden="true">{t("topbar.depot")}</span>
           </button>
           <button
             type="button"
@@ -2549,10 +2693,14 @@ export default function Home() {
             aria-label={t("topbar.registry")}
             title={t("topbar.registry")}
           >
-            {(game.letters ?? []).some((l) => !l.read) && (
+            {/* the lesson draws the ring at double size; a badge there floats
+                off the core and points at nothing */}
+            {!tourShowcase && (game.letters ?? []).some((l) => !l.read) && (
               <span className="unread-dot" aria-hidden="true" />
             )}
-            <PixelIcon rows={tourShowcase ? REGISTRY_TOUR : REGISTRY_PX} size={18} />
+            <PixelIcon rows={PLATE_CORE_PX} dot={2} pal={STAR_PAL} />
+            <PixelIcon rows={ROLL_PX} dot={2} pal={STAR_PAL} />
+            <span className="dpad-name" aria-hidden="true">{t("topbar.registry")}</span>
           </button>
         </nav>
         </>
@@ -2659,7 +2807,7 @@ export default function Home() {
                 }}
               >
                 <span>{m.date.slice(8)}</span>
-                <strong>{m.file.replace(/\.md$/, "")}</strong>
+                <strong>{displayFile(m.file).replace(/\.md$/, "")}</strong>
                 <em>{m.words}{t("notes.wordunit")}</em>
               </button>
             ))}
@@ -2682,7 +2830,9 @@ export default function Home() {
           />
         </div>
       )}
-      {isDemoCity && demoExitVisible && !DEMO_EXIT_HIDDEN && (
+      {/* one thing at a time in that spot: search, the year rings and a move
+          all stand where this bar does */}
+      {isDemoCity && demoExitVisible && !DEMO_EXIT_HIDDEN && !searchOpen && !replayOn && !moveMode && (
         <button
           type="button"
           className="demo-exit immersion-ui"
@@ -2716,13 +2866,14 @@ export default function Home() {
         </div>
       )}
 
-      <Clock />
+      <Clock lang={lang} />
 
 
 
       <NotesPanel
         onPutAway={onPutAway}
         requestArchive={requestArchive}
+        words={wordsByFile}
         open={writeOpen}
         onClose={closeWrite}
         onPin={pinSentence}
@@ -2742,6 +2893,7 @@ export default function Home() {
         onConnected={onConnected}
         cityLive={synced === "live"}
         onWords={onWords}
+        leads={leadsByFile}
         onSaved={onSaved}
         onActiveFile={setFocusFile}
         t={t}
@@ -2754,11 +2906,15 @@ export default function Home() {
         inert={!dexOpen}
       >
         <div className="panel-heading">
-          <span>{t("registry.title")}</span>
+          <span className="panel-mark">
+            <PixelIcon rows={ROLL_PX} dot={2} pal={STAR_PAL} />
+            {t("registry.title")}
+          </span>
           <button type="button" onClick={() => setDexOpen(false)} aria-label={t("common.close")}>
             ×
           </button>
         </div>
+        <div className="panel-scroll">
         <div className="dex-actions">
           <button
             type="button"
@@ -2792,7 +2948,7 @@ export default function Home() {
                 onClick={() => setDexPick((v) => (v === d.id ? null : d.id))}
                 aria-label={d.n > 0 ? d.name : t("registry.unknown")}
               >
-                {d.n > 0 && d.icon ? <PixelIcon rows={d.icon} size={24} /> : <i>{d.n > 0 ? "◆" : "?"}</i>}
+                {d.n > 0 && d.icon ? <PixelIcon rows={d.icon} dot={2} /> : <i>{d.n > 0 ? "◆" : "?"}</i>}
               </button>
             ))}
           </div>
@@ -2800,7 +2956,7 @@ export default function Home() {
             const d = dex.find((x) => x.id === dexPick);
             if (!d) return null;
             return (
-              <p className="dex-caption">
+              <p key={d.id} className="dex-caption" ref={revealRef}>
                 <strong>{d.n > 0 ? d.name : t("registry.unknown")}</strong>
                 {d.n > 0 ? ` — ${d.line} · ${t("registry.standing")}${d.n}` : ` — ${t("registry.notbuilt")}`}
               </p>
@@ -2818,17 +2974,17 @@ export default function Home() {
                   <button
                     key={r.key}
                     type="button"
-                    className={"dex-tile found" + (neighbourPick === r.key ? " picked" : "")}
+                    className={"dex-tile found lit" + (neighbourPick === r.key ? " picked" : "")}
                     onClick={() => setNeighbourPick((v) => (v === r.key ? null : r.key))}
                     aria-label={r.name}
                   >
                     {r.kind === "person" ? (
                       <PixelIcon
-                        rows={(npcSheet[`npc${r.seed % 12}_S_i`] ?? youRows).slice(0, 7)}
-                        size={30}
+                        rows={(npcSheet[`npc${r.seed % 12}_S_i`] ?? youRows).slice(0, 14)}
+                        dot={2}
                       />
                     ) : (
-                      <PixelIcon rows={r.kind === "cat" ? iconOf("cats")! : iconOf("dog")!} size={22} />
+                      <PixelIcon rows={r.kind === "cat" ? SPRITES.cat_S_i : SPRITES.dog_S_i} dot={2} />
                     )}
                   </button>
                 ))}
@@ -2841,7 +2997,7 @@ export default function Home() {
                   ? ` ${"Ⅱ Ⅲ Ⅳ Ⅴ".split(" ")[Math.min(3, knownResidents.filter((o, j) => o.name === r.name && j < i).length - 1)] ?? "Ⅴ"}`
                   : "";
                 return (
-                  <p className="dex-caption">
+                  <p key={r.key} className="dex-caption" ref={revealRef}>
                     <strong>{r.name}{numeral}</strong>
                     {r.prof ? ` · ${t("prof." + r.prof)}` : ""} — {"\u25a0".repeat(r.tier)}
                     {"\u25a1".repeat(4 - r.tier)} {tierName(r.tier, lang)}
@@ -2889,6 +3045,7 @@ export default function Home() {
             </div>
           </>
         )}
+        </div>
       </aside>
 
       <MirrorPanel
@@ -2918,7 +3075,10 @@ export default function Home() {
         inert={!shopOpen}
       >
         <div className="panel-heading">
-          <span>{t("topbar.depot")}</span>
+          <span className="panel-mark">
+            <PixelIcon rows={SHOP_PX} dot={2} pal={STAR_PAL} />
+            {t("topbar.depot")}
+          </span>
           <button type="button" onClick={() => setShopOpen(false)} aria-label={t("common.close")}>
             ×
           </button>
@@ -2940,33 +3100,52 @@ export default function Home() {
           ))}
         </div>
         {booted && (() => {
-          const item = dailyOrnament(nowTick);
-          const owned = game.owned.includes(item.id);
-          const affordable = balance >= item.cost;
           const mid = new Date(nowTick);
           mid.setHours(24, 0, 0, 0);
           const left = Math.max(0, mid.getTime() - nowTick);
           const p2 = (n: number) => String(n).padStart(2, "0");
           const clock = `${p2(Math.floor(left / 3600000))}:${p2(Math.floor(left / 60000) % 60)}:${p2(Math.floor(left / 1000) % 60)}`;
-          const itemName = t("shop." + item.id + ".name") !== "shop." + item.id + ".name" ? t("shop." + item.id + ".name") : item.name;
           return (
-            <button
-              type="button"
-              className={"depot-daily" + (owned || !affordable ? " locked" : "")}
-              disabled={owned}
-              onClick={() => buy(item.id)}
-            >
-              <PixelIcon rows={ORNAMENTS_PX["orn_" + item.id]} size={40} />
-              <span className="daily-text">
-                <strong>{itemName}</strong>
+            <section className="depot-today">
+              <div className="depot-today-head">
+                <span>{t("depot.daily")}</span>
                 <span>
-                  {t("depot.daily")} · {t("depot.daily.left")} {clock}
+                  {t("depot.daily.left")} {clock}
                 </span>
-                <span>{owned ? t("depot.state.owned") : `${item.cost} ${t("depot.unit.w")}`}</span>
-              </span>
-            </button>
+              </div>
+              <div className="depot-today-row">
+                {dailyOrnaments(nowTick).map((item) => {
+                  const owned = game.owned.includes(item.id);
+                  const affordable = balance >= item.cost;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={
+                        "depot-item" +
+                        (owned ? " owned" : "") +
+                        (!owned && !affordable ? " locked" : "") +
+                        (depotPick === item.id ? " picked" : "")
+                      }
+                      aria-pressed={depotPick === item.id}
+                      onClick={() => {
+                        hum().click();
+                        setDepotPick(item.id);
+                      }}
+                    >
+                      <PixelIcon rows={ORNAMENTS_PX["orn_" + item.id]} dot={2} />
+                      <strong>{t("shop." + item.id + ".name") !== "shop." + item.id + ".name" ? t("shop." + item.id + ".name") : item.name}</strong>
+                      <span>{owned ? t("depot.state.owned") : `${item.cost} ${t("depot.unit.w")}`}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
           );
         })()}
+        <div className="panel-heading dex-sub">
+          <span>{t("depot.always")}</span>
+        </div>
         <div className="depot-items">
           {CATALOG.filter((i) => !i.daily).map((item) => {
             const owned = game.owned.includes(item.id);
@@ -2982,7 +3161,6 @@ export default function Home() {
                 item.kind === "decor" ||
                 item.kind === "creature"
               : affordable && !locked;
-            const movable = owned && (item.id === "fountain" || item.id === "observatory");
             const itemName =
               t("shop." + item.id + ".name") !== "shop." + item.id + ".name"
                 ? t("shop." + item.id + ".name")
@@ -2991,7 +3169,7 @@ export default function Home() {
               t("shop." + item.id + ".line") !== "shop." + item.id + ".line"
                 ? t("shop." + item.id + ".line")
                 : item.line;
-            void itemLine; void movable; void clickable; // the counter's business now
+            void itemLine; void clickable; // the counter's business now
             return (
               // a tile is a shelf: the goods, the name, the price. The one
               // sentence each item owns waits at the counter below, so fifty
@@ -3015,7 +3193,7 @@ export default function Home() {
               >
                 {(() => {
                   const ic = iconOf(item.id);
-                  return ic ? <PixelIcon rows={ic} /> : null;
+                  return ic ? <PixelIcon rows={ic} dot={2} /> : null;
                 })()}
                 <strong>{itemName}</strong>
                 <span>
@@ -3040,7 +3218,7 @@ export default function Home() {
             <div className="panel-heading dex-sub">
               <span>{t("depot.mine")}</span>
             </div>
-            <div className="depot-items">
+            <div className="depot-items depot-items--street">
               {CATALOG.filter((i) => i.daily && game.owned.includes(i.id)).map((item) => {
                 const stashed = (game.stashed ?? []).includes(item.id);
                 const itemName =
@@ -3062,7 +3240,7 @@ export default function Home() {
                       setDepotPick(item.id);
                     }}
                   >
-                    <PixelIcon rows={ORNAMENTS_PX["orn_" + item.id]} size={30} />
+                    <PixelIcon rows={ORNAMENTS_PX["orn_" + item.id]} dot={2} />
                     <strong>{itemName}</strong>
                     <span>{stashed ? t("depot.state.stashed") : t("depot.state.shown")}</span>
                   </button>
@@ -3098,7 +3276,7 @@ export default function Home() {
               >
                 {(() => {
                   const ic = iconOf(def.id);
-                  return ic ? <PixelIcon rows={ic} /> : null;
+                  return ic ? <PixelIcon rows={ic} dot={2} /> : null;
                 })()}
                 <strong>{t("comm." + def.id + ".name")}</strong>
                 <span>
@@ -3136,7 +3314,7 @@ export default function Home() {
                 cat.kind === "decor" ||
                 cat.kind === "creature"
               : affordable && !locked;
-            const movable = owned && (cat.id === "fountain" || cat.id === "observatory" || Boolean(cat.daily));
+            const movable = owned && isMovable(cat);
             const name = t("shop." + cat.id + ".name") !== "shop." + cat.id + ".name" ? t("shop." + cat.id + ".name") : cat.name;
             const line = t("shop." + cat.id + ".line") !== "shop." + cat.id + ".line" ? t("shop." + cat.id + ".line") : cat.line;
             return (
@@ -3231,6 +3409,7 @@ export default function Home() {
             ×
           </button>
         </div>
+        <div className="panel-scroll">
         <DebugPanel />
         <div className="panel-toggles">
           {/* three shelves: the room, your words, the small print */}
@@ -3327,7 +3506,7 @@ export default function Home() {
             {t("settings.feedback")}
           </button>
           {fbOpen && (
-            <div className="feedback-box">
+            <div className="feedback-box" ref={revealRef}>
               <textarea
                 value={fbText}
                 onChange={(e) => setFbText(e.target.value)}
@@ -3391,12 +3570,13 @@ export default function Home() {
           <span><b>Z</b> {t("shortcuts.zen")}</span>
           <span><b>Esc</b> {t("shortcuts.close")}</span>
         </div>
+        </div>
       </aside>
     </main>
   );
 }
 
-function Clock() {
+function Clock({ lang }: { lang: Lang }) {
   const [time, setTime] = useState("");
   const [date, setDate] = useState("");
 
@@ -3405,13 +3585,15 @@ function Clock() {
       const now = new Date();
       setTime(now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }));
       setDate(
-        now.toLocaleDateString("en-GB", { weekday: "long", month: "short", day: "numeric" }),
+        lang === "zh"
+          ? `${now.getMonth() + 1} 月 ${now.getDate()} 日 ${now.toLocaleDateString("zh-TW", { weekday: "long" })}`
+          : now.toLocaleDateString("en-GB", { weekday: "long", month: "short", day: "numeric" }),
       );
     };
     tick();
     const id = window.setInterval(tick, 20000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [lang]);
 
   return (
     <div className="night-clock immersion-ui" aria-hidden="true">

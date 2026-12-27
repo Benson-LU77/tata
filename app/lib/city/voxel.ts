@@ -17,12 +17,55 @@ export type VoxBox = {
   w: number;
   h: number;
   d: number;
+  /** what the shader should draw on it; left out, partOf() judges by size */
+  part?: "wall" | "street" | "trim" | "tank" | "lantern" | "cornice" | "pool" | "house";
 };
+
+/** small things are trim — a chimney with office windows never read right */
+export function partOf(box: VoxBox): NonNullable<VoxBox["part"]> {
+  if (box.part) return box.part;
+  return Math.min(box.w, box.d) < 0.5 || box.h < 0.45 ? "trim" : "wall";
+}
+
+/**
+ * A day with several pages: each gets one whole little building. Wings,
+ * twins and annexes need a full plot; on a quarter of one they came out
+ * four pixels wide, with a door and windows drawn over each other.
+ */
+function sharedMassing(lot: Lot, boxes: VoxBox[], full: number, rand: () => number): VoxBox[] {
+  const { x, z } = lot;
+  const d = full * (0.86 + rand() * 0.1);
+  if (lot.floors <= 3) {
+    // a house: one to three rows of windows under a roof with eaves
+    const h = Math.max(0.62, lot.floors * FLOOR_H);
+    boxes.push({ x, y: 0, z, w: full * 0.92, h, d: d * 0.92, part: "house" });
+    boxes.push({ x, y: h, z, w: full, h: 0.12, d, part: "cornice" });
+    if (rand() < 0.6) {
+      const side = rand() < 0.5 ? -1 : 1;
+      boxes.push({ x: x + side * full * 0.24, y: h + 0.12, z: z - d * 0.18, w: 0.2, h: 0.24, d: 0.2 });
+    }
+    return boxes;
+  }
+  const h = lot.floors * FLOOR_H;
+  boxes.push({ x, y: 0, z, w: full * 0.92, h, d: d * 0.92 });
+  boxes.push({ x, y: 0, z, w: full, h: 0.62, d, part: "house" });
+  boxes.push({ x, y: h - 0.1, z, w: full, h: 0.12, d, part: "cornice" });
+  if (lot.floors >= 5) {
+    const r = rand();
+    if (r < 0.35) {
+      boxes.push({ x: x + full * 0.18, y: h + 0.14, z: z - d * 0.15, w: 0.38, h: 0.36, d: 0.38, part: "tank" });
+      boxes.push({ x: x + full * 0.18, y: h, z: z - d * 0.15, w: 0.14, h: 0.14, d: 0.14 });
+    } else if (r < 0.7) {
+      boxes.push({ x: x - full * 0.16, y: h, z: z + d * 0.1, w: 0.34, h: 0.34, d: 0.28 });
+    }
+  }
+  return boxes;
+}
 
 export function massing(lot: Lot): VoxBox[] {
   const rand = rng(lot.seed ^ 0x9e3779b9);
   const boxes: VoxBox[] = [];
-  const full = lot.half * 2 * (0.88 + rand() * 0.12);
+  const full = lot.half * 2 * (lot.shared ? 0.94 + rand() * 0.06 : 0.88 + rand() * 0.12);
   const totalH = lot.floors * FLOOR_H;
   const arch = lot.arch ?? (lot.floors <= 3 ? (lot.seed % 2 === 0 ? 1 : 7) : lot.seed % 8);
 
@@ -31,9 +74,10 @@ export function massing(lot: Lot): VoxBox[] {
   if (arch === ARCH_LIGHTHOUSE) {
     // the return after absence — a thin tower with a wide bright lantern
     const h = Math.max(totalH, 3);
-    boxes.push({ x: lot.x, y: 0, z: lot.z, w: full * 0.36, h: h * 0.82, d: full * 0.36 });
-    boxes.push({ x: lot.x, y: h * 0.82, z: lot.z, w: full * 0.6, h: h * 0.13, d: full * 0.6 });
-    boxes.push({ x: lot.x, y: h * 0.95, z: lot.z, w: full * 0.3, h: h * 0.08, d: full * 0.3 });
+    const k = lot.shared ? 1.45 : 1; // on a quarter plot it was a pole
+    boxes.push({ x: lot.x, y: 0, z: lot.z, w: full * 0.36 * k, h: h * 0.82, d: full * 0.36 * k });
+    boxes.push({ x: lot.x, y: h * 0.82, z: lot.z, w: full * 0.6 * k, h: h * 0.13, d: full * 0.6 * k, part: "lantern" });
+    boxes.push({ x: lot.x, y: h * 0.95, z: lot.z, w: full * 0.3 * k, h: h * 0.08, d: full * 0.3 * k });
     return boxes;
   }
   if (arch === ARCH_BRIDGE) {
@@ -53,6 +97,8 @@ export function massing(lot: Lot): VoxBox[] {
     boxes.push({ x: lot.x - full * 0.3, y: totalH * 1.05, z: lot.z, w: full * 0.12, h: 0.35, d: full * 0.12 });
     return boxes;
   }
+
+  if (lot.shared) return sharedMassing(lot, boxes, full, rand);
 
   if (arch === 1) {
     // slab — wide and calm
@@ -128,10 +174,15 @@ export function massing(lot: Lot): VoxBox[] {
     }
   }
 
-  // street-level podium lip: buildings meet the ground with a doorway band
-  if (arch !== 6 && lot.floors >= 2 && boxes.length > 0) {
-    const base = boxes[0];
-    boxes.push({ x: base.x, y: 0, z: base.z, w: base.w * 1.08, h: 0.32, d: base.d * 1.08 });
+  // the street floor: every mass that reaches the ground gets a door and
+  // shop windows. Each is a hair lower than the last so roofs never fight.
+  if (arch !== 6 && lot.floors >= 2) {
+    const feet = boxes.filter((b) => b.y === 0 && b.w >= 0.5 && b.d >= 0.5 && b.h > 0.8);
+    feet.forEach((base, i) => {
+      boxes.push({ x: base.x, y: 0, z: base.z, w: base.w * 1.07, h: 0.62 - i * 0.02, d: base.d * 1.07, part: "street" });
+    });
+  } else if (lot.floors < 2) {
+    for (const b of boxes) if (b.y === 0 && b.w >= 0.5 && b.d >= 0.5) b.part = "street";
   }
   // cornice: a thin lip where the main mass meets the sky
   if (lot.floors >= 4 && boxes.length > 0) {
@@ -143,6 +194,7 @@ export function massing(lot: Lot): VoxBox[] {
       w: main.w * 1.07,
       h: 0.12,
       d: main.d * 1.07,
+      part: "cornice",
     });
   }
 
@@ -152,7 +204,7 @@ export function massing(lot: Lot): VoxBox[] {
     const topY = totalH;
     if (r < 0.28) {
       // water tank on stilts
-      boxes.push({ x: lot.x + full * 0.2, y: topY + 0.12, z: lot.z - full * 0.15, w: 0.24, h: 0.3, d: 0.24 });
+      boxes.push({ x: lot.x + full * 0.2, y: topY + 0.12, z: lot.z - full * 0.15, w: 0.38, h: 0.36, d: 0.38, part: "tank" });
       boxes.push({ x: lot.x + full * 0.2, y: topY, z: lot.z - full * 0.15, w: 0.14, h: 0.12, d: 0.14 });
     } else if (r < 0.5) {
       // stair bulkhead — the little rooftop shed

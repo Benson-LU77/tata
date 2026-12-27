@@ -2,9 +2,11 @@
  * Packs the ASCII sprites into one RGBA atlas for a DataTexture.
  * Encoding contract with the quantise pass (city3d QUANT_FRAG):
  *   alpha = 255            → transparent (the sprite shader discards)
- *   alpha = i*16 + 8       → palette index i ((i+0.5)/16), bypasses the
- *                            whole tone pipeline — hand-drawn pixels land
- *                            on exact palette entries, never dithered.
+ *   alpha = i*8 + 4        → ink i ((i+0.5)/32), bypasses the whole tone
+ *                            pipeline — hand-drawn pixels land on exact
+ *                            inks, never dithered. 0-9 are the greys in
+ *                            ink.ts; the sprite shader adds 10 to dress you
+ *                            in the amber ramp.
  * RGB is left black; only alpha carries meaning. Pure and testable.
  */
 
@@ -19,21 +21,24 @@ export type SpriteAtlas = {
 };
 
 /** creatures whose sprites get the automatic finishing passes */
-const WALKER_RE = /^(person\d?|npc\d+|you|cat|dog)_/;
+const WALKER_RE = /^(npc\d+|you|cat|dog)_/;
 
-/** a '1' pixel with face ('6') on both sides is an eye */
+/** a '1' pixel with skin on both sides is an eye. Eyes are two pixels tall:
+ *  the lid closes over the upper one and leaves a lash line below */
 function blinkOf(rows: string[]): string[] | null {
+  const skin = (ch: string | undefined) => ch === "6" || ch === "9";
+  const isEye = (y: number, x: number) =>
+    rows[y]?.[x] === "1" && skin(rows[y][x - 1]) && skin(rows[y][x + 1]);
   let found = false;
-  const out = rows.map((row) => {
-    const chars = row.split("");
-    for (let x = 1; x < chars.length - 1; x += 1) {
-      if (chars[x] === "1" && chars[x - 1] === "6" && chars[x + 1] === "6") {
-        chars[x] = "6";
+  const out = rows.map((row, y) =>
+    [...row]
+      .map((ch, x) => {
+        if (!isEye(y, x)) return ch;
         found = true;
-      }
-    }
-    return chars.join("");
-  });
+        return isEye(y - 1, x) ? "8" : "6";
+      })
+      .join(""),
+  );
   return found ? out : null;
 }
 
@@ -55,7 +60,7 @@ function groundShadow(rows: string[]): string[] {
 }
 
 export function buildAtlas(extra?: Record<string, string[]>): SpriteAtlas {
-  const size = 256;
+  const size = 512;
   const data = new Uint8Array(size * size * 4);
   for (let i = 3; i < data.length; i += 4) data[i] = 255; // all transparent
   const frames: Record<string, SpriteFrame> = {};
@@ -88,8 +93,8 @@ export function buildAtlas(extra?: Record<string, string[]>): SpriteAtlas {
         const ch = rows[y][x];
         if (ch === ".") continue;
         const idx = ch.charCodeAt(0) - 48;
-        if (idx < 0 || idx > 7) throw new Error(`bad pixel '${ch}' in ${name}`);
-        data[((cy + y) * size + cx + x) * 4 + 3] = idx * 16 + 8;
+        if (idx < 0 || idx > 9) throw new Error(`bad pixel '${ch}' in ${name}`);
+        data[((cy + y) * size + cx + x) * 4 + 3] = idx * 8 + 4;
       }
     }
     frames[name] = { x: cx, y: cy, w, h };

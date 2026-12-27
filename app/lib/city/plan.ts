@@ -23,6 +23,8 @@ export type Lot = {
   lit: number;
   /** special archetype earned by how the note was written (see ARCH_*) */
   arch?: number;
+  /** several pages share this day's plot, so each builds on a quarter of it */
+  shared?: boolean;
 };
 
 /** conditional archetypes — the city remembers how you wrote */
@@ -34,6 +36,8 @@ export type CityPlan = {
   lots: Lot[];
   blocks: { month: string; x: number; z: number }[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  /** the plot tonight's page will build on, until it is written */
+  tonight?: { x: number; z: number };
 };
 
 /** world units */
@@ -84,8 +88,12 @@ export function planCity(
   now: number,
   /** file → frozen archetype (0 = plain); first sighting wins forever */
   archPins?: Record<string, number>,
+  /** the date on the calendar tonight: marks its plot, and gives a city with
+   *  no pages yet the ground its first one will stand on */
+  today?: string,
 ): CityPlan {
   const months = [...new Set(metrics.map((m) => monthOf(m.date)))].sort();
+  if (months.length === 0 && today) months.push(monthOf(today));
   const blockAt = new Map<string, { x: number; z: number }>();
   const blocks: CityPlan["blocks"] = [];
   months.forEach((month, i) => {
@@ -164,7 +172,10 @@ export function planCity(
         date,
         x: cx + dx,
         z: cz + dz,
-        half: (many ? CELL / 4 : CELL / 2) * (0.62 + rand() * 0.16),
+        // a quarter plot is built nearly to its edge, or its walls are too
+        // narrow to hold a door and two windows
+        half: many ? (CELL / 4) * (0.84 + rand() * 0.06) : (CELL / 2) * (0.62 + rand() * 0.16),
+        ...(many ? { shared: true } : {}),
         floors: floorsOf(note.words),
         seed,
         lit: Math.max(0.08, 1 - age / (30 * DAY_MS)),
@@ -172,10 +183,19 @@ export function planCity(
     });
   }
 
-  const xs = lots.map((l) => l.x);
-  const zs = lots.map((l) => l.z);
+  let tonight: CityPlan["tonight"];
+  const front = today ? blockAt.get(monthOf(today)) : undefined;
+  if (today && front && !byDay.has(today)) {
+    const { col, row } = cellOf(today);
+    tonight = { x: front.x + col * CELL + CELL / 2, z: front.z + row * CELL + CELL / 2 };
+  }
+
+  // before the first page the city is centred on the plot it will stand on,
+  // so the camera has nowhere to jump when it does
+  const xs = lots.length > 0 ? lots.map((l) => l.x) : tonight ? [tonight.x] : [];
+  const zs = lots.length > 0 ? lots.map((l) => l.z) : tonight ? [tonight.z] : [];
   const bounds =
-    lots.length > 0
+    xs.length > 0
       ? {
           minX: Math.min(...xs) - CELL,
           maxX: Math.max(...xs) + CELL,
@@ -184,5 +204,5 @@ export function planCity(
         }
       : { minX: -10, maxX: 10, minZ: -10, maxZ: 10 };
 
-  return { lots, blocks, bounds };
+  return { lots, blocks, bounds, tonight };
 }

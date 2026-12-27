@@ -138,8 +138,8 @@ assert.ok(after >= before, "the city never shrinks overnight");
 }
 
 // 10. the Mirror never breaks the figure: default look reproduces the
-// canonical sprite exactly; every part stays above the walk rows; every
-// composed frame is legal palette art
+// canonical sprite exactly; whatever you wear, your feet still show; every
+// composed frame is a full 16x24 cell of legal inks
 {
   const { composeYou, DEFAULT_LOOK } = await import(join(out, "compose.js"));
   const { PARTS } = await import(join(out, "parts.js"));
@@ -147,25 +147,39 @@ assert.ok(after >= before, "the city never shrinks overnight");
   assert.deepStrictEqual(
     golden.you_S_i,
     [
-      ".00000..",
-      ".04440..",
-      "0444440.",
-      "..0000..",
-      ".066660.",
-      "06166160",
-      "06666660",
-      ".066660.",
-      ".004400.",
-      "05444550",
-      "05444550",
-      ".044450.",
-      ".00.00..",
+      "....00000000....",
+      "...0884444430...",
+      "...0884444430...",
+      "...0884444430...",
+      "...0844444330...",
+      "...0222222220...",
+      ".00088844433000.",
+      ".08844444444330.",
+      "..000000000000..",
+      "..036666666620..",
+      "..066166661660..",
+      "..066166661660..",
+      "..069666666960..",
+      "...0055995500...",
+      "...0887557430...",
+      "..088387543430..",
+      "..084384743430..",
+      "..084044040430..",
+      "..066044740690..",
+      "...0084404300...",
+      "....03333330....",
+      "....04400340....",
+      "....08300830....",
+      "....000..000....",
     ],
     "default look reproduces the canonical you",
   );
+  const FIGURE_W = 16;
+  const FIGURE_H = 24;
   for (const part of PARTS) {
-    for (const patch of Object.values(part.art)) {
-      assert.ok(patch.top + patch.rows.length <= 9, `${part.id} stays above the walk rows`);
+    const worn = composeYou({ ...DEFAULT_LOOK, [part.slot]: part.id });
+    for (const [name, rows] of Object.entries(worn)) {
+      assert.deepStrictEqual(rows.slice(-3), golden[name].slice(-3), `${part.id} leaves the feet of ${name} alone`);
     }
   }
   for (const look of [
@@ -176,10 +190,10 @@ assert.ok(after >= before, "the city never shrinks overnight");
     const frames = Object.entries(composeYou(look));
     assert.strictEqual(frames.length, 9, "nine frames always");
     for (const [name, rows] of frames) {
-      assert.strictEqual(rows.length, 13, `${name} is 13 rows`);
+      assert.strictEqual(rows.length, FIGURE_H, `${name} is ${FIGURE_H} rows`);
       for (const row of rows) {
-        assert.strictEqual(row.length, 8, `${name} rows are 8 wide`);
-        assert.ok(/^[.0-7]+$/.test(row), `${name} resolves to legal palette art`);
+        assert.strictEqual(row.length, FIGURE_W, `${name} rows are ${FIGURE_W} wide`);
+        assert.ok(/^[.0-9]+$/.test(row), `${name} resolves to legal palette art`);
       }
     }
   }
