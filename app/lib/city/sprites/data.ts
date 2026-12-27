@@ -14,6 +14,9 @@
 
 import { FIGURE_H } from "./parts";
 
+import { LANDMARKS_PX } from "./landmarks";
+import { TURNING_PX } from "./turning";
+
 export const SPRITES: Record<string, string[]> = {
   /* cat · slate coat, tabby stripes, pale bib and socks. Idle is the sit, so
    * the walk has a passing pose of its own, _p, up on all fours with the paws
@@ -2592,7 +2595,7 @@ const MOVING_PX: Record<string, string[]> = {
     ".............0000000000.............",
   ],
 };
-for (const [k, v] of Object.entries(MOVING_PX)) SPRITES[k] = v;
+for (const [k, v] of Object.entries({ ...MOVING_PX, ...LANDMARKS_PX, ...TURNING_PX })) SPRITES[k] = v;
 
 /**
  * World units one drawn pixel spans. Everything in the cast shares it, so at

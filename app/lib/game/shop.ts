@@ -38,6 +38,12 @@ export const CATALOG: ShopItem[] = [
   { id: "balloon", name: "Hot-air balloon", line: "It drifts slowly over the city.", cost: 300, kind: "decor", minLevel: 2 },
   { id: "windmill", name: "Windmill", line: "A big mill with turning sails.", cost: 420, kind: "decor", minLevel: 4, movable: true },
   { id: "ferris", name: "Ferris wheel", line: "It turns, and it lights up at night.", cost: 900, kind: "decor", minLevel: 8, movable: true },
+  { id: "cinema", name: "Open-air cinema", line: "Tap it to sit down and watch.", cost: 480, kind: "decor", minLevel: 5, movable: true },
+  { id: "tram", name: "Tram", line: "Tap it to ride along the shore.", cost: 750, kind: "decor", minLevel: 7 },
+  { id: "fireworks", name: "Fireworks", line: "A short show every few minutes.", cost: 1000, kind: "decor", minLevel: 9 },
+  { id: "aurora", name: "Aurora", line: "Lights in the sky and on the sea.", cost: 1300, kind: "decor", minLevel: 11 },
+  { id: "carousel", name: "Carousel", line: "Tap it to ride a horse.", cost: 1500, kind: "decor", minLevel: 12, movable: true },
+  { id: "rocket", name: "Rocket", line: "Tap it to fly into space.", cost: 1800, kind: "decor", minLevel: 13, movable: true },
   // ---- the daily shelf: street ornaments, three in stock per day ----
   { id: "bench", name: "Bench", line: "A place to sit down.", cost: 30, kind: "decor", daily: true },
   { id: "postbox", name: "Postbox", line: "For sending letters.", cost: 35, kind: "decor", daily: true },
@@ -167,7 +173,7 @@ export function demoGameState(now: number): GameState {
   bonds["dog:0"] = { n: 4, met: d(8), last: d(2) };
   return {
     ...EMPTY_STATE,
-    owned: ["cats", "birds", "dog", "lamps", "trees", "fountain", "harbor", "viaduct", "observatory", "sister", "comet", "balloon", "windmill", "ferris", "bookbox", "swing", "phonebooth", "foodcart", "streetclock", "bench", "catstatue", "bicycle", "gramophone", "snowman", "tent", "waterpump", "slide"],
+    owned: ["cats", "birds", "dog", "lamps", "trees", "fountain", "harbor", "viaduct", "observatory", "sister", "comet", "balloon", "windmill", "ferris", "cinema", "tram", "fireworks", "aurora", "carousel", "rocket", "bookbox", "swing", "phonebooth", "foodcart", "streetclock", "bench", "catstatue", "bicycle", "gramophone", "snowman", "tent", "waterpump", "slide"],
     look: { hat: "hat.tophat", hair: "hair.short", acc: "acc.none", tone: 2 },
     bonds,
     commissions: ["library", "greenhouse", "teahouse", "belltower", "skybridge", "planetarium"].map(

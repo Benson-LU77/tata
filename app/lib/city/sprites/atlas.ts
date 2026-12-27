@@ -60,7 +60,7 @@ function groundShadow(rows: string[]): string[] {
 }
 
 export function buildAtlas(extra?: Record<string, string[]>): SpriteAtlas {
-  const size = 512;
+  const size = 1024;
   const data = new Uint8Array(size * size * 4);
   for (let i = 3; i < data.length; i += 4) data[i] = 255; // all transparent
   const frames: Record<string, SpriteFrame> = {};

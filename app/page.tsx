@@ -576,7 +576,7 @@ export default function Home() {
       { id: "birds", name: t("shop.birds.name"), line: t("shop.birds.line"), n: own("birds", 6), icon: iconOf("birds") },
       { id: "dog", name: t("shop.dog.name"), line: t("shop.dog.line"), n: own("dog", 1), icon: iconOf("dog") },
     ];
-    for (const id of ["trees", "lamps", "fountain", "harbor", "viaduct", "observatory", "sister", "comet", "balloon", "windmill", "ferris"]) {
+    for (const id of ["trees", "lamps", "fountain", "harbor", "viaduct", "observatory", "sister", "comet", "balloon", "windmill", "ferris", "cinema", "tram", "fireworks", "aurora", "carousel", "rocket"]) {
       entries.push({ id, name: t("shop." + id + ".name"), line: t("shop." + id + ".line"), n: own(id, 1), icon: iconOf(id) });
     }
     for (const def of COMMISSION_CATALOG) {
@@ -1408,6 +1408,12 @@ export default function Home() {
       balloon: on("balloon"),
       windmill: on("windmill"),
       ferris: on("ferris"),
+      cinema: on("cinema"),
+      tram: on("tram"),
+      fireworks: on("fireworks"),
+      aurora: on("aurora"),
+      carousel: on("carousel"),
+      rocket: on("rocket"),
     };
   }, [game.owned, game.stashed]);
 
@@ -2228,6 +2234,13 @@ export default function Home() {
             }}
             onCreatureTap={onCreatureTap}
             onGroundTap={onGroundTap}
+            onOutingTap={() => {
+              // the page, a talk, a notice or a move in progress comes first
+              if (writeOpenRef.current || encounterKey || bubble || moveMode) return false;
+              setTouchPick(null);
+              hum().click();
+              return true;
+            }}
             encounterKey={encounterKey}
             encounterApproach={tourApproach}
             overture={demoParam || isDemoCity}

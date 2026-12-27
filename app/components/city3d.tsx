@@ -9,7 +9,18 @@ import type { VoxBox } from "../lib/city/voxel";
 import { PALETTE } from "../lib/city/palette";
 import { terrainFor, type Plot } from "../lib/city/terrain";
 import { buildAtlas } from "../lib/city/sprites/atlas";
-import { SPRITE_WORLD_H, spriteHeight } from "../lib/city/sprites/data";
+import { SPRITE_WORLD_H, TEXEL, spriteHeight } from "../lib/city/sprites/data";
+import {
+  type Perch, BURSTS, BURST_SIZE, BURST_STEPS, CINEMA_FRAMES, TRAM_VIEWS, TRAM_WIRE,
+  burstName, cinemaFrame, cinemaSeen, cinemaSeat, fireworkAt, tramAt, tramLine, tramSeen, tramWindow,
+} from "../lib/city/sprites/landmarks";
+import {
+  CAROUSEL_FRAMES, GANTRY_OFF, STEAM_FRAMES, type Seen,
+  carouselSeen, gantrySeen, horseBack, nearestHorse, porthole, rocketAt, rocketSeen, roofSeen, saddle,
+} from "../lib/city/sprites/turning";
+import {
+  type Outing, type OutingId, type OutingPose, airborne, goOn, headHome, inked, outingFrames, overhead, setOut,
+} from "../lib/city/outing";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
@@ -97,7 +108,7 @@ uniform float uLevel; // constellations lit, one per level, never dark
 uniform float uMode;  // 0 the city, 1 the sky behind it
 uniform vec4 uLens;   // picture to screen: scale, then offset
 uniform vec2 uGrid;   // keeps the dither nailed to the ground as it slides
-uniform vec2 uSky;    // owned sky: x sister planet, y periodic comet
+uniform vec3 uSky;    // owned sky: x sister planet, y periodic comet, z aurora
 
 float bayer(vec2 p) {
   int x = int(mod(p.x, 4.0));
@@ -115,6 +126,24 @@ float bayer(vec2 p) {
 
 float hash21(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+// a smooth row of noise, for curtains
+float rays(float x) {
+  float i = floor(x);
+  float f = fract(x);
+  return mix(hash21(vec2(mod(i, 251.0), 3.0)), hash21(vec2(mod(i + 1.0, 251.0), 3.0)), f * f * (3.0 - 2.0 * f));
+}
+
+// one curtain of the northern lights: how bright, this far along and up
+float curtain(float x, float y, float n) {
+  float hem = 0.6 + n * 0.17 + 0.042 * sin(x * 13.0 + uTime * 0.11 + n * 2.4) + 0.014 * sin(x * 37.0 - uTime * 0.17 + n);
+  float up = y - hem;
+  float ray = rays(x * 62.0 + uTime * 0.5 + n * 40.0) * 0.6 + rays(x * 19.0 - uTime * 0.22 + n * 9.0) * 0.4;
+  float pulse = 0.76 + 0.24 * sin(x * 4.0 - uTime * 0.35 + n * 1.7);
+  ray = smoothstep(0.22, 0.78, ray);
+  if (up < 0.0) return max(0.0, 1.0 + up / 0.008) * (0.4 + 0.5 * ray) * pulse;
+  return min(1.0, exp(-up / 0.014) * (0.45 + 0.35 * ray) + exp(-up / (0.018 + 0.11 * ray)) * (0.12 + 0.8 * ray)) * pulse;
 }
 
 float fogBand(float y) { return smoothstep(0.38, 0.6, y) * (1.0 - smoothstep(0.62, 0.88, y)); }
@@ -248,6 +277,16 @@ void main() {
       if (off2 < 0.7 && along2 > 0.0 && along2 < 5.5) {
         lum = max(lum, 0.55 - along2 * 0.09);
       }
+    }
+
+    // the northern lights: two curtains, a bright hem below and rays that
+    // stand up out of it. Drawn in stone, as the moon is: the sky's own tones
+    // are too deep to glow. The brighter stars still come through
+    if (uSky.z > 0.5) {
+      float ax = vp.x / uRes.y;
+      float glow = max(curtain(ax, suv.y, 0.0), curtain(ax, suv.y, 1.0) * 0.7);
+      float tone = floor(glow * 11.0 + bayer(vp) * 0.9 + 0.2);
+      if (tone > 0.5 && lum < 0.36) ink = min(tone, 7.0);
     }
 
     // constellations: one lights per level and never goes dark —
@@ -690,6 +729,7 @@ uniform vec2 uInv;
 uniform float uWx;   // 0 clear, 1 rain, 2 snow, 3 fog
 uniform float uYaw;
 uniform float uTime;
+uniform float uAurora; // the northern lights are up, and the water has them
 
 float hash21(vec2 p) {
   p = mod(p, 512.0);
@@ -805,6 +845,21 @@ void main() {
       if (q.y == 1.0 && q.x > 0.5 && q.x < 4.5) L = 3.0;
       if (k > 0.94 && q.y == 0.0 && abs(q.x) < 1.5) L = 6.0; // a star, reflected
     }
+    if (uAurora > 0.5) {
+      // the curtains upside down: a bright wavering hem, rays hanging from it,
+      // all of it broken into strokes by the swell
+      vec2 w = seen(p);
+      float sway = w.y + 24.0 * sin(w.x / 46.0 + uTime * 0.11) + 9.0 * sin(w.x / 17.0 - uTime * 0.17);
+      float fold = floor(sway / 128.0);
+      float below = (1.0 - fract(sway / 128.0)) * 128.0;
+      float ray = vn(vec2(w.x / 5.0 + uTime * 0.35, fold * 7.0)) * 0.6 + vn(vec2(w.x / 19.0 - uTime * 0.15, fold * 3.0 + 50.0)) * 0.4;
+      float glow = exp(-below / (12.0 + 58.0 * ray)) * (0.55 + 0.85 * ray) + 0.9 * exp(-(128.0 - below) / 3.0) * ray;
+      float row = floor(w.y / 2.0);
+      float cut = floor((w.x + hash21(vec2(row, 7.0)) * 9.0) / 5.0);
+      float k3 = hash21(vec2(cut, row) + floor(uTime * 1.1 + hash21(vec2(cut, row + 31.0)) * 4.0) * 7.0);
+      if (mod(w.y, 2.0) < 0.5 && k3 < glow * 1.5) L = max(L, min(7.0, floor(2.8 + glow * 5.4)));
+      else if (k3 < glow * 2.0) L = max(L, floor(1.5 + glow * 3.4));
+    }
     if (lo < 3.5) L = 5.0; // foam
     else if (min(min(idAt(p + vec2(0.45, 0.0)), idAt(p - vec2(0.45, 0.0))),
                  min(idAt(p + vec2(0.0, 0.45)), idAt(p - vec2(0.0, 0.45)))) < 3.5) L = 2.0;
@@ -840,6 +895,8 @@ type Handles = {
   trees: { x: number; z: number; name: string; mirror: number }[];
   /** fixed-point animations: fountains, boats, lanterns, bells, dust */
   animSpots: {
+    /** something you can go to: which one */
+    id?: OutingId;
     x: number;
     y: number;
     z: number;
@@ -847,6 +904,9 @@ type Handles = {
     pick: (t: number) => number;
     /** things that wander: an offset from the spot, in world units */
     drift?: (t: number) => { x: number; y: number; z: number };
+    /** things with sides of their own: the drawing to use, seen from here, and
+     *  how far below its middle (drawn pixels) that drawing's last row lies */
+    seen?: (yaw: number, t: number) => Seen;
   }[];
   spriteMesh: THREE.InstancedMesh | null;
   spriteMat: THREE.ShaderMaterial | null;
@@ -926,7 +986,7 @@ void main() {
 `;
 
 const SPRITE_FRAG = `
-precision highp float; // half floats cannot address a 512 px atlas
+precision highp float; // half floats cannot address an atlas this size
 varying vec2 vUv2;
 varying float vAmber;
 uniform sampler2D uTex;
@@ -951,6 +1011,12 @@ export type CityDecor = {
   balloon: boolean;
   windmill: boolean;
   ferris: boolean;
+  cinema: boolean;
+  tram: boolean;
+  fireworks: boolean;
+  aurora: boolean;
+  carousel: boolean;
+  rocket: boolean;
 };
 export type CityWeather = "none" | "rain" | "snow" | "fog";
 
@@ -979,6 +1045,7 @@ export function City3D({
   onOpen,
   onCreatureTap,
   onGroundTap,
+  onOutingTap,
   encounterKey,
   encounterApproach,
   overture,
@@ -1023,6 +1090,8 @@ export function City3D({
   onCreatureTap: (hit: { key: string; kind: string; seed: number; x: number; y: number }) => void;
   /** tapped the island itself — world coords, for the calendar inverse */
   onGroundTap?: (x: number, z: number) => void;
+  /** something you can go to was tapped: true if you may set out for it */
+  onOutingTap?: (id: OutingId) => boolean;
   /** resident to walk to and meet (encounter); null ends the meeting */
   encounterKey: string | null;
   /** the OTHER walker crosses the street to you (the demo's guide) */
@@ -1087,6 +1156,12 @@ export function City3D({
   /** the building waits for the book to be out of the way before it rises */
   const riseHoldRef = useRef<{ file: string; until: number; pace: number } | null>(null);
   const homedRef = useRef(false);
+  /** out for the evening: at the pictures, on the tram, watching the sky */
+  const outingRef = useRef<Outing | null>(null);
+  /** the camera goes along on the tram, until a finger moves it */
+  const alongRef = useRef(false);
+  /** when the last flight somebody asked for began */
+  const flightRef = useRef<number | null>(null);
   /** your first evening ends: you have seen it go up, and you walk on */
   const setOffRef = useRef(false);
   const leaveAtRef = useRef<number | null>(null);
@@ -1267,10 +1342,40 @@ export function City3D({
     const shifts = shiftRef.current;
     const you1 = h.creatures.find((c) => c.stand);
     let leaving: ReturnType<typeof poseAt> | null = null;
+    let outPose: OutingPose | null = null;
     if (you1?.stand) {
       const from = you1.stand;
+      const road = roadFrom(pl, you1.block, from);
+      const afar = Math.hypot(road.x - from.x, road.z - from.z) > 4;
       if (encRef.current) {
+        outingRef.current = null;
         you1.stand = { ...encRef.current.you }; // carry on from wherever the talk was
+      } else if (outingRef.current || (setOffRef.current && afar)) {
+        const things = [...h.trees, ...h.animSpots, ...ornamentsRef.current];
+        let o = outingRef.current ?? headHome(
+          { id: "cinema", phase: "home", at: from, path: [], speed: 2, since: t, end: 1, facing: 0 }, pl, things, you1.block, t,
+        );
+        // put away while you were there
+        if (o.phase !== "home" && o.id !== "aurora" && !h.animSpots.some((s) => s.id === o.id)) o = headHome(o, pl, things, you1.block, t);
+        const next = goOn(o, pl, things, you1.block, t, Math.max(0, Math.min(0.1, t - offsetPrevTRef.current)));
+        outPose = next.pose;
+        leaving = next.pose;
+        offsetRef.current.delete(you1.key);
+        if (next.done) {
+          outingRef.current = null;
+          you1.stand = undefined;
+          shifts.set(you1.key, clockAt(you1, pl, t, next.outing.at));
+        } else {
+          outingRef.current = next.outing;
+          if (airborne(next.outing)) flightRef.current = next.outing.since;
+          you1.stand = { ...next.outing.at };
+          if (alongRef.current && next.outing.id === "tram" && next.outing.phase === "there") {
+            panTargetRef.current = {
+              x: next.outing.at.x - centerRef.current.x,
+              z: next.outing.at.z - centerRef.current.z,
+            };
+          }
+        }
       } else if (setOffRef.current) {
         const to = roadFrom(pl, you1.block, from);
         const d = Math.hypot(to.x - from.x, to.z - from.z);
@@ -1403,6 +1508,12 @@ export function City3D({
         const off = wonderLook(Math.max(0, t - wonderT0Ref.current));
         poses[yIdx0] = { ...poses[yIdx0], x: wp.x, z: wp.z, facing: camYaw + off, moving: false, phase: 0 };
       }
+    }
+
+    // nobody's chatter turns your head from the screen
+    if (outPose) {
+      const yo = h.creatures.findIndex((cc) => cc === you1);
+      if (yo >= 0) poses[yo] = outPose;
     }
 
     // the encounter overrides you and your interlocutor
@@ -1626,6 +1737,28 @@ export function City3D({
       param.setXYZ(si, worldH, mirror, amber);
       si += 1;
     };
+    /** somebody on a drawing that has a place for them: at the right pixel, and
+     *  just this side of it (or just behind) */
+    const perch = (name: string, thing: Handles["animSpots"][number], on: Perch, side: 1 | -1, mirror: number, above = 0) => {
+      const d0 = thing.drift?.(t);
+      const s2 = Math.sin(ELEVATION);
+      const c2 = Math.cos(ELEVATION);
+      const ax = Math.sin(camYaw);
+      const az = Math.cos(camYaw);
+      const up = (on.up + above) * TEXEL;
+      const near = ((thing.seen?.(camYaw, t).foot ?? 0) * TEXEL) / s2;
+      // slid along the line of sight, which moves nothing in the picture
+      const d = c2 * c2 * (near - on.x * ax - on.z * az) + c2 * 0.1 * side - up * s2;
+      place(
+        name,
+        thing.x + (d0?.x ?? 0) + on.x + ax * d,
+        (up + d * s2) / c2 + (d0?.y ?? 0),
+        thing.z + (d0?.z ?? 0) + on.z + az * d,
+        (h.spriteFrames[name]?.h ?? 0) * TEXEL,
+        mirror,
+        name.startsWith("hero_") ? 1 : 0,
+      );
+    };
     // street ornaments: bought once, standing every night
     for (const orn of ornamentsRef.current) {
       place(`orn_${orn.id}`, orn.x, 0, orn.z, spriteHeight(`orn_${orn.id}`), 0, 0);
@@ -1646,6 +1779,32 @@ export function City3D({
         dir = sz > 0 ? "S" : "N";
       }
       const beat = Math.floor(p.phase / Math.PI) % 2 === 0 ? "a" : "b";
+      const out = c.kind === "you" && !enc ? outingRef.current : null;
+      const venue = out?.phase === "there" ? h.animSpots.find((s) => s.id === out.id) : undefined;
+      if (out && venue && !overhead(out.id)) {
+        // sat down, or aboard: part of that picture for as long as it lasts
+        if (out.id === "tram") {
+          perch("hero_window", venue, tramWindow(camYaw), 1, 0);
+        } else if (out.id === "rocket") {
+          if (venue.pick(t) >= 0) perch("hero_window", venue, porthole(camYaw), 1, 0);
+        } else if (out.id === "carousel") {
+          // whichever horse was at the front when you got there
+          const horse = nearestHorse(out.since);
+          const { angle } = saddle(t, horse);
+          const away = Math.sin(angle);
+          const look = away > 0.75 ? "N" : away < -0.75 ? "S" : "E";
+          const on = horseBack(camYaw, t, horse);
+          perch(`hero_sit_${look}`, venue, on, 1, look === "E" && Math.cos(angle) < 0 ? 1 : 0);
+          if (t - out.since < 2.6) perch("emote_heart", venue, on, 1, 0, 17);
+        } else {
+          const side = Math.cos(camYaw) > -0.1 ? 1 : -1;
+          // eyes on the screen: from its corners that is your back, like the rest
+          const back = Math.abs(sx) > 0.9 ? "E" : sz > 0 ? "S" : "N";
+          perch(`hero_sit_${back}`, venue, cinemaSeat(camYaw), side, back === "E" ? mirror : 0);
+          if (t - out.since < 2.6) perch("emote_heart", venue, cinemaSeat(camYaw), side, 0, 17);
+        }
+        continue;
+      }
       if (c.kind === "bird") {
         // the sky lanes belong to little courier ships out here
         const y = p.y + Math.sin(p.phase * 0.5) * 0.3;
@@ -1682,6 +1841,10 @@ export function City3D({
       }
       // a sitting cat flicks its tail now and then
       if (!p.moving && c.kind === "cat" && (t + (c.seed % 5)) % 3.7 < 0.35) sname = `cat_${dir}_f`;
+      if (out && venue) {
+        sname = `you_up_${dir}`;
+        if (t - out.since < 1.8) place("emote_notice", p.x, p.y + SPRITE_WORLD_H.you + 0.15, p.z, spriteHeight("emote_notice"), 0, 0);
+      }
       if (!h.spriteFrames[sname]) sname = `${look2}_${dir}_i`;
       place(
         sname,
@@ -1721,6 +1884,19 @@ export function City3D({
       const fi = sp.pick(t);
       if (fi < 0) continue;
       const d = sp.drift?.(t);
+      if (sp.seen) {
+        // set towards the camera until its last row meets the ground there
+        const v = sp.seen(camYaw, t);
+        const near = (v.foot * TEXEL) / Math.sin(ELEVATION);
+        place(
+          v.name,
+          sp.x + (d?.x ?? 0) + Math.sin(camYaw) * near,
+          sp.y + (d?.y ?? 0) + ((v.lift ?? 0) * TEXEL) / Math.cos(ELEVATION),
+          sp.z + (d?.z ?? 0) + Math.cos(camYaw) * near,
+          spriteHeight(v.name), v.mirror, 0,
+        );
+        continue;
+      }
       place(sp.frames[fi] ?? sp.frames[0], sp.x + (d?.x ?? 0), sp.y + (d?.y ?? 0), sp.z + (d?.z ?? 0), spriteHeight(sp.frames[0]), 0, 0);
     }
     for (; si < h.spriteMesh.count; si += 1) rect.setXYZW(si, 0, 0, 0, 0);
@@ -2383,7 +2559,7 @@ export function City3D({
         uTime: { value: 0 },
         uMoon: { value: 0 },
         uLevel: { value: 1 },
-        uSky: { value: new THREE.Vector2(0, 0) },
+        uSky: { value: new THREE.Vector3(0, 0, 0) },
         uMode: { value: 0 },
         uLens: { value: new THREE.Vector4(1, 1, 0, 0) },
         uGrid: { value: new THREE.Vector2(0, 0) },
@@ -2424,6 +2600,7 @@ export function City3D({
           uWx: { value: 0 },
           uYaw: { value: 0 },
           uTime: { value: 0 },
+          uAurora: { value: 0 },
         },
         vertexShader: GROUND_VERT,
         fragmentShader: GROUND_FRAG,
@@ -2442,7 +2619,7 @@ export function City3D({
 
     // resident sprites: one atlas texture, one material for the whole cast
     {
-      const atlas = buildAtlas({ ...composeYou(DEFAULT_LOOK), ...composeCitizens() });
+      const atlas = buildAtlas({ ...composeYou(DEFAULT_LOOK), ...outingFrames(composeYou(DEFAULT_LOOK)), ...composeCitizens() });
       const tex = new THREE.DataTexture(atlas.data, atlas.size, atlas.size, THREE.RGBAFormat, THREE.UnsignedByteType);
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
@@ -2606,6 +2783,34 @@ export function City3D({
       entries.push({ lot: decorLot(ox2, oz2), box: { x: ox2, y: 0, z: oz2, w: 1.3, h: 2.6, d: 1.3 } });
       entries.push({ lot: { ...decorLot(ox2, oz2), seed: 3 }, box: { x: ox2, y: 2.6, z: oz2, w: 1.0, h: 0.7, d: 1.0 } });
       entries.push({ lot: { ...decorLot(ox2, oz2), seed: 5 }, box: { x: ox2 + 0.3, y: 3.3, z: oz2, w: 0.18, h: 0.55, d: 0.18 } });
+    }
+
+    if (decor.tram && plan.blocks.length > 0) {
+      // a line of its own along the newest month's south shore, past the
+      // benches: nobody walks there, and the sea is always on its far side
+      const nb = plan.blocks[plan.blocks.length - 1];
+      const { mid, z: tz, reach } = tramLine(nb);
+      const x0 = nb.x - 1.5;
+      const x1 = nb.x + 7 * CELL + 1.5;
+      const len = x1 - x0;
+      plots.push({ x0, x1, z0: tz - 1, z1: tz + 1.1, doorX: mid, roadZ: tz });
+      const line = (box: VoxBox) => entries.push({ lot: decorLot(mid, tz), box });
+      for (let sx = x0 + 0.4; sx < x1; sx += 0.8) line({ x: sx, y: 0, z: tz, w: 0.2, h: 0.03, d: 1.3 });
+      for (const side of [-0.42, 0.42]) line({ x: mid, y: 0.03, z: tz + side, w: len, h: 0.05, d: 0.08 });
+      // the wire, and the posts that carry it
+      line({ x: mid, y: TRAM_WIRE, z: tz, w: len, h: 0.07, d: 0.07 });
+      for (let i = 0; i <= 3; i += 1) {
+        const px5 = x0 + (len * i) / 3;
+        line({ x: px5, y: 0, z: tz - 1, w: 0.12, h: TRAM_WIRE + 0.2, d: 0.12 });
+        line({ x: px5, y: TRAM_WIRE + 0.07, z: tz - 0.5, w: 0.08, h: 0.08, d: 1 });
+      }
+      spots.push({
+        id: "tram", x: mid, y: 0, z: tz,
+        frames: [TRAM_VIEWS.side.name],
+        pick: () => 0,
+        drift: (t) => ({ x: tramAt(t) * reach, y: 0, z: 0 }),
+        seen: tramSeen,
+      });
     }
 
     // street furniture: two benches and a planter per month, always there,
@@ -2853,7 +3058,7 @@ export function City3D({
 
     // the wheel and the mill take a free day each; a month with none left
     // gives them the meadow to its north
-    const standOn = (id: string, bi: number, meadowX: number): { x: number; z: number } => {
+    const standOn = (id: string, bi: number, meadowX: number, roomy = false): { x: number; z: number } => {
       const forced = placements?.[id];
       if (forced) return forced;
       const blk = plan.blocks[bi];
@@ -2864,7 +3069,9 @@ export function City3D({
       let best = 0;
       let bd = -1;
       free.forEach((c, i) => {
-        const d = lots.reduce((lo, l) => Math.min(lo, Math.hypot(l.x - c.cx, l.z - c.cz)), 99);
+        // the newer ones keep clear of the big things already standing, too
+        const others = roomy ? [...lots, ...spots.filter((s) => s.y === 0 && s.id !== "tram"), ...(plan.tonight ? [plan.tonight] : [])] : lots;
+        const d = others.reduce((lo, l) => Math.min(lo, Math.hypot(l.x - c.cx, l.z - c.cz)), 99);
         if (d > bd) { bd = d; best = i; }
       });
       const cell = free.splice(best, 1)[0];
@@ -2885,6 +3092,79 @@ export function City3D({
         frames: ["mill_a", "mill_b", "mill_c", "mill_d"],
         pick: (t) => Math.floor(t * 3) % 4,
       });
+    }
+    if (decor.cinema && plan.blocks.length > 0) {
+      const at = standOn("cinema", Math.min(1, plan.blocks.length - 1), 5.6, true);
+      spots.push({ id: "cinema", x: at.x, y: 0, z: at.z, frames: CINEMA_FRAMES, pick: cinemaFrame, seen: cinemaSeen });
+    }
+    if (decor.carousel && plan.blocks.length > 0) {
+      const at = standOn("carousel", plan.blocks.length - 1, 3.4, true);
+      const ride = { id: "carousel" as const, x: at.x, y: 0, z: at.z, frames: CAROUSEL_FRAMES, pick: () => 0 };
+      spots.push({ ...ride, seen: (_, t) => carouselSeen(t) }, { ...ride, seen: (_, t) => roofSeen(t) });
+    }
+    if (decor.rocket && plan.blocks.length > 0) {
+      const at = standOn("rocket", plan.blocks.length - 1, 1.6, true);
+      // the pad, a paler square to land on, and the tower to its west
+      const pad = (box: VoxBox, seed = 2) => entries.push({ lot: { ...decorLot(at.x, at.z), seed }, box });
+      const rx = at.x + 0.35;
+      pad({ x: at.x, y: 0, z: at.z, w: 2.9, h: 0.1, d: 2.7 });
+      pad({ x: rx, y: 0.1, z: at.z, w: 1.7, h: 0.05, d: 1.7 }, 3);
+      const flight = (t: number) => rocketAt(t, flightRef.current);
+      spots.push({
+        id: "rocket", x: rx, y: 0.15, z: at.z,
+        frames: STEAM_FRAMES,
+        pick: (t) => (flight(t).gone ? -1 : 0),
+        drift: (t) => ({ x: 0, y: flight(t).up, z: 0 }),
+        seen: (yaw, t) => rocketSeen(yaw, t, flightRef.current),
+      }, {
+        id: "rocket", x: rx - GANTRY_OFF, y: 0.1, z: at.z,
+        frames: STEAM_FRAMES,
+        pick: () => 0,
+        seen: (yaw, t) => gantrySeen(yaw, t, flightRef.current),
+      }, {
+        x: rx, y: 0, z: at.z,
+        frames: STEAM_FRAMES,
+        pick: (t) => flight(t).steam,
+        seen: (_, t) => ({ name: STEAM_FRAMES[Math.max(0, flight(t).steam)], mirror: 0, foot: 15 }),
+      });
+    }
+    if (decor.fireworks && plan.blocks.length > 0) {
+      // sent up from behind the plot the city opens on, so the roofs there
+      // stand in front of the show. On a corner between days, not on one
+      const home = plan.tonight;
+      const nb = plan.blocks[plan.blocks.length - 1];
+      const from = home
+        ? { x: home.x - 1.5 * CELL, y: 0, z: home.z - 1.5 * CELL }
+        : { x: nb.x + 2 * CELL, y: 0, z: nb.z + CELL };
+      const LAUNCHERS = 3;
+      const TOP = 14; // clear of the roofs: against lit windows a spark is lost
+      for (let l = 0; l < LAUNCHERS; l += 1) {
+        // to the right on the screen, whichever way that is: along the shore
+        const shot = (t: number) => fireworkAt(l, LAUNCHERS, t);
+        spots.push({
+          ...from,
+          frames: ["shell_a", "shell_b"],
+          pick: (t) => ((shot(t)?.step ?? 0) < 0 ? Math.floor(t * 12) % 2 : -1),
+          drift: (t) => {
+            const s = shot(t);
+            const up = 1 - (1 - (s?.rising ?? 0)) ** 2;
+            return { x: s?.x ?? 0, y: 1 + (TOP + (s?.y ?? 0) - 1) * up, z: -(s?.x ?? 0) };
+          },
+        });
+        spots.push({
+          id: "fireworks",
+          ...from,
+          frames: BURSTS.flatMap((_, k) => Array.from({ length: BURST_STEPS }, (_x, s) => burstName(k, s))),
+          pick: (t) => {
+            const s = shot(t);
+            return s && s.step >= 0 ? s.kind * BURST_STEPS + s.step : -1;
+          },
+          drift: (t) => {
+            const s = shot(t);
+            return { x: s?.x ?? 0, y: TOP + (s?.y ?? 0) - (BURST_SIZE / 2) * TEXEL, z: -(s?.x ?? 0) };
+          },
+        });
+      }
     }
     if (decor.balloon && plan.blocks.length > 0) {
       const nb = plan.blocks[plan.blocks.length - 1];
@@ -3048,7 +3328,8 @@ export function City3D({
     loop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
     h.quantMat!.uniforms.uLevel.value = level;
-    (h.quantMat!.uniforms.uSky.value as THREE.Vector2).set(decor.sister ? 1 : 0, decor.comet ? 1 : 0);
+    (h.quantMat!.uniforms.uSky.value as THREE.Vector3).set(decor.sister ? 1 : 0, decor.comet ? 1 : 0, decor.aurora ? 1 : 0);
+    h.groundMat!.uniforms.uAurora.value = decor.aurora ? 1 : 0;
   }, [plan, extras, decor, skin, streak, weather, commissions, level, placements, billboard]);
 
   /* the Mirror: a new look recomposes your nine frames into the atlas.
@@ -3057,7 +3338,7 @@ export function City3D({
   useEffect(() => {
     const h = hRef.current;
     if (!h || !h.spriteMat) return;
-    const atlas = buildAtlas({ ...composeYou(look), ...composeCitizens() });
+    const atlas = buildAtlas({ ...composeYou(look), ...outingFrames(composeYou(look)), ...composeCitizens() });
     const tex = new THREE.DataTexture(atlas.data, atlas.size, atlas.size, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
@@ -3274,6 +3555,7 @@ export function City3D({
         const dcx = cx - pinch.cx;
         const dcy = cy - pinch.cy;
         panTargetRef.current = null;
+        alongRef.current = false;
         const h2 = hRef.current;
         const world = h2 ? (h2.camera.right - h2.camera.left) / (canvasRef.current?.clientWidth ?? 1) : 0.1;
         const yaw2 = yawRef.current;
@@ -3290,6 +3572,7 @@ export function City3D({
         if (drag.moved) {
           if (drag.pan) {
             panTargetRef.current = null;
+            alongRef.current = false;
             const h = hRef.current;
             const world = h ? (h.camera.right - h.camera.left) / (canvasRef.current?.clientWidth ?? 1) : 0.1;
             const yaw = yawRef.current;
@@ -3363,6 +3646,96 @@ export function City3D({
     return hit ? { x: hit.point.x, z: hit.point.z } : null;
   }, []);
 
+  /** the cinema, the tram or a bursting shell under the finger, and whether
+   *  a building hides it */
+  const pickOuting = useCallback((clientX: number, clientY: number, building: string | null): OutingId | null => {
+    const h = hRef.current;
+    const canvas = canvasRef.current;
+    if (!h || !canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    const t = lastDrawRef.current / 1000;
+    const yaw = settledYawRef.current;
+    // CSS pixels to a drawn one
+    const grain = (canvas.clientHeight / (h.camera.top - h.camera.bottom)) * TEXEL;
+    const toward = (p: { x: number; z: number }) => p.x * Math.sin(yaw) + p.z * Math.cos(yaw);
+    const lot = building ? stateRef.current.plan.lots.find((l) => l.file === building) : undefined;
+    for (const sp of h.animSpots) {
+      if (!sp.id) continue;
+      const fi = sp.pick(t);
+      if (fi < 0) continue;
+      const d = sp.drift?.(t);
+      const at = { x: sp.x + (d?.x ?? 0), z: sp.z + (d?.z ?? 0) };
+      const v = sp.seen?.(yaw, t);
+      const near = ((v?.foot ?? 0) * TEXEL) / Math.sin(ELEVATION);
+      const p = new THREE.Vector3(at.x + Math.sin(yaw) * near, sp.y + (d?.y ?? 0) + ((v?.lift ?? 0) * TEXEL) / Math.cos(ELEVATION), at.z + Math.cos(yaw) * near).project(h.camera);
+      const right = (px - (p.x * 0.5 + 0.5) * canvas.clientWidth) / grain;
+      const up = ((-p.y * 0.5 + 0.5) * canvas.clientHeight - py) / grain;
+      if (!v) {
+        // sparks are mostly gaps: anywhere in the flower will do
+        if (!building && Math.hypot(right, up - BURST_SIZE / 2) < BURST_SIZE / 2) return sp.id;
+        continue;
+      }
+      if (lot && toward(lot) > toward(at)) continue;
+      const f = h.spriteFrames[v.name];
+      const reach = [0, -2, 2];
+      if (f && reach.some((a) => reach.some((b) => inked(v.name, Math.floor(right + f.w / 2) + a, Math.floor(f.h - up) + b, v.mirror))))
+        return sp.id;
+    }
+    if (h.ground && h.groundMat!.uniforms.uAurora.value > 0 && !building) {
+      // open sky, where the curtains hang: nothing of the island under here
+      const g = groundPoint(clientX, clientY);
+      const u = h.groundMat!.uniforms;
+      const img = (u.uMap.value as THREE.DataTexture).image;
+      const col = g ? Math.floor((g.x - u.uMin.value.x) * u.uInv.value.x * img.width) : -1;
+      const row = g ? Math.floor((g.z - u.uMin.value.y) * u.uInv.value.y * img.height) : -1;
+      const land = col >= 0 && row >= 0 && col < img.width && row < img.height && (img.data as Uint8Array)[row * img.width + col] > 0;
+      if (!land && py < canvas.clientHeight * 0.42) return "aurora";
+    }
+    return null;
+  }, [groundPoint]);
+
+  /** off you go: from wherever you are standing, if you are free to */
+  const startOuting = useCallback((id: OutingId) => {
+    const h = hRef.current;
+    const you = h?.creatures.find((c) => c.kind === "you");
+    const spot = h?.animSpots.find((s) => s.id === id);
+    if (!h || !you || (!spot && id !== "aurora")) return;
+    const { plan: pl } = stateRef.current;
+    const t = lastDrawRef.current / 1000;
+    const off = offsetRef.current.get(you.key);
+    const p = poseAt(you, pl, t + (shiftRef.current.get(you.key) ?? 0));
+    const from = you.stand ? { ...you.stand } : { x: p.x + (off?.x ?? 0), z: p.z + (off?.z ?? 0) };
+    const seat = cinemaSeat(settledYawRef.current);
+    const yaw = settledYawRef.current;
+    const goal = !spot
+      ? { x: from.x - Math.sin(yaw) * 9, z: from.z - Math.cos(yaw) * 9 } // up the screen: that is where it hangs
+      : id === "cinema" ? { x: spot.x + seat.x, z: spot.z + 1.6 }
+      : id === "carousel" ? { x: spot.x + Math.sin(yaw) * 1.4, z: spot.z + Math.cos(yaw) * 1.4 }
+      : id === "rocket" ? { x: spot.x + Math.sin(yaw) * 1.1, z: spot.z + Math.cos(yaw) * 1.1 }
+      : { x: spot.x, z: spot.z };
+    const things = [...h.trees, ...h.animSpots, ...ornamentsRef.current];
+    const o = setOut(id, pl, things, from, goal, t);
+    outingRef.current = o;
+    you.stand = from;
+    setOffRef.current = true;
+    leaveAtRef.current = null;
+    offsetRef.current.delete(you.key);
+    alongRef.current = true;
+    if (!overhead(id)) {
+      // the camera waits for you there
+      const to = o.path[o.path.length - 1] ?? goal;
+      const look = id === "tram" || !spot ? to : spot;
+      panTargetRef.current = { x: look.x - centerRef.current.x, z: look.z - centerRef.current.z };
+      if (viewRef.current > VIEW_DEFAULT * 1.05) {
+        viewGoalRef.current = null;
+        overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 1100 };
+      }
+    }
+    loopRef.current?.();
+  }, []);
+
   const onPointerUp = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
       pointersRef.current.delete(event.pointerId);
@@ -3396,6 +3769,15 @@ export function City3D({
         return;
       }
       const hit = raycast(event.clientX, event.clientY);
+      const venue = overtureStopRef.current || overtureHoldRef.current || wonderRef.current
+        ? null
+        : pickOuting(event.clientX, event.clientY, hit === "__billboard__" ? null : hit);
+      const out = outingRef.current;
+      if (venue && out?.id === venue && out.phase !== "home") return; // on your way, or there
+      if (venue && onOutingTap?.(venue)) {
+        startOuting(venue);
+        return;
+      }
       if (hit === "__billboard__") {
         onBillboardTap?.();
         return;
@@ -3405,17 +3787,30 @@ export function City3D({
         return;
       }
       if (!hit && onGroundTap) {
+        if (out && airborne(out)) return; // not from up here
+        if (out && out.phase !== "home") {
+          // enough of that: the open street calls it off, as it does a visit
+          const h = hRef.current;
+          const you = h?.creatures.find((c) => c.kind === "you");
+          if (h && you) {
+            const things = [...h.trees, ...h.animSpots, ...ornamentsRef.current];
+            outingRef.current = headHome(out, stateRef.current.plan, things, you.block, lastDrawRef.current / 1000);
+            loop();
+          }
+          return;
+        }
         const g = groundPoint(event.clientX, event.clientY);
         if (g) onGroundTap(g.x, g.z);
       }
     },
-    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, onBillboardTap],
+    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, onBillboardTap, pickOuting, startOuting, onOutingTap],
   );
 
   /** pan in camera-relative screen axes → world */
   const panBy = useCallback(
     (dxScreen: number, dzScreen: number) => {
       panTargetRef.current = null;
+      alongRef.current = false;
       const h = hRef.current;
       const canvas = canvasRef.current;
       const world = h && canvas ? (h.camera.right - h.camera.left) / canvas.clientWidth : 0.1;

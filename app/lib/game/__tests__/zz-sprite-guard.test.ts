@@ -10,9 +10,8 @@ describe("sprite sheet integrity", () => {
       const width = rows[0]?.length ?? 0;
       for (const row of rows) {
         expect(row.length, name).toBe(width);
-        for (const ch of row) {
-          expect(LEGAL_INK.includes(ch), `${name}: '${ch}'`).toBe(true);
-        }
+        // a row at a time: one expect to a pixel took longer than the test may
+        expect([...row].filter((ch) => !LEGAL_INK.includes(ch)), name).toEqual([]);
       }
     }
   });

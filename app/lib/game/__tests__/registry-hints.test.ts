@@ -13,7 +13,7 @@ import { CATALOG } from "../shop";
 
 const DAY = 86400000;
 const at = (level: number) => ({ level, commissions: [], ms: 0 });
-const SOLD = ["cats", "birds", "dog", "trees", "lamps", "fountain", "harbor", "viaduct", "observatory", "sister", "comet", "balloon", "windmill", "ferris"];
+const SOLD = ["cats", "birds", "dog", "trees", "lamps", "fountain", "harbor", "viaduct", "observatory", "sister", "comet", "balloon", "windmill", "ferris", "cinema", "tram", "fireworks", "aurora", "carousel", "rocket"];
 
 describe("registry hints", () => {
   it("answer every tile, in both languages, with no blank left in", () => {

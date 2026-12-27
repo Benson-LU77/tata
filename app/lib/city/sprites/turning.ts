@@ -1,0 +1,456 @@
+/**
+ * Round things, and things that turn: a merry-go-round and a rocket on its pad.
+ * Worked out in the round and set down a pixel at a time, in the same inks and
+ * from the same height as everything drawn by hand.
+ */
+
+import type { Perch } from "./landmarks";
+
+/** world units to a drawn pixel; TEXEL, which lives where these are gathered */
+const PX = 1 / 15;
+/** sine of the camera's elevation: how much of the ground's depth shows */
+const TILT = Math.sin(0.62);
+
+/** a sheet to work on. x to the right, `near` towards the camera, z up, all in
+ *  drawn pixels from the middle of the thing, on the ground */
+class Sheet {
+  readonly ink: string[][];
+  private readonly depth: Float32Array;
+  constructor(readonly w: number, readonly h: number, readonly ground: number) {
+    this.ink = Array.from({ length: h }, () => new Array<string>(w).fill("."));
+    this.depth = new Float32Array(w * h).fill(-Infinity);
+  }
+  put(x: number, near: number, z: number, ink: string) {
+    const col = Math.floor(x + this.w / 2);
+    const row = Math.floor(this.ground - (z - near * TILT));
+    if (col < 0 || row < 0 || col >= this.w || row >= this.h || ink === ".") return;
+    const d = near + z * TILT;
+    if (d < this.depth[row * this.w + col]) return;
+    this.depth[row * this.w + col] = d;
+    this.ink[row][col] = ink;
+  }
+  /** a profile spun about the middle: radius and height, point by point */
+  turn(profile: [number, number][], paint: (angle: number, z: number, r: number, side: number) => string) {
+    for (let i = 1; i < profile.length; i += 1) {
+      const [r0, z0] = profile[i - 1];
+      const [r1, z1] = profile[i];
+      const steps = Math.max(1, Math.ceil(Math.hypot(r1 - r0, z1 - z0) / 0.3));
+      for (let s = 0; s <= steps; s += 1) {
+        const r = r0 + ((r1 - r0) * s) / steps;
+        const z = z0 + ((z1 - z0) * s) / steps;
+        const around = Math.max(1, Math.ceil((r * 2 * Math.PI) / 0.3));
+        for (let a = 0; a < around; a += 1) {
+          const angle = (a / around) * 2 * Math.PI; // 0 faces the camera
+          this.put(Math.sin(angle) * r, Math.cos(angle) * r, z, paint(angle, z, r, Math.sin(angle)));
+        }
+      }
+    }
+  }
+  rod(a: [number, number, number], b: [number, number, number], ink: string) {
+    const n = Math.max(1, Math.ceil(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) / 0.4));
+    for (let k = 0; k <= n; k += 1) {
+      const at = (i: 0 | 1 | 2) => a[i] + ((b[i] - a[i]) * k) / n;
+      this.put(at(0), at(1), at(2), ink);
+    }
+  }
+  /** a small drawing stood upright on a spot */
+  stamp(rows: string[], x: number, near: number, z: number, flip = false) {
+    const w = rows[0].length;
+    rows.forEach((row, y) => {
+      for (let c = 0; c < w; c += 1) {
+        this.put(Math.floor(x - w / 2) + c + 0.5, near, z + rows.length - 1 - y + 0.5, row[flip ? w - 1 - c : c]);
+      }
+    });
+  }
+  rows(): string[] {
+    return outlined(this.ink).map((r) => r.join(""));
+  }
+}
+
+const outlined = (g: string[][]): string[][] =>
+  g.map((row, y) =>
+    row.map((ch, x) =>
+      ch === "." && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => !".0".includes(g[y + dy]?.[x + dx] ?? "."))
+        ? "0"
+        : ch,
+    ),
+  );
+/** the same, for a stamp: a pixel of room all round first */
+const framed = (rows: string[]): string[] => {
+  const w = rows[0].length + 2;
+  return outlined(["", ...rows, ""].map((r) => [...`.${r.padEnd(w - 2, ".")}.`])).map((r) => r.join(""));
+};
+
+/** drops empty rows off the bottom and says how far the last one lies below
+ *  the middle; empty columns come off both sides alike */
+function trimmed(rows: string[], ground: number): { rows: string[]; foot: number } {
+  let r = rows;
+  while (/^\.*$/.test(r[r.length - 1])) r = r.slice(0, -1);
+  const foot = r.length - ground;
+  while (/^\.*$/.test(r[0])) r = r.slice(1);
+  while (r.every((x) => x.startsWith(".") && x.endsWith("."))) r = r.map((x) => x.slice(1, -1));
+  return { rows: r, foot };
+}
+
+/* ---------- the merry-go-round ---------- */
+
+const HORSE_SIDE = framed([
+  "..........7...",
+  ".........477..",
+  "........47777.",
+  "........477077",
+  ".......4777.66",
+  "6..777237777..",
+  "7677773336777.",
+  "7.77777277777.",
+  "6.6777777776..",
+  "..67.....67...",
+  ".67......6.7..",
+  ".4.......4..4.",
+]);
+const HORSE_SLANT = framed([
+  ".......7..",
+  "......477.",
+  ".....47777",
+  ".....47707",
+  "....477.66",
+  "6777237777",
+  "7777333677",
+  "7777727776",
+  ".67777776.",
+  ".67....67.",
+  ".6.....6.7",
+  ".4.....4.4",
+]);
+const HORSE_FRONT = framed([
+  "..7.7..",
+  "..777..",
+  ".47774.",
+  "..070..",
+  "..777..",
+  "..666..",
+  ".73337.",
+  "7777777",
+  ".77777.",
+  ".67.76.",
+  ".6...6.",
+  ".4...4.",
+]);
+const HORSE_BACK = framed([
+  ".......",
+  "..444..",
+  "..474..",
+  "..747..",
+  ".72227.",
+  ".73337.",
+  "7774777",
+  ".77477.",
+  ".66466.",
+  ".67476.",
+  ".6...6.",
+  ".4...4.",
+]);
+
+const HORSES = 6;
+const RING = 17.5;
+const ROOF = 23;
+/** drawings to one horse's worth of turn: after that the next horse is there */
+export const CAROUSEL_STEPS = 12;
+/** seconds to a full turn */
+const TURN = 18;
+const DECK = 4;
+
+/** how far round it is */
+export const carouselTurn = (t: number) => ((t / TURN) % 1) * 2 * Math.PI;
+/** each horse goes up and down on its own beat */
+const bob = (angle: number, horse: number) => Math.round(1.5 + 1.5 * Math.sin(angle * 3 + horse * Math.PI));
+
+type Drawn = { rows: string[]; foot: number };
+function carousel(step: number): { base: Drawn; roof: Drawn } {
+  const turn = (step / CAROUSEL_STEPS) * ((2 * Math.PI) / HORSES);
+  const wedge = (angle: number, n: number) => Math.floor((((angle - turn) / (2 * Math.PI) + 2) % 1) * n);
+  const s = new Sheet(60, 90, 68);
+  // the deck, boards running out from the middle, lights round its edge
+  s.turn([[24, 0], [24, DECK], [0, DECK]], (a, z, r, side) => {
+    if (z >= DECK - 0.01) return r > 22.6 ? "6" : wedge(a, 36) % 3 === 0 ? "8" : "5";
+    if (z < 1) return "3";
+    return z < 2.6 && z > 1.2 && wedge(a, 24) % 2 === step % 2 ? "7" : side > 0.5 ? "4" : "8";
+  });
+  // the drum in the middle: mirrors between dark ribs
+  s.turn([[6, DECK], [6, 36]], (a, z, _r, side) => {
+    const k = wedge(a, 48) % 8;
+    if (k === 0) return "3";
+    if (z < 7 || z > 31) return side > 0.4 ? "4" : "5";
+    return k > 1 && k < 7 && z > 9 && z < 29 ? (Math.floor(z + k) % 9 < 3 ? "7" : side > 0.3 ? "9" : "6") : "4";
+  });
+  for (let i = 0; i < HORSES; i += 1) {
+    const a = turn + (i / HORSES) * 2 * Math.PI;
+    const x = Math.sin(a) * RING;
+    const near = Math.cos(a) * RING;
+    const z = DECK + 2 + bob(a, i);
+    s.rod([x, near - 0.6, DECK], [x, near - 0.6, 36], "6");
+    // going round to the right as we see the near side
+    const eighth = ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8;
+    const [art, flip] = (
+      [
+        [HORSE_SIDE, false], [HORSE_SLANT, false], [HORSE_BACK, false], [HORSE_SLANT, true],
+        [HORSE_SIDE, true], [HORSE_SLANT, true], [HORSE_FRONT, false], [HORSE_SLANT, false],
+      ] as [string[], boolean][]
+    )[eighth];
+    s.stamp(art, x, near, z, flip);
+  }
+  // the roof: a striped tent, a scalloped hem, bulbs along it. A sheet of its
+  // own, laid over whoever is riding
+  const EAVES = 35;
+  const top = new Sheet(60, 90, 68);
+  top.turn([[1, EAVES + 19], [6, EAVES + 13], [ROOF, EAVES + 1]], (a, z, r, side) => {
+    const w = wedge(a, 12);
+    const pale = w % 2 === 0;
+    const seam = Math.abs((((a - turn) / (2 * Math.PI)) * 12 + 24) % 1) * r < 0.5;
+    if (r > ROOF - 1.2) return "6";
+    if (seam) return pale ? "9" : "4";
+    if (Math.cos(a) < -0.2) return pale ? "9" : "4"; // the far slope
+    return pale ? (side > 0.45 ? "6" : "7") : side > 0.45 ? "4" : "8";
+  });
+  top.turn([[ROOF, EAVES + 1], [ROOF, EAVES - 4]], (a, z, _r, side) => {
+    const k = (((a - turn) / (2 * Math.PI)) * 24 + 48) % 1;
+    const drop = EAVES - 1.6 - 2.4 * Math.sin(k * Math.PI);
+    if (Math.cos(a) < 0 || z < drop) return ".";
+    if (z > EAVES - 0.8) return wedge(a, 24) % 2 === step % 2 ? "7" : "8";
+    return wedge(a, 24) % 2 ? (side > 0.5 ? "9" : "6") : side > 0.5 ? "3" : "4";
+  });
+  top.turn([[0, EAVES + 22], [2, EAVES + 20.5], [0, EAVES + 18.5]], () => "7");
+  top.rod([0, 0, EAVES + 20], [0, 0, EAVES + 29], "6");
+  const wave = step % 4 < 2 ? 0 : 1;
+  ["77777.", "776677", "777766", "..7777"].forEach((r, y) => {
+    [...r].forEach((ch, x) => top.put(1.5 + x, 1, EAVES + 28.5 - y - (x > 2 ? wave : 0), ch));
+  });
+  return { base: trimmed(s.rows(), 68), roof: trimmed(top.rows(), 68) };
+}
+
+/** where a rider sits: which horse is nearest us now, and where that one has
+ *  got to since. Across, towards us, and up, in drawn pixels */
+export const nearestHorse = (t: number) =>
+  ((Math.round(-carouselTurn(t) / ((2 * Math.PI) / HORSES)) % HORSES) + HORSES) % HORSES;
+export function saddle(t: number, horse: number): { across: number; near: number; up: number; angle: number } {
+  const step = Math.floor(((carouselTurn(t) / (2 * Math.PI)) * HORSES * CAROUSEL_STEPS)) % (HORSES * CAROUSEL_STEPS);
+  const base = (step / CAROUSEL_STEPS) * ((2 * Math.PI) / HORSES);
+  const angle = base + (horse / HORSES) * 2 * Math.PI;
+  // the drawings only know six places; which horse stands in which has moved on
+  const place = (Math.floor(step / CAROUSEL_STEPS) + horse) % HORSES;
+  const within = ((step % CAROUSEL_STEPS) / CAROUSEL_STEPS) * ((2 * Math.PI) / HORSES) + (place / HORSES) * 2 * Math.PI;
+  return {
+    across: Math.sin(angle) * RING,
+    near: Math.cos(angle) * RING,
+    up: DECK + 2 + bob(within, place) + 7,
+    angle: ((angle % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI),
+  };
+}
+export const carouselStep = (t: number) =>
+  Math.floor((carouselTurn(t) / (2 * Math.PI)) * HORSES * CAROUSEL_STEPS) % CAROUSEL_STEPS;
+export const ROOF_FRAMES = Array.from({ length: CAROUSEL_STEPS }, (_, i) => `carousel_roof_${i}`);
+export const CAROUSEL_FRAMES = Array.from({ length: CAROUSEL_STEPS }, (_, i) => `carousel_${i}`);
+
+/* ---------- the rocket ---------- */
+
+/** `fins`: square on to us, or on the diagonal. `fire`: which flame, if any */
+function rocket(diagonal: boolean, fire: number): { rows: string[]; foot: number } {
+  const s = new Sheet(44, 100, 70);
+  const body: [number, number][] = [[4, 3], [6, 7], [8.5, 9], [9, 20], [9, 40], [8.4, 45], [7, 50], [4.6, 55], [2, 59], [0.4, 61]];
+  s.turn(body, (a, z, _r, side) => {
+    const lit = side < -0.55 ? "6" : side < 0.35 ? "7" : side < 0.72 ? "9" : "5";
+    if (z < 9) return side < 0 ? "4" : "3";
+    if (z < 11) return "8";
+    if (z > 55) return side < 0.1 ? "9" : "8"; // the nose cone's cap
+    if (z > 45.2) return side < -0.3 ? "9" : side < 0.4 ? "5" : "8";
+    if (z > 44 || (z > 21 && z < 22)) return side < 0.4 ? "5" : "4"; // rings
+    if (z > 22 && z < 25) return Math.floor(((a + 10) / (2 * Math.PI)) * 16) % 2 ? lit : "3"; // checks
+    if (z < 21 && Math.abs(Math.sin(a * 4)) < 0.09) return side < 0.4 ? "9" : "8"; // plates
+    return lit;
+  });
+  // the window, always round our side
+  for (let y = -4; y <= 4; y += 1) {
+    for (let x = -4; x <= 4; x += 1) {
+      const d = Math.hypot(x, y);
+      if (d < 4.2) s.put(x + 0.5, 9.6, 35 + y, d > 2.9 ? (x + y < 0 ? "5" : "8") : x < 0 && y > 0 ? "9" : d < 1 ? "2" : "3");
+    }
+  }
+  for (let k = 0; k < 4; k += 1) {
+    const a = (k + (diagonal ? 0.5 : 0)) * (Math.PI / 2);
+    for (let r = 8; r <= 17; r += 0.3) {
+      const top = 22 - (r - 8) * 1.25;
+      const low = Math.max(0, 6 - (r - 8) * 0.9);
+      for (let z = low; z <= top; z += 0.3) {
+        const edge = r > 16 || top - z < 1;
+        const dark = Math.sin(a) > 0.1;
+        const ink = edge ? (dark ? "9" : "6") : dark ? "4" : Math.abs(Math.sin(a)) < 0.1 ? "8" : "5";
+        // a fin has a thickness: end on, it is a blade and not a wire
+        for (const w of [-1.4, -0.5, 0.5, 1.4]) {
+          s.put(Math.sin(a) * r + Math.cos(a) * w, Math.cos(a) * r - Math.sin(a) * w, z, w > 1 && !dark ? "4" : ink);
+        }
+      }
+    }
+  }
+  if (fire >= 0) {
+    const long = [19, 23, 17][fire];
+    for (let z = 0; z < long; z += 0.4) {
+      const p = z / long;
+      const wide = (p < 0.25 ? 4 + p * 8 : 6 * (1 - p) ** 0.7) + (Math.floor(z + fire * 2) % 3 === 0 ? 0.8 : 0);
+      for (let x = -wide; x <= wide; x += 0.4) {
+        const q = Math.abs(x) / Math.max(0.5, wide);
+        s.put(x, -2, 3 - z, q + p * 0.7 < 0.75 ? "7" : q + p * 0.7 < 1.05 ? "6" : "9");
+      }
+    }
+  }
+  return trimmed(s.rows(), 70);
+}
+
+/** the tower beside it: a lattice with two arms, seen from `yaw`. Its middle is
+ *  GANTRY_OFF west of the rocket's */
+export const GANTRY_OFF = 1.5;
+function gantry(eighth: number, holding: boolean): { rows: string[]; foot: number } {
+  const s = new Sheet(60, 100, 70);
+  const yaw = (eighth * Math.PI) / 4;
+  // from the tower's own east, south and up to across, near and up
+  const at = (e: number, so: number, z: number): [number, number, number] => [
+    e * Math.cos(yaw) - so * Math.sin(yaw), e * Math.sin(yaw) + so * Math.cos(yaw), z,
+  ];
+  const W = 4;
+  const TALL = 54;
+  const corners: [number, number][] = [[-W, -W], [W, -W], [W, W], [-W, W]];
+  corners.forEach(([e, so], i) => {
+    const [e2, so2] = corners[(i + 1) % 4];
+    const face = at(e, so, 0)[1] + at(e2, so2, 0)[1] > 0;
+    for (const d of [0, 0.7]) s.rod(at(e + d, so, 0), at(e + d, so, TALL), d ? "4" : "5");
+    for (let z = 0; z < TALL; z += 9) {
+      s.rod(at(e, so, z + 9), at(e2, so2, z + 9), face ? "6" : "4");
+      if (face) s.rod(at(e, so, z), at(e2, so2, z + 9), "8");
+      else s.rod(at(e, so, z), at(e2, so2, z + 9), "3");
+    }
+  });
+  // the lift goes up the middle; a lamp on top
+  for (let z = 20; z < 27; z += 0.4) for (let e = -2; e <= 2; e += 0.4) s.put(e, 0, z, z > 25.5 ? "6" : "9");
+  s.rod(at(0, 0, TALL), at(0, 0, TALL + 5), "5");
+  s.put(0, 0, TALL + 6, "7");
+  for (const z of [27, 45]) {
+    const reach = holding ? 13 : 7;
+    for (const so of [-1.4, 1.4]) {
+      s.rod(at(W, so, z), at(W + reach - 4, so, z), "5");
+      s.rod(at(W, so, z + 3), at(W + reach - 4, so, z + 3), "6");
+      for (let e = 0; e < reach - 4; e += 3) s.rod(at(W + e, so, z), at(W + e + 1.5, so, z + 3), "8");
+    }
+  }
+  return trimmed(s.rows(), 70);
+}
+
+/** steam round the pad, `step` of STEAM */
+export const STEAM = 8;
+function steam(step: number): string[] {
+  const g = Array.from({ length: 30 }, () => new Array<string>(76).fill("."));
+  const p = step / (STEAM - 1);
+  for (let i = 0; i < 14; i += 1) {
+    const side = i % 2 ? 1 : -1;
+    const out = (0.25 + ((i * 7) % 10) / 13) * (6 + 28 * Math.sqrt(p));
+    const cx = 38 + side * out;
+    const r = (3 + ((i * 5) % 4)) * (0.5 + p * 0.8);
+    const cy = 28 - r * 0.8 - ((i * 3) % 5) * p * 2.2;
+    for (let y = 0; y < 30; y += 1) {
+      for (let x = 0; x < 76; x += 1) {
+        const dx = x + 0.5 - cx;
+        const dy = y + 0.5 - cy;
+        if (Math.hypot(dx, dy * 1.1) > r) continue;
+        // thinning to a checker, then to nothing
+        const thin = (p - 0.45) * 1.9;
+        if (thin > 0 && ((x * 2 + y * 3 + (x & y & 1)) % 4) / 4 < thin) continue;
+        const lit = dx + dy * 1.6;
+        g[y][x] = lit < -r * 0.5 ? "7" : lit < r * 0.5 ? "6" : lit < r ? "9" : "5";
+      }
+    }
+  }
+  return g.map((r) => r.join(""));
+}
+export const STEAM_FRAMES = Array.from({ length: STEAM }, (_, i) => `steam_${i}`);
+
+/* ---------- the flight ---------- */
+
+const IGNITE = 3.5;
+const CLIMB = 9;
+const AWAY = 3;
+const LAND = 9;
+export const FLIGHT = IGNITE + CLIMB + AWAY + LAND + 3;
+const EVERY = 300;
+const FIRST = 75;
+const TOP = 80;
+
+/** when the flight now under way began: the one somebody asked for, or the one
+ *  on the timetable. The timetable gives way to a guest */
+export function flightFrom(t: number, asked: number | null): number | null {
+  if (asked !== null && t >= asked && t < asked + FLIGHT) return asked;
+  const due = Math.floor((t - FIRST) / EVERY) * EVERY + FIRST;
+  if (t < FIRST || t >= due + FLIGHT) return null;
+  return asked !== null && due < asked + FLIGHT && due > asked - FLIGHT ? null : due;
+}
+
+/** where it is: `up` in world units, whether it burns, what the steam is doing.
+ *  `gone` while it is out of sight */
+export function rocketAt(t: number, asked: number | null): { up: number; fire: boolean; steam: number; gone: boolean } {
+  const from = flightFrom(t, asked);
+  if (from === null) return { up: 0, fire: false, steam: -1, gone: false };
+  const s = t - from;
+  const puff = (age: number, span: number) => (age < 0 || age >= span ? -1 : Math.floor((age / span) * STEAM));
+  if (s < IGNITE) return { up: 0, fire: s > 1.2, steam: puff(s, IGNITE * 2.2), gone: false };
+  const c = s - IGNITE;
+  if (c < CLIMB) return { up: TOP * (c / CLIMB) ** 2.4, fire: true, steam: puff(s, IGNITE * 2.2), gone: false };
+  if (c < CLIMB + AWAY) return { up: TOP, fire: true, steam: -1, gone: true };
+  const l = c - CLIMB - AWAY;
+  if (l < LAND) return { up: TOP * (1 - l / LAND) ** 2.4, fire: true, steam: puff(l - LAND + 2, 5), gone: false };
+  return { up: 0, fire: false, steam: puff(l - LAND + 2, 5), gone: false };
+}
+
+/* ---------- all of it, drawn once ---------- */
+
+const horseRide = CAROUSEL_FRAMES.map((_, i) => carousel(i));
+const ships = [false, true].flatMap((d) => [-1, 0, 1, 2].map((f) => ({ name: `rocket_${d ? "x" : "t"}_${f < 0 ? "i" : f}`, ...rocket(d, f) })));
+const towers = Array.from({ length: 8 }, (_, e) => [true, false].map((h) => ({ name: `gantry_${e}_${h ? "h" : "o"}`, ...gantry(e, h) }))).flat();
+const feet: Record<string, number> = Object.fromEntries([...ships, ...towers].map((s) => [s.name, s.foot]));
+
+/** `lift`: this many drawn pixels of air under its last row */
+export type Seen = { name: string; mirror: number; foot: number; lift?: number };
+const eighthOf = (yaw: number) => ((Math.round(yaw / (Math.PI / 4)) % 8) + 8) % 8;
+export const carouselSeen = (t: number): Seen => {
+  const n = carouselStep(t);
+  return { name: CAROUSEL_FRAMES[n], mirror: 0, foot: horseRide[n].base.foot };
+};
+export const roofSeen = (t: number): Seen => {
+  const n = carouselStep(t);
+  const { base, roof } = horseRide[n];
+  return { name: ROOF_FRAMES[n], mirror: 0, foot: base.foot, lift: base.foot - roof.foot };
+};
+export function rocketSeen(yaw: number, t: number, asked: number | null): Seen {
+  const fire = rocketAt(t, asked).fire ? String(Math.floor(t * 11) % 3) : "i";
+  const name = `rocket_${eighthOf(yaw) % 2 ? "x" : "t"}_${fire}`;
+  return { name, mirror: 0, foot: feet[name] };
+}
+export function gantrySeen(yaw: number, t: number, asked: number | null): Seen {
+  const name = `gantry_${eighthOf(yaw)}_${flightFrom(t, asked) === null ? "h" : "o"}`;
+  return { name, mirror: 0, foot: feet[name] };
+}
+
+/** a rider's place, as the camera at `yaw` finds it */
+export function horseBack(yaw: number, t: number, horse: number): Perch {
+  const s = saddle(t, horse);
+  const across = s.across * PX;
+  const near = s.near * PX;
+  return { x: across * Math.cos(yaw) + near * Math.sin(yaw), z: near * Math.cos(yaw) - across * Math.sin(yaw), up: s.up };
+}
+/** the rocket's window, which is always round our side */
+export const porthole = (yaw: number): Perch => ({ x: Math.sin(yaw) * 9.6 * PX, z: Math.cos(yaw) * 9.6 * PX, up: 32 });
+/** two whole turns: the ride ends where it began */
+export const RIDE_SECONDS = TURN * 2;
+
+export const TURNING_PX: Record<string, string[]> = {
+  ...Object.fromEntries(CAROUSEL_FRAMES.map((n, i) => [n, horseRide[i].base.rows])),
+  ...Object.fromEntries(ROOF_FRAMES.map((n, i) => [n, horseRide[i].roof.rows])),
+  ...Object.fromEntries([...ships, ...towers].map((s) => [s.name, s.rows])),
+  ...Object.fromEntries(STEAM_FRAMES.map((n, i) => [n, steam(i)])),
+};
