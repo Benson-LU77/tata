@@ -14,7 +14,9 @@ import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
 import { approachFocus, approachWalk, FOCUS_VIEW, OVERTURE_MS, MEET_GAP, PHASE_PER_UNIT, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
-import { creaturesFor, poseAt } from "../lib/city/residents";
+import { chaseStep, idleChase } from "../lib/city/chase";
+import type { ChaseState } from "../lib/city/chase";
+import { creaturesFor, poseAt, walkFrame } from "../lib/city/residents";
 import type { Creature, CreatureExtras } from "../lib/city/residents";
 import { CELL } from "../lib/city/plan";
 import { rng } from "../lib/city/layout";
@@ -1015,9 +1017,12 @@ export function City3D({
     if (!h || !canvas) return null;
     const c = h.creatures.find((cc) => cc.key === key);
     if (!c) return null;
-    const p = poseAt(c, stateRef.current.plan, now / 1000);
+    // where they are drawn, not where the bare schedule has them: whoever has
+    // talked to you or run from the dog is on a clock of their own
+    const p = poseAt(c, stateRef.current.plan, now / 1000 + (shiftRef.current.get(key) ?? 0));
+    const off = offsetRef.current.get(key);
     const kindH = SPRITE_WORLD_H[c.kind === "bird" ? "ship" : c.kind] ?? 1;
-    const v = new THREE.Vector3(p.x, p.y + kindH + 0.15, p.z).project(h.camera);
+    const v = new THREE.Vector3(p.x + (off?.x ?? 0), p.y + kindH + 0.15, p.z + (off?.z ?? 0)).project(h.camera);
     if (v.z > 1) return null;
     return {
       x: (v.x * 0.5 + 0.5) * canvas.clientWidth,
@@ -1221,19 +1226,17 @@ export function City3D({
       }
     }
 
-    // the dog chases a cat for a little while every minute
-    const chasing = t % 60 < 8;
-    if (chasing) {
-      const catIdx: number[] = [];
-      h.creatures.forEach((c, i) => {
-        if (c.kind === "cat") catIdx.push(i);
-      });
-      h.creatures.forEach((c, i) => {
-        if (c.kind !== "dog" || catIdx.length === 0) return;
-        const target = h.creatures[catIdx[c.seed % catIdx.length]];
-        // run the cat's own ring, 1.1 s behind — an honest pursuit
-        poses[i] = { ...poseAt(target, pl, t - 1.1 + (shifts.get(target.key) ?? 0)), phase: t * 11 };
-      });
+    // the dog runs after a cat it meets on its own street. Whoever you are
+    // talking to is out of the game
+    const dtChase = Math.max(0, Math.min(0.1, t - chasePrevTRef.current));
+    chasePrevTRef.current = t;
+    const walkers = h.creatures.map((c, i) => ({ c, p: poses[i] })).filter(({ c }) => c.key !== encRef.current?.key);
+    const cats = walkers.filter(({ c }) => c.kind === "cat");
+    for (const dog of walkers) {
+      if (dog.c.kind !== "dog") continue;
+      const chase = chaseStep(chaseRef.current.get(dog.c.key) ?? idleChase, dog, cats, t, dtChase);
+      chaseRef.current.set(dog.c.key, chase.state);
+      for (const [key, gain] of chase.gains) shifts.set(key, (shifts.get(key) ?? 0) + gain);
     }
 
     // the wonder beat overrides you: freeze mid-street, face the lens,
@@ -1498,10 +1501,7 @@ export function City3D({
           if ((c.seed >>> 3) % 100 >= fr) continue;
         }
       }
-      // four beats to a walk: stride, feet together, stride, feet together
-      const step4 = ((Math.floor(p.phase / (Math.PI / 2)) % 4) + 4) % 4;
-      const legs = step4 === 0 ? "a" : step4 === 2 ? "b" : "i";
-      const frame = p.moving ? legs : "i";
+      const frame = walkFrame(c.kind, p.moving, p.phase);
       // wardrobe variety: each resident keeps one of twelve looks for life
       const look2 = c.kind === "person" ? `npc${c.seed % CITIZENS.length}` : c.kind;
       const encScale =
@@ -1518,6 +1518,8 @@ export function City3D({
       ) {
         sname = `${look2}_S_i_blink`;
       }
+      // a sitting cat flicks its tail now and then
+      if (!p.moving && c.kind === "cat" && (t + (c.seed % 5)) % 3.7 < 0.35) sname = `cat_${dir}_f`;
       if (!h.spriteFrames[sname]) sname = `${look2}_${dir}_i`;
       place(
         sname,
@@ -1995,6 +1997,9 @@ export function City3D({
   } | null>(null);
   /* per-creature schedule shifts — the "walk on from here" memory */
   const shiftRef = useRef<Map<string, number>>(new Map());
+  /* each dog's chase, if it is on one, and when we last looked */
+  const chaseRef = useRef<Map<string, ChaseState>>(new Map());
+  const chasePrevTRef = useRef(0);
   /* per-creature position offsets: the ring rarely passes exactly
      through a meeting spot, so after goodbye the walker carries the
      difference and sheds it over ~45s — no visible slide back home */

@@ -8,7 +8,7 @@
 
 import type { CityPlan } from "./plan";
 import { CELL } from "./plan";
-import { PHASE_PER_UNIT } from "./overture";
+import { STRIDE } from "./overture";
 import { rng, hash32 } from "./layout";
 
 export type CreatureKind = "person" | "cat" | "bird" | "dog" | "you";
@@ -25,6 +25,8 @@ export type Creature = {
   seed: number;
   /** anchor: which block (index into plan.blocks) it lives around */
   block: number;
+  /** which way round the block, where that isn't left to the seed */
+  clockwise?: boolean;
 };
 
 export type Pose = {
@@ -37,6 +39,21 @@ export type Pose = {
   /** walk-cycle phase 0..2π */
   phase: number;
 };
+
+/** ground covered by one walk cycle, as drawn. The phase is always distance
+ *  walked over this: a rate of its own is a creature skating */
+const STRIDES: Partial<Record<CreatureKind, number>> = { cat: 0.9, dog: 1.4 };
+export const strideOf = (kind: CreatureKind) => STRIDES[kind] ?? STRIDE;
+const gait = (kind: CreatureKind, walked: number) => (walked * Math.PI * 2) / strideOf(kind);
+
+/** four beats to a walk: stride, feet passing, stride, feet passing. People
+ *  and dogs idle on their feet, so that drawing doubles as the passing one;
+ *  a cat idles sitting down, and used to sit twice in every step */
+export function walkFrame(kind: CreatureKind, moving: boolean, phase: number): "i" | "a" | "b" | "p" {
+  if (!moving) return "i";
+  const beat = ((Math.floor(phase / (Math.PI / 2)) % 4) + 4) % 4;
+  return beat === 0 ? "a" : beat === 2 ? "b" : kind === "cat" ? "p" : "i";
+}
 
 const BLOCK_SPAN_X = 7 * CELL;
 const BLOCK_SPAN_Z = 6 * CELL;
@@ -65,10 +82,31 @@ export function creaturesFor(
   add("cat", cats);
   add("bird", birds);
   add("dog", extras.dogs);
+  // a dog lives on some cat's street and goes round it the same way, or the
+  // two would hardly ever meet: left to their seeds, one city in nine
+  const strays = out.filter((c) => c.kind === "cat");
+  out.filter((c) => c.kind === "dog").forEach((dog, i) => {
+    const cat = strays[i % Math.max(1, strays.length)];
+    if (!cat) return;
+    dog.block = cat.block;
+    dog.clockwise = roundOf(cat).clockwise;
+  });
   // and you — one amber figure, living in the newest month
   out.push({ id, key: "you:0", kind: "you", seed: 0xa11ce, block: plan.blocks.length - 1 });
   return out;
 }
+
+/** the round each one walks: how fast, and which way */
+const PACES: Partial<Record<CreatureKind, [number, number]>> = { cat: [0.9, 0.5], dog: [2.4, 0.6], person: [1, 0.5] };
+function roundOf(c: Creature): { pace: number; clockwise: boolean } {
+  const rand = rng(c.seed);
+  const [slowest, spread] = PACES[c.kind] ?? [1.1, 0];
+  rand(); // the first is where on it they start: see poseAt
+  const pace = slowest + rand() * spread;
+  const clockwise = rand() < 0.5;
+  return { pace, clockwise: c.clockwise ?? clockwise };
+}
+export const paceOf = (c: Creature) => roundOf(c).pace;
 
 /** rectangular street loop around a block, with idle pauses at corners */
 function loopPose(
@@ -138,6 +176,7 @@ export function poseAt(c: Creature, plan: CityPlan, tSec: number): Pose {
   const cx = block.x + BLOCK_SPAN_X / 2;
   const cz = block.z + BLOCK_SPAN_Z / 2;
   const t = tSec + rand() * 500; // phase offset per creature
+  const { pace, clockwise } = roundOf(c);
 
   if (c.kind === "bird") {
     // straight glides across the whole city, wrapping
@@ -157,12 +196,12 @@ export function poseAt(c: Creature, plan: CityPlan, tSec: number): Pose {
       cz,
       BLOCK_SPAN_X / 2 + side,
       BLOCK_SPAN_Z / 2 + side,
-      0.9 + rand() * 0.5,
+      pace,
       0.45,
       t,
-      rand() < 0.5,
+      clockwise,
     );
-    return { ...p, y: 0, phase: t * 6 };
+    return { ...p, y: 0, phase: gait(c.kind, t * pace) };
   }
 
   if (c.kind === "dog") {
@@ -172,12 +211,12 @@ export function poseAt(c: Creature, plan: CityPlan, tSec: number): Pose {
       cz,
       BLOCK_SPAN_X / 2 + MARGIN * 1.4,
       BLOCK_SPAN_Z / 2 + MARGIN * 1.4,
-      2.4 + rand() * 0.6,
+      pace,
       0.08,
       t,
-      rand() < 0.5,
+      clockwise,
     );
-    return { ...p, y: 0, phase: t * 9 };
+    return { ...p, y: 0, phase: gait(c.kind, t * pace) };
   }
 
   if (c.kind === "you") {
@@ -192,20 +231,19 @@ export function poseAt(c: Creature, plan: CityPlan, tSec: number): Pose {
       t,
       true,
     );
-    return { ...p, y: 0, phase: t * 1.1 * PHASE_PER_UNIT };
+    return { ...p, y: 0, phase: gait(c.kind, t * 1.1) };
   }
 
   // a stroll, and the feet keep to it: the phase is the distance walked
-  const speed = 1 + rand() * 0.5;
   const p = loopPose(
     cx,
     cz,
     BLOCK_SPAN_X / 2 + MARGIN,
     BLOCK_SPAN_Z / 2 + MARGIN,
-    speed,
+    pace,
     0.3,
     t,
-    rand() < 0.5,
+    clockwise,
   );
-  return { ...p, y: 0, phase: t * speed * PHASE_PER_UNIT };
+  return { ...p, y: 0, phase: gait(c.kind, t * pace) };
 }

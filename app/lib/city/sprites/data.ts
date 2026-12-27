@@ -7,7 +7,7 @@
  *
  * Naming: <species>_<dir>_<frame>, dir ∈ S (toward camera), E (facing
  * right), N (back) — W is E mirrored in the shader. frame ∈ i (idle),
- * a/b (walk cycle). Every sprite carries a closed 0-outline: that outline,
+ * a/b (walk cycle), p (feet passing — only where i is not a stand). Every sprite carries a closed 0-outline: that outline,
  * not geometry, is what separates the cast from the night. Light always
  * falls from the upper left.
  */
@@ -15,8 +15,9 @@
 import { FIGURE_H } from "./parts";
 
 export const SPRITES: Record<string, string[]> = {
-  /* cat · slate coat, tabby stripes, pale bib and socks. Idle is the sit;
-   * _f is the same sit with the tail flicked up */
+  /* cat · slate coat, tabby stripes, pale bib and socks. Idle is the sit, so
+   * the walk has a passing pose of its own, _p, up on all fours with the paws
+   * together; _f is the sit with the tail flicked up */
   cat_S_i: [
     "..00......00..",
     ".0540....0450.",
@@ -68,6 +69,24 @@ export const SPRITES: Record<string, string[]> = {
     "...0440.0660..",
     "...0660..00...",
   ],
+  cat_S_p: [
+    "..00......00..",
+    ".0540....0450.",
+    ".054400004440.",
+    ".044444444440.",
+    ".084444444430.",
+    ".047044440740.",
+    ".047044440740.",
+    ".044456654430.",
+    "..0345005430..",
+    "...08455430...",
+    "..0844664430..",
+    "..0844554430..",
+    "..0440000440..",
+    "..0440..0440..",
+    "..0660..0660..",
+    "...00....00...",
+  ],
   cat_S_f: [
     "..00......00..",
     ".0540....0450.",
@@ -96,6 +115,23 @@ export const SPRITES: Record<string, string[]> = {
     "0430.03844430...",
     "0440.08444430...",
     ".044008443430...",
+    "..04484434430...",
+    "...0844344440...",
+    "...0843443440...",
+    "...0444434040...",
+    "....066600660...",
+  ],
+  cat_E_f: [
+    "....00...00.....",
+    "....0400040.....",
+    "....04444440....",
+    ".00.044447040...",
+    "04400444470450..",
+    "04300344444550..",
+    "0440.034444400..",
+    "0440.03844430...",
+    ".044008444430...",
+    "..04408443430...",
     "..04484434430...",
     "...0844344440...",
     "...0843443440...",
@@ -133,6 +169,23 @@ export const SPRITES: Record<string, string[]> = {
     ".....0440.0440.....",
     ".....0660.0660.....",
     "......00...00......",
+  ],
+  cat_E_p: [
+    ".00.........00..00.",
+    "0440........040040.",
+    "0430........044444.",
+    "0440........044704.",
+    ".0440......0444705.",
+    "..04400000044444550",
+    "..0444444444344400.",
+    "...08443443444430..",
+    "...0844344344430...",
+    "...034434434430....",
+    "...04400000440.....",
+    "...0440...0440.....",
+    "...0440...0440.....",
+    "...0660...0660.....",
+    "....00.....00......",
   ],
   cat_N_i: [
     "..00......00...",
@@ -184,6 +237,24 @@ export const SPRITES: Record<string, string[]> = {
     ".004440003440.",
     "...0440.0660..",
     "...0660..00...",
+  ],
+  cat_N_p: [
+    "..00......00..",
+    ".0440....0440.",
+    ".044400004430.",
+    ".084444444430.",
+    ".084434434430.",
+    ".084434434430.",
+    ".084444444330.",
+    "..0344444330..",
+    "...08400430...",
+    "..0840440430..",
+    "..0840430430..",
+    "..0840440430..",
+    "..0440000440..",
+    "..0440..0440..",
+    "..0660..0660..",
+    "...00....00...",
   ],
 
   /* dog · pale beagle, dark ears, a dark collar, tail always up */
