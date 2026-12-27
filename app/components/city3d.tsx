@@ -1180,7 +1180,9 @@ export function City3D({
         shiftRef.current.set(you0.key, bestS);
         const p0 = poseAt(you0, pl, t + bestS);
         offsetRef.current.set(you0.key, { x: stop.x - p0.x, z: stop.z - p0.z });
-        poses[yi] = { ...p0, x: stop.x, z: stop.z };
+        // the bare round: the offset just set is added below, with everyone
+        // else's. Adding it here as well threw you a stride aside for a frame
+        poses[yi] = p0;
       }
     }
     const offs = offsetRef.current;
