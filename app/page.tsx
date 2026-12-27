@@ -18,6 +18,7 @@ import type { VaultBridge } from "./lib/bridge/types";
 import { cityCache } from "./lib/drafts";
 import { bestStreakOf, earnedWatts, favourPick, levelFromWatts, levelProgress, orderBonus, skylineCap, streakBonus, streakOf, weekBonus, weekGoal, workOrders } from "./lib/game/watts";
 import { dateAtCell, floorsOf } from "./lib/city/plan";
+import { type Replay, replayScore } from "./lib/city/replay";
 import { setDown, settled, CATALOG, DEMO_STREET, EMPTY_STATE, cachedGameState, dailyOrnaments, demoGameState, canVisit, isMovable, loadGameState, saveGameState } from "./lib/game/shop";
 import { ORNAMENTS_PX, SPRITES } from "./lib/city/sprites/data";
 import type { GameState } from "./lib/game/shop";
@@ -63,6 +64,19 @@ const MAIL_PAL = [...INK.slice(0, 10), "#e0a84f", "#9a6a2a", "#f6d08a"];
    bar (appears after 先讓我逛逛 / a cancelled walk-over / the 90s
    failsafe, as .demo-exit fixed at top calc(96px + safe-area)). */
 const DEMO_EXIT_HIDDEN = false;
+
+/* while the city grows again it is only what you wrote: nobody noted when a
+   thing was bought, and on the newest street they moved house every month */
+const NOTHING_BOUGHT = {
+  extras: { cats: 0, birds: 0, dogs: 0 },
+  decor: {
+    lamps: false, trees: false, fountain: false, harbor: false, viaduct: false, observatory: false,
+    sister: false, comet: false, balloon: false, windmill: false, ferris: false, cinema: false,
+    tram: false, fireworks: false, aurora: false, carousel: false, rocket: false,
+  },
+  ornaments: [],
+  commissions: [],
+};
 
 const ARCH_PINS: Record<string, number> = (() => {
   if (typeof window === "undefined") return {};
@@ -226,7 +240,7 @@ export default function Home() {
   const [dexPick, setDexPick] = useState<string | null>(null);
   const [neighbourPick, setNeighbourPick] = useState<string | null>(null);
   const [replayOn, setReplayOn] = useState(false);
-  const [replayDate, setReplayDate] = useState<string | null>(null);
+  const [replayAt, setReplayAt] = useState<Replay | null>(null);
   const [moveToast, setMoveToast] = useState<string | null>(null);
   const moveToastTimer = useRef<number | undefined>(undefined);
   /** a second word takes the first one's place, and its own full time */
@@ -481,13 +495,20 @@ export default function Home() {
   const cityPlan = useMemo(
     () =>
       planCity(
-        replayDate ? metrics.filter((m) => m.date <= replayDate) : metrics,
+        metrics,
         dayTs,
         ARCH_PINS,
-        // the sample city has no tonight of its own, and nor does a replay
-        looked && !isDemoCity && !replayDate ? today || undefined : undefined,
+        // the sample city has no tonight of its own
+        looked && !isDemoCity ? today || undefined : undefined,
       ),
-    [metrics, dayTs, replayDate, looked, isDemoCity, today],
+    [metrics, dayTs, looked, isDemoCity, today],
+  );
+  // a replay lays the ground a month at a time; the towers on it go up by the
+  // day, which costs nothing, where a new plan is the whole city built over
+  const replayMonth = replayAt && !replayAt.whole ? replayAt.date.slice(0, 7) : null;
+  const shownPlan = useMemo(
+    () => (replayMonth ? planCity(metrics.filter((m) => m.date.slice(0, 7) <= replayMonth), dayTs, ARCH_PINS) : cityPlan),
+    [replayMonth, metrics, dayTs, cityPlan],
   );
   useEffect(() => {
     const pins = ARCH_PINS;
@@ -1575,36 +1596,29 @@ export default function Home() {
   /* the year rings: replay the city from its first page to tonight */
   useEffect(() => {
     if (!replayOn || metrics.length === 0 || !today) return;
-    const days = [...new Set(metrics.map((m) => m.date))].sort();
-    const startT = new Date(days[0] + "T00:00:00Z").getTime();
-    const endT = new Date(today + "T00:00:00Z").getTime();
-    const total = Math.max(1, Math.round((endT - startT) / 86400000));
-    const stepDays = Math.max(1, Math.ceil(total / 140));
-    const pad2 = (n: number) => String(n).padStart(2, "0");
-    const fmt = (t2: number) => {
-      const d = new Date(t2);
-      return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
-    };
-    // a young city has few days to show: each one stays up longer, so the
-    // whole of it lasts some eight seconds, but never a second and a half a day
-    const beat = Math.min(1500, Math.max(130, 8000 / Math.ceil(total / stepDays)));
-    let cur = startT;
-    const kick = window.setTimeout(() => setReplayDate(fmt(startT)), 0);
-    const id = window.setInterval(() => {
-      cur += stepDays * 86400000;
-      if (cur >= endT) {
+    const { beats, whole, end } = replayScore(metrics.map((m) => m.date));
+    const roof = cityPlan.lots.reduce((most, l) => Math.max(most, Math.min(l.floors, levelCap)), 1);
+    const t0 = performance.now();
+    let at = -1;
+    let id = 0;
+    const tick = () => {
+      const now = performance.now() - t0;
+      if (now >= end) {
         setReplayOn(false);
-        setReplayDate(null);
         return;
       }
-      setReplayDate(fmt(cur));
-    }, beat);
-    return () => {
-      window.clearTimeout(kick);
-      window.clearInterval(id);
-      setReplayDate(null);
+      // a slow moment is caught up with, not added on
+      while (at + 1 < beats.length && beats[at + 1].at <= now) at += 1;
+      setReplayAt(now >= whole ? { date: today, whole: true, roof } : { date: beats[at].date, whole: false, roof });
+      const next = beats[at + 1]?.at ?? (now < whole ? whole : end);
+      id = window.setTimeout(tick, Math.max(0, next - now));
     };
-  }, [replayOn, metrics, today]);
+    id = window.setTimeout(tick, 0);
+    return () => {
+      window.clearTimeout(id);
+      setReplayAt(null);
+    };
+  }, [replayOn, metrics, today, cityPlan, levelCap]);
 
   /** how long each page is — the archive says so beside its date */
   const wordsByFile = useMemo(() => new Map(metrics.map((m) => [m.file, m.words])), [metrics]);
@@ -1840,6 +1854,7 @@ export default function Home() {
     clearEncounterTimers();
     setEncounterKey(null);
     setBubble(null);
+    setReplayOn(false);
     writeOpenRef.current = true;
     setWriteOpen(true);
     setUiVisible(true);
@@ -2202,6 +2217,8 @@ export default function Home() {
           encStageRef.current = null;
           setBubble(null);
           setEncounterKey(null);
+        } else if (replayOn) {
+          setReplayOn(false);
         } else if (searchOpen) {
           setSearchOpen(false);
           setQuery("");
@@ -2251,7 +2268,7 @@ export default function Home() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closeWrite, dexOpen, hum, jumpMonth, mirrorOpen, openWrite, registerActivity, searchOpen, settingsOpen, shopOpen, encounterKey, clearEncounterTimers]);
+  }, [closeWrite, dexOpen, hum, jumpMonth, mirrorOpen, openWrite, registerActivity, replayOn, searchOpen, settingsOpen, shopOpen, encounterKey, clearEncounterTimers]);
 
   /* ---------- render ---------- */
 
@@ -2277,12 +2294,12 @@ export default function Home() {
       <div className="city-field">
         {gl3d ? (
           <City3D
-            plan={cityPlan}
+            plan={shownPlan}
             focus={focusFile}
             matches={matches}
             intro={intro}
-            extras={extras}
-            decor={decor}
+            extras={replayMonth ? NOTHING_BOUGHT.extras : extras}
+            decor={replayMonth ? NOTHING_BOUGHT.decor : decor}
             skin={game.skin}
             weather={effectiveWeather}
             writeMode={writeOpen}
@@ -2291,11 +2308,12 @@ export default function Home() {
             ceremony={ceremony}
             levelCap={levelCap}
             level={level}
-            streak={bestStreak}
-            commissions={works}
+            streak={replayMonth ? 0 : bestStreak}
+            commissions={replayMonth ? NOTHING_BOUGHT.commissions : works}
             placements={placements}
-            billboard={Boolean(game.billboard)}
-            quest={questMark}
+            billboard={!replayMonth && Boolean(game.billboard)}
+            quest={replayAt ? null : questMark}
+            replay={replayAt}
             onBillboardTap={() => {
               const b = game.billboard;
               if (!b) return;
@@ -2345,7 +2363,7 @@ export default function Home() {
             overtureGo={introDone}
             overtureFocus={!demoRoam}
             wonder={tourWonder}
-            ornaments={ornaments}
+            ornaments={replayMonth ? NOTHING_BOUGHT.ornaments : ornaments}
             onEncounterMeet={onEncounterMeet}
             look={game.look}
             emote={emote}
@@ -2396,12 +2414,12 @@ export default function Home() {
             </button>
           </div>
         )}
-        {replayOn && replayDate && (
+        {replayOn && replayAt && (
           <div className="move-banner" role="status">
             <span>
               {t("rings.watching")}
               <br />
-              {replayDate}
+              {replayAt.date.replace(/-00$/, "")}
             </span>
             <button
               type="button"
@@ -3052,17 +3070,24 @@ export default function Home() {
           >
             {t("registry.mirror")}
           </button>
-          <button
-            type="button"
-            className="dex-mirror"
-            onClick={() => {
-              setDexOpen(false);
-              hum().click();
-              setReplayOn(true);
-            }}
-          >
-            {t("registry.rings")}
-          </button>
+          {metrics.length > 0 && (
+            <button
+              type="button"
+              className="dex-mirror"
+              onClick={() => {
+                setDexOpen(false);
+                hum().click();
+                clearEncounterTimers();
+                setEncounterKey(null);
+                setBubble(null);
+                setTouchPick(null);
+                setMoveMode(null);
+                setReplayOn(true);
+              }}
+            >
+              {t("registry.rings")}
+            </button>
+          )}
         </div>
         <div className="dex-items">
           {dex.some((d) => d.n === 0) && <p className="dex-ask">{t("registry.ask")}</p>}

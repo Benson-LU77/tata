@@ -37,6 +37,7 @@ import type { ChaseState } from "../lib/city/chase";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
 import type { Creature, CreatureExtras } from "../lib/city/residents";
 import { CELL } from "../lib/city/plan";
+import { type Cam, type Replay, arrived, frameOn, glide, stands } from "../lib/city/replay";
 import { rng } from "../lib/city/layout";
 
 /**
@@ -1097,6 +1098,7 @@ export function City3D({
   onEncounterMeet,
   look,
   emote,
+  replay = null,
   onFail,
 }: {
   plan: CityPlan;
@@ -1163,6 +1165,9 @@ export function City3D({
   look: YouLook;
   /** a small thought above someone's head, until the given ms timestamp */
   emote: { key: string; icon: string; until: number } | null;
+  /** the city is growing again from its first page: how far it has got. The
+   *  plan then ends with the month being built */
+  replay?: Replay | null;
   onFail: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1210,6 +1215,9 @@ export function City3D({
   const ceremonySeenRef = useRef(0);
   /** the building waits for the book to be out of the way before it rises */
   const riseHoldRef = useRef<{ file: string; until: number; pace: number } | null>(null);
+  /** the replay's own camera. Yours stays where you left it, to come back to */
+  const replayCamRef = useRef<Cam | null>(null);
+  const replayedRef = useRef(false);
   const homedRef = useRef(false);
   /** out for the evening: at the pictures, on the tram, watching the sky */
   const outingRef = useRef<Outing | null>(null);
@@ -1238,16 +1246,16 @@ export function City3D({
       (c) => new THREE.Color(c),
     ),
   );
-  const stateRef = useRef({ plan, focus, matches, weather, levelCap, writeMode, emote, quest });
+  const stateRef = useRef({ plan, focus, matches, weather, levelCap, writeMode, emote, quest, replay });
   const onMeetRef = useRef(onEncounterMeet);
   useEffect(() => {
     onMeetRef.current = onEncounterMeet;
   }, [onEncounterMeet]);
 
   useEffect(() => {
-    stateRef.current = { plan, focus, matches, weather, levelCap, writeMode, emote, quest };
+    stateRef.current = { plan, focus, matches, weather, levelCap, writeMode, emote, quest, replay };
     loopRef.current?.();
-  }, [plan, focus, matches, weather, levelCap, writeMode, emote]);
+  }, [plan, focus, matches, weather, levelCap, writeMode, emote, replay]);
   const loopRef = useRef<(() => void) | null>(null);
 
   /* ---------- frame ---------- */
@@ -1277,7 +1285,7 @@ export function City3D({
     const h = hRef.current;
     if (!h || !h.mesh) return false;
     if (!buildingsDirtyRef.current) return false; // still city: skip 3000 matrices
-    const { focus: fc, matches: mt } = stateRef.current;
+    const { focus: fc, matches: mt, replay: rp } = stateRef.current;
     const held = heldRef.current;
     let animating = false;
 
@@ -1288,15 +1296,25 @@ export function City3D({
     }
 
     // growth easing clock
-    const gdt = Math.min(600, now - growLastRef.current);
+    // a replay has a month to put up in the time a page usually takes, and the
+    // first frame after a rest must not count the rest
+    const gdt = Math.min(rp ? 50 : 600, now - growLastRef.current);
     growLastRef.current = now;
-    const gk = 1 - Math.exp(-gdt / 900);
+    const gk = 1 - Math.exp(-gdt / (rp ? 300 : 900));
 
     const m = new THREE.Matrix4();
     const tintAttr = h.mesh.geometry.getAttribute("aTint") as THREE.InstancedBufferAttribute;
     const n = h.boxesPerInstance.length;
     for (let i = 0; i < n; i += 1) {
       const { lot, box } = h.boxesPerInstance[i];
+      if (rp && !rp.whole && lot.date && !stands(lot.date, rp.date)) {
+        // not written yet: the plot is bare
+        growRef.current.set(lot.file, 0);
+        m.makeScale(0, 0, 0);
+        m.setPosition(box.x, 0, box.z);
+        h.mesh.setMatrixAt(i, m);
+        continue;
+      }
       const start = 0.1 + (((lot.seed >>> 12) % 100) / 100) * 0.6;
       const riseT = Math.min(1, Math.max(0, (introP - start) / 0.3));
       let rise = 1 - (1 - riseT) ** 3;
@@ -2425,13 +2443,33 @@ export function City3D({
         }
         animating = true;
       }
-      const zooming = Math.abs(viewRef.current - viewBefore) > 1e-4;
-      // writing is a close-up of one building, never a city-wide letterbox
-      const view = writing ? WRITE_VIEW : viewRef.current;
       const aspect = dw / dh;
+      // the city growing again: a month at a time, then all of it, and home
+      const { replay: rp, plan: grown } = stateRef.current;
+      let shot = writing || grown.blocks.length === 0 ? null : replayCamRef.current;
+      let zooming = Math.abs(viewRef.current - viewBefore) > 1e-4;
+      if (shot || (rp && !writing && grown.blocks.length > 0)) {
+        const to = rp
+          ? frameOn(rp.whole ? grown.blocks : grown.blocks.slice(-1), yawRef.current, aspect, ELEVATION, (rp.roof + 2) * FLOOR_H)
+          : { x: centerRef.current.x + panRef.current.x, z: centerRef.current.z + panRef.current.z, view: viewRef.current };
+        // it opens on the first month's bare ground and steps back from there:
+        // the street you were on is years off, with only the dark in between
+        shot ??= { ...to, view: h.camera.top - h.camera.bottom, vx: 0, vz: 0, vv: 0 };
+        // laying out a month takes a moment, and the camera waits for it
+        const next = glide(shot, to, Math.min(dt, 100), !rp || rp.whole ? 3 : 5);
+        const there = prefersReducedMotion() || arrived(next, to);
+        zooming = Math.abs(next.view - shot.view) > 1e-4;
+        shot = there ? (rp ? { ...to, vx: 0, vz: 0, vv: 0 } : null) : next;
+        if (!there) animating = true;
+      }
+      replayCamRef.current = shot;
+      // writing is a close-up of one building, never a city-wide letterbox
+      const view = writing ? WRITE_VIEW : (shot?.view ?? viewRef.current);
       // a scripted zoom is drawn once, at the finer end's density, and the
       // lens does the moving; a free zoom redraws, as before
-      const span = overTw
+      const span = shot
+        ? null
+        : overTw
         ? { near: Math.min(overTw.from, overTw.to), far: Math.max(overTw.from, overTw.to) }
         : overtureHoldRef.current
           ? { near: overtureNearRef.current, far: SWEEP_VIEW }
@@ -2478,6 +2516,10 @@ export function City3D({
           cz = cz + (mid.z - cz) * encC.blend;
           animating = true;
         }
+      }
+      if (shot) {
+        cx = shot.x;
+        cz = shot.z;
       }
       // constant range: with far = 900 even a decade of months fits the
       // frustum (float32 world coords stay honest well past 500 units)
@@ -3657,6 +3699,13 @@ export function City3D({
     const was = h.creatures.find((c) => c.kind === "you");
     for (const c of creatures) {
       if (c.kind !== "you" || !setOffRef.current) continue;
+      if (stateRef.current.replay?.whole === false) {
+        // the street you were on is not there yet: you are out walking
+        c.stand = undefined;
+        outingRef.current = null;
+        alongRef.current = false;
+        continue;
+      }
       // the city was rebuilt while you were on your way, or after. An evening
       // out stands on this spot: without it you never got off the rocket
       c.stand = was ? was.stand : undefined;
@@ -3763,6 +3812,15 @@ export function City3D({
     buildingsDirtyRef.current = true;
     loop();
   }, [plan, focus, matches, intro, levelCap, extras, decor, skin, streak, loop]);
+
+  /* another page goes up, or the replay is over and everything simply stands */
+  useEffect(() => {
+    if (!replay && !replayedRef.current) return;
+    if (!replay) growRef.current.clear();
+    replayedRef.current = Boolean(replay);
+    buildingsDirtyRef.current = true;
+    loop();
+  }, [replay, loop]);
 
   /* month navigation from the dock */
   useEffect(() => {
@@ -4161,6 +4219,7 @@ export function City3D({
   }, []);
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (stateRef.current.replay) return; // it is being shown to you: nothing here to tap or drag
     if (event.isPrimary) {
       // the first finger down: whatever an earlier touch left behind is stale
       pointersRef.current.clear();
@@ -4213,6 +4272,7 @@ export function City3D({
 
   const onPointerMove = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
+      if (stateRef.current.replay) return;
       const tracked = pointersRef.current.get(event.pointerId);
       if (tracked) {
         tracked.x = event.clientX;
@@ -4423,6 +4483,7 @@ export function City3D({
   /** pan in camera-relative screen axes → world */
   const panBy = useCallback(
     (dxScreen: number, dzScreen: number) => {
+      if (stateRef.current.replay) return;
       panTargetRef.current = null;
       alongRef.current = false;
       visitRef.current = null;
@@ -4441,6 +4502,7 @@ export function City3D({
 
   const onWheel = useCallback(
     (event: React.WheelEvent<HTMLCanvasElement>) => {
+      if (stateRef.current.replay) return;
       // horizontal scroll pans; vertical zooms (pinch on trackpads too)
       if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
         panBy(event.deltaX * 1.4, 0);
