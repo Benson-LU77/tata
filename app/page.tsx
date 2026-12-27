@@ -21,7 +21,7 @@ import { dateAtCell, floorsOf } from "./lib/city/plan";
 import { CATALOG, DEMO_STREET, EMPTY_STATE, cachedGameState, dailyOrnaments, demoGameState, isMovable, loadGameState, saveGameState } from "./lib/game/shop";
 import { ORNAMENTS_PX, SPRITES } from "./lib/city/sprites/data";
 import type { GameState } from "./lib/game/shop";
-import { greet, tierOf, nameOf, lineFor, lineId, markSaid, tierName, errandId, errandSaid, errandMark, type Tier, type Topic } from "./lib/game/bonds";
+import { daysBetween, greet, tierOf, nameOf, lineFor, lineId, markSaid, tierName, errandId, errandSaid, errandMark, type Tier, type Topic } from "./lib/game/bonds";
 import type { CreatureKind } from "./lib/city/residents";
 import { creaturesFor } from "./lib/city/residents";
 import { hash32 } from "./lib/city/layout";
@@ -214,6 +214,7 @@ export default function Home() {
      which replies are spent, and whose meeting this is */
   const encTopicRef = useRef<Topic | undefined>(undefined);
   const encTierRef = useRef<Tier>(0);
+  const encWroteRef = useRef(false);
   const encRoundRef = useRef(1);
   const encUsedRef = useRef<ReplyDef[]>([]);
   const encKeyRef = useRef<string | null>(null);
@@ -739,7 +740,7 @@ export default function Home() {
       // answered once, with words neither of you has used tonight
       const followups =
         encRoundRef.current < 2
-          ? repliesFor(encTopicRef.current, encTierRef.current, Math.random(), encUsedRef.current)
+          ? repliesFor(encTopicRef.current, encTierRef.current, Math.random(), encUsedRef.current, encWroteRef.current)
           : [];
       if (followups.length > 0) {
         encRoundRef.current += 1;
@@ -839,9 +840,9 @@ export default function Home() {
       const tierBefore = tierOf(had);
       const tierAfter = tierOf(nextBonds[hit.key]);
       const name = nameOf(kind, hit.seed);
-      const sinceGreet = had
-        ? Math.round((now - new Date(had.last + "T00:00:00").getTime()) / 86400000)
-        : 0;
+      const sinceGreet = had ? daysBetween(had.last, today) : 0;
+      const wroteTonight = metrics.some((m) => m.date === today);
+      encWroteRef.current = wroteTonight;
       const quest = questRef.current;
       const isGiver = quest !== null && hit.key === quest.key;
       // the favour is an event, not a script: the ask lands once, the thanks
@@ -868,22 +869,20 @@ export default function Home() {
           weather: effectiveWeather === "none" ? "base" : effectiveWeather,
           firstMeet: !had,
           profession: kind === "person" ? professionOf(hit.seed) : undefined,
-          wroteTonight: metrics.some((m) => m.date === today),
+          wroteTonight,
           streak: streakOf(metrics, today),
           totalNotes: metrics.length,
-          daysSinceGreet: Math.max(0, sinceGreet),
+          daysSinceGreet: sinceGreet,
           name: game.name || undefined,
           echo: weekEchoRef.current ?? undefined,
           bench: game.owned.includes("bench"),
+          dog: game.owned.includes("dog") && !(game.stashed ?? []).includes("dog"),
           said: game.talk?.said,
           today,
           lastReply: (() => {
             const r = game.talk?.replies[hit.key];
             if (!r) return undefined;
-            const days = Math.round(
-              (new Date(today + "T00:00:00").getTime() - new Date(r.at + "T00:00:00").getTime()) / 86400000,
-            );
-            return { id: r.id, topic: r.topic, daysAgo: Math.max(0, days) };
+            return { id: r.id, topic: r.topic, daysAgo: daysBetween(r.at, today) };
           })(),
         },
         Math.random(),
@@ -947,7 +946,7 @@ export default function Home() {
           const shuffled = [...bespoke].sort(() => Math.random() - 0.5).slice(0, 2);
           choices = replyChoices(shuffled);
         } else {
-          const pool = repliesFor(spoken.topic, tierAfter, Math.random());
+          const pool = repliesFor(spoken.topic, tierAfter, Math.random(), [], wroteTonight);
           choices = replyChoices([...bespoke, ...pool].slice(0, 2));
         }
       }

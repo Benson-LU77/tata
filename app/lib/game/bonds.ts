@@ -49,6 +49,13 @@ export function tierName(tier: Tier, lang: "en" | "zh" = "en"): string {
   return lang === "zh" ? TIER_NAMES_ZH[tier] : TIER_NAMES[tier];
 }
 
+/** whole calendar days from one YYYY-MM-DD to another, never negative. Dates
+ *  only: measured from the clock, every afternoon counted as a day more */
+export function daysBetween(from: string, to: string): number {
+  const days = (Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000;
+  return Math.max(0, Math.round(days) || 0);
+}
+
 /** greet once; same-day repeats change nothing but the conversation */
 export function greet(bonds: Bonds, key: string, today: string): Bonds {
   const prev = bonds[key];
@@ -243,6 +250,8 @@ export type LineCtx = {
   echo?: string;
   /** the bench exists now — the city's oldest joke came true */
   bench?: boolean;
+  /** a dog lives here — nobody tells you news of one that doesn't */
+  dog?: boolean;
   /** line id → date last spoken (cooldowns and milestones) */
   said?: Record<string, string>;
   /** today, YYYY-MM-DD — anchors the cooldown window */
@@ -310,6 +319,9 @@ export type SpokenLine = {
   answers?: AnswerDef[];
 };
 
+/** how often a neighbour picks up last time's thread, when there is one */
+const CALLBACK_SHARE = 1 / 3;
+
 export function lineFor(ctx: LineCtx, roll: number, lang: "en" | "zh" = "en"): SpokenLine {
   const table =
     ctx.kind === "cat"
@@ -338,20 +350,24 @@ export function lineFor(ctx: LineCtx, roll: number, lang: "en" | "zh" = "en"): S
     text: fill(lang === "zh" ? l.zh : l.en, ctx),
     topic: l.topic,
     id: lineId(l.en),
-    callback: l.afterReply !== undefined || CALLBACK_LINES.includes(l),
+    callback: isCallback(l),
     answers: ANSWERS[l.en],
   });
-  // a memory outranks everything: if they can call back to your last
-  // real reply, they do — the callback is consumed after it's spoken
-  const callbacks = eligible.filter((l) => l.afterReply !== undefined || CALLBACK_LINES.includes(l));
-  const pool = callbacks.length > 0 ? callbacks : eligible;
+  const saidLately = (l: LineDef) => {
+    const saidOn = ctx.said?.[lineId(l.en)];
+    return saidOn !== undefined && saidOn >= cool;
+  };
+  // a memory is a treat: some evenings they pick up your last real reply,
+  // and never with words used this week. Answering always leaves a new
+  // thread, so when this came first every time it was all they ever said
+  const isCallback = (l: LineDef) => l.afterReply !== undefined || CALLBACK_LINES.includes(l);
+  const callbacks = eligible.filter((l) => isCallback(l) && !saidLately(l));
+  const others = eligible.filter((l) => !isCallback(l));
+  const recalls = callbacks.length > 0 && (hash32(`recall:${roll}`) >>> 0) / 4294967296 < CALLBACK_SHARE;
+  const pool = recalls ? callbacks : others.length > 0 ? others : eligible;
   // weighted pick: situational lines outweigh small talk, and anything
   // said in the last 7 days cools to a whisper of its weight
-  const w = (l: LineDef) => {
-    const base = l.weight ?? (l.when ? 3 : 1);
-    const saidOn = ctx.said?.[lineId(l.en)];
-    return saidOn !== undefined && saidOn >= cool ? base * 0.15 : base;
-  };
+  const w = (l: LineDef) => (l.weight ?? (l.when ? 3 : 1)) * (saidLately(l) ? 0.15 : 1);
   const total = pool.reduce((s2, l) => s2 + w(l), 0);
   let at = (Math.abs(roll * 7919) % 1) * total;
   for (const l of pool) {

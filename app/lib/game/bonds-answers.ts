@@ -92,11 +92,11 @@ export const ANSWERS: Record<string, AnswerDef[]> = {
     { reply: { en: "Good streets.", zh: "乖街。" },
       closers: [{ en: "Don't praise them too loud. They'll rearrange out of pride.", zh: "別誇太大聲，它們會驕傲到重新排隊。" }] },
   ],
-  "Last time we talked about your pages. I checked — the window stayed lit.": [
-    { reply: { en: "You checked?", zh: "你還特地看了？" },
+  "Last time we talked about your pages. I went back for another look at your window.": [
+    { reply: { en: "You went to look?", zh: "你還特地看了？" },
       closers: [{ en: "Passed by. Twice. Fine — three times.", zh: "路過而已。兩次。……好啦，三次。" }] },
-    { reply: { en: "It stays lit most nights now.", zh: "現在大多數晚上都亮著。" },
-      closers: [{ en: "I know. The street counts on it now.", zh: "我知道。這條街現在指望著它了。" }] },
+    { reply: { en: "It hasn't been lit every night lately.", zh: "最近也不是每晚都亮啦。" },
+      closers: [{ en: "That's all right. The whole street remembers the nights it was.", zh: "沒關係。有亮的那幾晚，整條街都記得。" }] },
   ],
   "You said writing was hard. I've been rooting for you since. Quietly.": [
     { reply: { en: "Still hard. Still writing.", zh: "還是難，還在寫。" },
@@ -234,9 +234,9 @@ export const ANSWERS: Record<string, AnswerDef[]> = {
   ],
 
   /* ---------------- the week's echo ---------------- */
-  "Your lamp stayed on late a few nights back. A page worth staying up for, I hope.": [
+  "Saw your window lit this week. A page you were enjoying, I hope.": [
     { reply: { en: "It was, actually.", zh: "還真的是。" },
-      closers: [{ en: "Thought so. Late light has a different colour when it's worth it.", zh: "我就知道。值得的晚燈，顏色不一樣。" }] },
+      closers: [{ en: "Thought so. The light's a different colour when it's going well.", zh: "我就知道。寫得開心的燈，顏色不一樣。" }] },
     { reply: { en: "Just couldn't stop.", zh: "只是停不下來。" },
       closers: [{ en: "Best reason there is. The lamp was honoured to assist.", zh: "最好的理由。那盞燈與有榮焉。" }] },
   ],
@@ -288,7 +288,7 @@ export const ANSWERS: Record<string, AnswerDef[]> = {
     { reply: { en: "Slow dancer.", zh: "舞步真慢。" },
       closers: [{ en: "The best ones are. It's had practice since before streets.", zh: "厲害的都慢。它在街出現之前就開始練了。" }] },
     { reply: { en: "You keep precise company.", zh: "你交的朋友都很精準。" },
-      closers: [{ en: "Planets never cancel plans. Low drama, long orbits.", zh: "行星從不放鳥。低戲劇性，長軌道。" }] },
+      closers: [{ en: "Planets never cancel plans. Low drama, long orbits.", zh: "行星從來不放人鴿子。話不多，就是繞比較遠。" }] },
   ],
   "The oven's cold. The smell stays anyway.": [
     { reply: { en: "What did it used to bake?", zh: "它以前烤什麼？" },
@@ -358,7 +358,7 @@ export const ANSWERS: Record<string, AnswerDef[]> = {
     { reply: { en: "Hold it a little longer, then.", zh: "那就再多留一下吧。" },
       closers: [{ en: "Done. The timetable can file a complaint.", zh: "好。時刻表有意見可以去申訴。" }] },
   ],
-  "23:40 arrival. Right on your average. It's a good average.": [
+  "About your usual time. I worked out the average.": [
     { reply: { en: "I have an average now?", zh: "我居然有平均值了？" },
       closers: [{ en: "Everyone does. Yours is the one I round kindly.", zh: "每個人都有。只有你的，我會善意地四捨五入。" }] },
     { reply: { en: "Averages are made to break.", zh: "平均值就是拿來打破的。" },
@@ -458,7 +458,7 @@ export const ANSWERS: Record<string, AnswerDef[]> = {
     { reply: { en: "What's the view from here?", zh: "從這裡看出去是什麼樣？" },
       closers: [{ en: "One lit window and someone walking home. Route highlight.", zh: "一扇亮著的窗，一個走回家的人。整條路線的高光。" }] },
   ],
-  "Shortcut through month three's alley. Don't tell the stationmaster.": [
+  "Shortcut through the alley back there. Don't tell the stationmaster.": [
     { reply: { en: "Your secret's safe.", zh: "幫你保密。" },
       closers: [{ en: "Knew I liked you. It shaves four minutes and one boring corner.", zh: "就知道我沒看錯人。省四分鐘，還躲掉一個無聊的轉角。" }] },
     { reply: { en: "Show me sometime?", zh: "哪天帶我走一次？" },
@@ -647,7 +647,7 @@ export const ANSWERS: Record<string, AnswerDef[]> = {
       closers: [{ en: "Mm. Someone noticed. Worth the ladder.", zh: "嗯。有人注意到，爬梯子就值了。" }] },
   ],
   "Wind tonight. Lamps held.": [
-    { reply: { en: "They're tougher than they look.", zh: "它們比看起來耐操。" },
+    { reply: { en: "They're tougher than they look.", zh: "它們比看起來能撐。" },
       closers: [{ en: "Like most quiet things.", zh: "安靜的東西多半這樣。" }] },
     { reply: { en: "You waited out the wind?", zh: "你在風裡守著？" },
       closers: [{ en: "Where else. Wind passes. Lamps stay. I side with lamps.", zh: "不然去哪。風會過去，燈會留下。我站燈這邊。" }] },
@@ -968,7 +968,7 @@ export const ANSWERS: Record<string, AnswerDef[]> = {
     { reply: { en: "That's me.", zh: "就是我。" },
       closers: [{ en: "Thought so. The colour's hard to miss. Good hard.", zh: "我就說。這顏色很難忽略——是好的那種難。" }] },
     { reply: { en: "Word gets around.", zh: "消息傳真快。" },
-      closers: [{ en: "Small street, bright colour. The math does itself.", zh: "街小，顏色亮。數學自己就算完了。" }] },
+      closers: [{ en: "Small street, bright colour. The math does itself.", zh: "街就這麼小，你顏色又這麼亮，不知道才奇怪。" }] },
   ],
   "Quiet tonight.": [
     { reply: { en: "I like it this way.", zh: "我喜歡這樣。" },
@@ -1116,11 +1116,11 @@ export const ANSWERS: Record<string, AnswerDef[]> = {
     { reply: { en: "Wrote it just before midnight.", zh: "午夜前剛寫完的。" },
       closers: [{ en: "It landed well. The street shifted over to make room.", zh: "它落得很穩。整條街挪了挪，替它騰位子。" }] },
   ],
-  "The dog chased Mochi again. Nobody won.": [
+  "The dog went after the cat again. Same as ever: nobody won.": [
     { reply: { en: "Nobody ever wins.", zh: "從來就沒人贏過。" },
       closers: [{ en: "That's why they keep playing. Undefeated, both of them.", zh: "所以牠們才一直玩。兩位都保持不敗。" }] },
-    { reply: { en: "My money's on Mochi.", zh: "我賭 Mochi。" },
-      closers: [{ en: "Everyone's is. The dog bets on Mochi too.", zh: "大家都賭牠。連狗自己都賭 Mochi。" }] },
+    { reply: { en: "My money's on the cat.", zh: "我賭貓。" },
+      closers: [{ en: "Everyone's is. Even the dog's.", zh: "大家都賭貓。連狗自己都是。" }] },
   ],
   "You smell like rain and ink.": [
     { reply: { en: "Occupational scent.", zh: "職業香水。" },
@@ -1204,7 +1204,7 @@ export const ANSWERS: Record<string, AnswerDef[]> = {
     { reply: { en: "It has good aim.", zh: "它瞄得真準。" },
       closers: [{ en: "Years of practice. You're its favourite target.", zh: "練了好幾年。你是它最喜歡的目標。" }] },
     { reply: { en: "First? Who else is out?", zh: "「先」？還有誰在外面？" },
-      closers: [{ en: "The cat. It got found second. It's sulking about it.", zh: "那隻貓。它第二個被找到，正在鬧脾氣。" }] },
+      closers: [{ en: "The cat. It got found second. It's sulking about it.", zh: "那隻貓。牠第二個才被照到，還在生悶氣。" }] },
   ],
   "I kept a seat warm. Metaphorically. There's no seat.": [
     { reply: { en: "Warmest nothing in town.", zh: "全城最溫暖的「沒有」。" },
@@ -1545,8 +1545,8 @@ export const ANSWERS: Record<string, AnswerDef[]> = {
   "Still up? Me too. Obviously.": [
     { reply: { en: "Obviously.", zh: "廢話。" },
       closers: [{ en: "The night keeps good company awake. Its one talent.", zh: "夜晚會讓好的同伴一起醒著。這是它唯一的才藝。" }] },
-    { reply: { en: "Sleep lost the argument.", zh: "睡眠辯輸了。" },
-      closers: [{ en: "It always does around here. Weak debater.", zh: "在這裡它每次都輸。辯才不行。" }] },
+    { reply: { en: "Sleep lost the argument.", zh: "睡意吵不贏我。" },
+      closers: [{ en: "It always does around here. Weak debater.", zh: "在這裡它每次都輸。嘴巴太笨。" }] },
   ],
   "The small hours are the honest ones.": [
     { reply: { en: "That's why I like them.", zh: "所以我喜歡這個時段。" },

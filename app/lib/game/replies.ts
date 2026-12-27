@@ -17,6 +17,8 @@ export type ReplyDef = {
   topics?: Topic[];
   /** minimum bond tier — the warmth you have earned */
   tier?: Tier;
+  /** only true on a night you wrote (true) or haven't (false) */
+  wrote?: boolean;
   reply: { en: string; zh: string };
   /** how they answer YOUR words, not the void — a closer tagged with a
    *  profession only leaves that person's mouth */
@@ -86,6 +88,7 @@ export const REPLIES: ReplyDef[] = [
   /* ---------------- writing — pages, streaks, windows ----------- */
   {
     topics: ["writing"],
+    wrote: true,
     reply: { en: "I wrote a little.", zh: "我寫了一點。" },
     closers: [
       { profession: "poet", en: "'A little' is the professional dose. More would be showing off.", zh: "「一點」是行家的劑量，再多就是炫技了。" },
@@ -98,6 +101,7 @@ export const REPLIES: ReplyDef[] = [
   },
   {
     topics: ["writing"],
+    wrote: false,
     reply: { en: "Not tonight.", zh: "今晚沒有。" },
     closers: [
       { profession: "baker", en: "Ovens rest too. That's how the next loaf rises.", zh: "烤爐也要休息，下一爐才發得起來。" },
@@ -316,8 +320,12 @@ export function repliesFor(
   tier: Tier,
   roll: number,
   exclude: ReplyDef[] = [],
+  /** did you write tonight? leave out and nothing is held back */
+  wroteTonight?: boolean,
 ): ReplyDef[] {
-  const earned = (r: ReplyDef) => (r.tier ?? 0) <= tier && !exclude.includes(r);
+  const honest = (r: ReplyDef) =>
+    r.wrote === undefined || wroteTonight === undefined || r.wrote === wroteTonight;
+  const earned = (r: ReplyDef) => (r.tier ?? 0) <= tier && honest(r) && !exclude.includes(r);
   const onTopic = REPLIES.filter(
     (r) => earned(r) && topic !== undefined && r.topics?.includes(topic),
   );
