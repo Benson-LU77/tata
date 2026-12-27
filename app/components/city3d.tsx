@@ -21,7 +21,7 @@ import {
 import {
   type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, letDown, headHome, inked, outingFrames, overhead, setOut,
 } from "../lib/city/outing";
-import { type Ground, cellMap, nearestCell, openCells } from "../lib/city/moving";
+import { type Ground, cellMap, cellUnder, nearestCell, openCells, tether } from "../lib/city/moving";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
@@ -1084,6 +1084,8 @@ export function City3D({
   onGroundTap,
   onHold,
   onMove,
+  placing,
+  onPlace,
   onOutingTap,
   encounterKey,
   encounterApproach,
@@ -1136,6 +1138,11 @@ export function City3D({
   onHold?: (id: string | null) => void;
   /** it was set down on an open day. Without this nothing can be picked up */
   onMove?: (id: string, x: number, z: number) => void;
+  /** the depot asked where to put this one: the open days are lit, and every
+   *  tap is an answer */
+  placing?: string | null;
+  /** the day that was tapped, or null: there is no room there */
+  onPlace?: (at: { x: number; z: number } | null) => void;
   /** something you can go to was tapped: true if you may set out for it */
   onOutingTap?: (id: OutingId) => boolean;
   /** resident to walk to and meet (encounter); null ends the meeting */
@@ -1494,6 +1501,14 @@ export function City3D({
     lightCells(held.cells, over);
   }, [groundPoint, lightCells]);
 
+  /** the city under your hand, never lost from sight */
+  const panTo = useCallback((x: number, z: number) => {
+    const c = centerRef.current;
+    const at = tether(stateRef.current.plan, { x: x + c.x, z: z + c.z }, { x: panRef.current.x + c.x, z: panRef.current.z + c.z });
+    panRef.current.x = at.x - c.x;
+    panRef.current.z = at.z - c.z;
+  }, []);
+
   const stepHeld = useCallback((now: number) => {
     const held = heldRef.current;
     const canvas = canvasRef.current;
@@ -1512,12 +1527,9 @@ export function City3D({
       if ((px || py) && Math.hypot(held.finger.x - held.from.x, held.finger.y - held.from.y) > 12) {
         const yaw = yawRef.current;
         const pace = viewRef.current * 0.6 * dt;
-        const b = stateRef.current.plan.bounds;
         const x = panRef.current.x + (px * Math.cos(yaw) + py * Math.sin(yaw)) * pace;
         const z = panRef.current.z + (py * Math.cos(yaw) - px * Math.sin(yaw)) * pace;
-        // never off into open space
-        panRef.current.x = Math.min(b.maxX - centerRef.current.x + 6, Math.max(b.minX - centerRef.current.x - 6, x));
-        panRef.current.z = Math.min(b.maxZ - centerRef.current.z + 6, Math.max(b.minZ - centerRef.current.z - 6, z));
+        panTo(x, z);
       }
       aimHeld();
     }
@@ -1534,7 +1546,7 @@ export function City3D({
     }
     held.off = { x: held.at.x - foot.x, y: held.lift, z: held.at.z - foot.z };
     return true;
-  }, [aimHeld, footOf, lightCells]);
+  }, [aimHeld, footOf, lightCells, panTo]);
 
   /** where something from the depot is right now, and how high it reaches. Of
    *  several, the one nearest to where the camera is looking */
@@ -3017,8 +3029,10 @@ export function City3D({
     // for it there, so carrying one off never sets the others shuffling
     const homes = new Map<string, Ground>();
     const chosen = Object.entries(placements ?? {});
+    const on = (p: Ground, c: Ground) => Math.max(Math.abs(p.x - c.x), Math.abs(p.z - c.z)) < CELL / 2;
+    // and tonight's plot is kept clear for the page that is coming
     const claimed = (c: Ground, by?: string) =>
-      chosen.some(([id, p]) => id !== by && Math.max(Math.abs(p.x - c.x), Math.abs(p.z - c.z)) < CELL / 2);
+      (plan.tonight !== undefined && on(plan.tonight, c)) || chosen.some(([id, p]) => id !== by && on(p, c));
     const spots: Handles["animSpots"] = [];
     // anything small and drawn that simply stands there: benches, planters,
     // streak lamps, trees (boxes this size never read as what they are)
@@ -3709,6 +3723,23 @@ export function City3D({
     h.groundMat!.uniforms.uAurora.value = decor.aurora ? 1 : 0;
   }, [plan, extras, decor, skin, streak, weather, commissions, level, placements, billboard]);
 
+  /* the depot asked where to put something: light the days with room for it.
+     After the city is laid out, so it knows what stands where */
+  const placingRef = useRef<Ground[] | null>(null);
+  useEffect(() => {
+    const h = hRef.current;
+    if (!h || !placing) return;
+    const cells = openCells(plan, [...(ornaments ?? []), ...h.movables]);
+    placingRef.current = cells;
+    lightCells(cells, null);
+    loop();
+    return () => {
+      placingRef.current = null;
+      lightCells(null, null);
+      loop();
+    };
+  }, [placing, plan, placements, ornaments, decor, commissions, lightCells, loop]);
+
   /* the Mirror: a new look recomposes your nine frames into the atlas.
      Texture and frame table swap in the same tick — they must never
      disagree, or every sprite in town samples the wrong rectangle. */
@@ -4233,8 +4264,10 @@ export function City3D({
         const h2 = hRef.current;
         const world = h2 ? (h2.camera.right - h2.camera.left) / (canvasRef.current?.clientWidth ?? 1) : 0.1;
         const yaw2 = yawRef.current;
-        panRef.current.x = pinch.px - (dcx * Math.cos(yaw2) + dcy * Math.sin(yaw2)) * world;
-        panRef.current.z = pinch.pz - (dcy * Math.cos(yaw2) - dcx * Math.sin(yaw2)) * world;
+        panTo(
+          pinch.px - (dcx * Math.cos(yaw2) + dcy * Math.sin(yaw2)) * world,
+          pinch.pz - (dcy * Math.cos(yaw2) - dcx * Math.sin(yaw2)) * world,
+        );
         loop();
         return;
       }
@@ -4255,8 +4288,10 @@ export function City3D({
             // screen-right is world (cos, -sin), screen-down is (sin, cos) —
             // the old matrix had the vertical inverted; the first fix
             // flipped both and broke the horizontal instead.
-            panRef.current.x = drag.px - (dx * Math.cos(yaw) + dy * Math.sin(yaw)) * world;
-            panRef.current.z = drag.pz - (dy * Math.cos(yaw) - dx * Math.sin(yaw)) * world;
+            panTo(
+              drag.px - (dx * Math.cos(yaw) + dy * Math.sin(yaw)) * world,
+              drag.pz - (dy * Math.cos(yaw) - dx * Math.sin(yaw)) * world,
+            );
           } else {
             turnTo(drag.yaw - dx * 0.008);
             yawTargetRef.current = yawRef.current;
@@ -4275,7 +4310,7 @@ export function City3D({
         onHover(hit, event.clientX, event.clientY);
       }
     },
-    [loop, onHover, raycast, clampView, turnTo, endPress],
+    [loop, onHover, raycast, clampView, turnTo, endPress, panTo],
   );
 
   const onPointerUp = useCallback(
@@ -4308,6 +4343,12 @@ export function City3D({
           yawTargetRef.current = Math.round(yawRef.current / YAW_DETENT) * YAW_DETENT;
           loop();
         }
+        return;
+      }
+      const spots = placingRef.current;
+      if (spots && !encRef.current) {
+        const g = raycast(event.clientX, event.clientY) ? null : groundPoint(event.clientX, event.clientY);
+        onPlace?.(g && cellUnder(spots, g));
         return;
       }
       // residents first — they are small targets, buildings are not
@@ -4376,7 +4417,7 @@ export function City3D({
         if (g) onGroundTap(g.x, g.z);
       }
     },
-    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, onBillboardTap, pickOuting, startOuting, onOutingTap, endPress, letGo],
+    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, onBillboardTap, pickOuting, startOuting, onOutingTap, endPress, letGo, onPlace],
   );
 
   /** pan in camera-relative screen axes → world */
@@ -4389,11 +4430,13 @@ export function City3D({
       const canvas = canvasRef.current;
       const world = h && canvas ? (h.camera.right - h.camera.left) / canvas.clientWidth : 0.1;
       const yaw = yawRef.current;
-      panRef.current.x += (dxScreen * Math.cos(yaw) - dzScreen * Math.sin(yaw)) * world;
-      panRef.current.z += (-dxScreen * Math.sin(yaw) - dzScreen * Math.cos(yaw)) * world;
+      panTo(
+        panRef.current.x + (dxScreen * Math.cos(yaw) - dzScreen * Math.sin(yaw)) * world,
+        panRef.current.z + (-dxScreen * Math.sin(yaw) - dzScreen * Math.cos(yaw)) * world,
+      );
       loop();
     },
-    [loop],
+    [loop, panTo],
   );
 
   const onWheel = useCallback(

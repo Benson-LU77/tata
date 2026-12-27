@@ -215,6 +215,27 @@ const len = (v: string | null | undefined) => (v ?? "").length;
 const count = (v: unknown[] | null | undefined) => (v ?? []).length;
 const keys = (v: object | null | undefined) => Object.keys(v ?? {}).length;
 
+type Placed = GameState["placedAt"];
+const sameCell = (a: Placed[string], b: Placed[string]) => a.month === b.month && a.col === b.col && a.row === b.row;
+
+/** set a thing down on a day. Whatever you had put away from there goes back to
+ *  a place of its own when it comes out: an empty month, not a missing entry,
+ *  because a merge takes the record with more in it */
+export function setDown(placedAt: Placed, id: string, cell: Placed[string]): Placed {
+  const rest = Object.entries(placedAt)
+    .filter(([k]) => k !== id)
+    .map(([k, c]) => [k, sameCell(c, cell) ? { month: "", col: 0, row: 0 } : c]);
+  return { ...Object.fromEntries(rest), [id]: cell };
+}
+
+/** where each thing you moved really stands: two on one day (two devices, or an
+ *  older version of the app) leave it to the last one out on the street */
+export function settled(placedAt: Placed, stashed: string[]): Placed {
+  const all = Object.entries(placedAt).filter(([, c]) => c.month !== "");
+  const order = [...all.filter(([k]) => stashed.includes(k)), ...all.filter(([k]) => !stashed.includes(k))];
+  return Object.fromEntries(order.filter(([, c], i) => !order.slice(i + 1).some(([, o]) => sameCell(c, o))));
+}
+
 function mergeStates(a: GameState, b: GameState): GameState {
   const newer = a.updatedAt >= b.updatedAt ? a : b;
   const older = newer === a ? b : a;

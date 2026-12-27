@@ -23,6 +23,34 @@ export function openCells(plan: CityPlan, standing: Ground[]): Ground[] {
   );
 }
 
+/** the open day a finger is on, when it is on one */
+export const cellUnder = (cells: Ground[], at: Ground): Ground | null => cells.find((c) => within(at, c)) ?? null;
+
+/** how far past a month's edge the middle of the screen may go: the shore, the
+ *  dome beyond it and plenty of sky, but never open space alone */
+const LEASH = CELL * 2;
+
+/** keep the camera by the city. A shot that was already further out may come
+ *  back from there in its own time, only not go further */
+export function tether(plan: CityPlan, to: Ground, was: Ground): Ground {
+  const pull = (p: Ground) => {
+    let best = { at: p, d: plan.blocks.length > 0 ? Infinity : 0 };
+    for (const b of plan.blocks) {
+      const at = {
+        x: Math.min(b.x + 7 * CELL + LEASH, Math.max(b.x - LEASH, p.x)),
+        z: Math.min(b.z + 6 * CELL + LEASH, Math.max(b.z - LEASH, p.z)),
+      };
+      const d = Math.hypot(at.x - p.x, at.z - p.z);
+      if (d < best.d) best = { at, d };
+    }
+    return best;
+  };
+  const next = pull(to);
+  const out = pull(was).d;
+  if (next.d <= out) return to;
+  return out > 0 ? was : next.at;
+}
+
 export function nearestCell(cells: Ground[], at: Ground, reach = DROP_REACH): Ground | null {
   let best: Ground | null = null;
   let bd = reach;

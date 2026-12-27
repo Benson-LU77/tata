@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cellMap, nearestCell, openCells } from "../moving";
+import { cellMap, cellUnder, nearestCell, openCells, tether } from "../moving";
 import { CELL, type CityPlan } from "../plan";
 
 const plan = {
@@ -21,6 +21,8 @@ describe("putting things down", () => {
     expect(nearestCell(cells, { x: 7, z: 2 })).toEqual({ x: 7.5, z: 1.5 });
     expect(nearestCell(cells, { x: 60, z: 60 })).toBeNull();
     expect(nearestCell([], { x: 0, z: 0 })).toBeNull();
+    expect(cellUnder(cells, { x: 8.9, z: 0.1 })).toEqual({ x: 7.5, z: 1.5 });
+    expect(cellUnder(cells, { x: 2, z: 2 })).toBeNull();
   });
   it("gives the ground one byte for every open day, west of zero too", () => {
     const cells = openCells(plan, []);
@@ -29,5 +31,19 @@ describe("putting things down", () => {
     const at = (x: number, z: number) => map.data[(Math.floor(z / CELL) - map.minZ) * map.w + Math.floor(x / CELL) - map.minX];
     expect(at(-28.5, 25.5)).toBe(128);
     expect(at(1.5, 1.5)).toBe(0);
+  });
+});
+
+describe("the camera's leash", () => {
+  const far = { x: 200, z: -90 };
+  it("lets you wander the city and its shore, and no further", () => {
+    const home = { x: 10, z: 9 };
+    expect(tether(plan, { x: 23, z: -4 }, home)).toEqual({ x: 23, z: -4 });
+    expect(tether(plan, far, home)).toEqual({ x: 27, z: -6 });
+  });
+  it("does not snap back a shot that was out there already", () => {
+    expect(tether(plan, { x: 190, z: -90 }, far)).toEqual({ x: 190, z: -90 });
+    expect(tether(plan, { x: 210, z: -90 }, far)).toEqual(far);
+    expect(tether({ ...plan, blocks: [] }, far, { x: 0, z: 0 })).toEqual(far);
   });
 });

@@ -18,7 +18,7 @@ import type { VaultBridge } from "./lib/bridge/types";
 import { cityCache } from "./lib/drafts";
 import { bestStreakOf, earnedWatts, favourPick, levelFromWatts, levelProgress, orderBonus, skylineCap, streakBonus, streakOf, weekBonus, weekGoal, workOrders } from "./lib/game/watts";
 import { dateAtCell, floorsOf } from "./lib/city/plan";
-import { CATALOG, DEMO_STREET, EMPTY_STATE, cachedGameState, dailyOrnaments, demoGameState, canVisit, isMovable, loadGameState, saveGameState } from "./lib/game/shop";
+import { setDown, settled, CATALOG, DEMO_STREET, EMPTY_STATE, cachedGameState, dailyOrnaments, demoGameState, canVisit, isMovable, loadGameState, saveGameState } from "./lib/game/shop";
 import { ORNAMENTS_PX, SPRITES } from "./lib/city/sprites/data";
 import type { GameState } from "./lib/game/shop";
 import { daysBetween, greet, tierOf, nameOf, lineFor, lineId, markSaid, tierName, errandId, errandSaid, errandMark, type Tier, type Topic } from "./lib/game/bonds";
@@ -208,6 +208,13 @@ export default function Home() {
   const [replayOn, setReplayOn] = useState(false);
   const [replayDate, setReplayDate] = useState<string | null>(null);
   const [moveToast, setMoveToast] = useState<string | null>(null);
+  const moveToastTimer = useRef<number | undefined>(undefined);
+  /** a second word takes the first one's place, and its own full time */
+  const moveSays = useCallback((words: string, ms: number) => {
+    window.clearTimeout(moveToastTimer.current);
+    setMoveToast(words);
+    moveToastTimer.current = window.setTimeout(() => setMoveToast(null), ms);
+  }, []);
   const [encounterKey, setEncounterKey] = useState<string | null>(null);
   /* phone: the compass sleeps behind one button until summoned */
   const [compassOpen, setCompassOpen] = useState(false);
@@ -1781,8 +1788,7 @@ export default function Home() {
       if (demoRef.current) return;
       const clean = text.trim().replace(/\s+/g, " ").slice(0, 120);
       if (!clean) {
-        setMoveToast(t("board.empty"));
-        window.setTimeout(() => setMoveToast(null), 3200);
+        moveSays(t("board.empty"), 3200);
         return;
       }
       setGame((prev) => {
@@ -1795,10 +1801,9 @@ export default function Home() {
         return next;
       });
       hum().settle();
-      setMoveToast(t("board.pinned"));
-      window.setTimeout(() => setMoveToast(null), 3200);
+      moveSays(t("board.pinned"), 3200);
     },
-    [hum, t],
+    [hum, t, moveSays],
   );
 
   const openWrite = useCallback((file?: string) => {
@@ -1828,7 +1833,7 @@ export default function Home() {
   const placements = useMemo(() => {
     const CELL = 3;
     const out: Record<string, { x: number; z: number }> = {};
-    for (const [id, cell] of Object.entries(game.placedAt ?? {})) {
+    for (const [id, cell] of Object.entries(settled(game.placedAt ?? {}, game.stashed ?? []))) {
       const block = cityPlan.blocks.find((b) => b.month === cell.month);
       if (!block) continue;
       const date = dateAtCell(cell.month, cell.col, cell.row);
@@ -1836,7 +1841,7 @@ export default function Home() {
       out[id] = { x: block.x + cell.col * CELL + CELL / 2, z: block.z + cell.row * CELL + CELL / 2 };
     }
     return out;
-  }, [game.placedAt, cityPlan.blocks, metrics]);
+  }, [game.placedAt, game.stashed, cityPlan.blocks, metrics]);
 
   /* the street ornaments standing tonight: owned, not stashed, at their
      chosen cell or a deterministic kerb spot near a hashed island */
@@ -1906,11 +1911,10 @@ export default function Home() {
         if (!demoRef.current) void saveGameState(next, clientRef.current);
         return next;
       });
-      setMoveToast(t("move.yield"));
-      window.setTimeout(() => setMoveToast(null), 5200);
+      moveSays(t("move.yield"), 5200);
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [game.placedAt, metrics, t]);
+  }, [game.placedAt, metrics, t, moveSays]);
 
   /** set one of your things down on a day; a written one says no */
   const placeOn = useCallback((id: string, x: number, z: number): boolean => {
@@ -1923,22 +1927,39 @@ export default function Home() {
     const row = Math.floor((z - block.z) / CELL);
     const date = dateAtCell(block.month, col, row);
     if (date !== null && metrics.some((m) => m.date === date)) {
-      setMoveToast(t("move.blocked"));
-      window.setTimeout(() => setMoveToast(null), 3200);
+      moveSays(t("move.blocked"), 3200);
       return false;
     }
     hum().settle();
     setGame((prev) => {
       const next: GameState = {
         ...prev,
-        placedAt: { ...(prev.placedAt ?? {}), [id]: { month: block.month, col, row } },
+        placedAt: setDown(prev.placedAt ?? {}, id, { month: block.month, col, row }),
         updatedAt: Date.now(),
       };
       if (!demoRef.current) void saveGameState(next, clientRef.current);
       return next;
     });
     return true;
-  }, [cityPlan.blocks, metrics, hum, t]);
+  }, [cityPlan.blocks, metrics, hum, t, moveSays]);
+
+  /** the depot's move button: the days light up, and a tap on one sets it down */
+  const onPlace = useCallback((at: { x: number; z: number } | null) => {
+    if (bubble) {
+      setBubble(null);
+      return;
+    }
+    if (!moveMode) return;
+    if (at) {
+      if (placeOn(moveMode, at.x, at.z)) {
+        setMoveMode(null);
+        setMoveToast(null);
+      }
+      return;
+    }
+    hum().click();
+    moveSays(t("move.blocked"), 3200);
+  }, [bubble, moveMode, placeOn, hum, t, moveSays]);
 
   const onHold = useCallback((id: string | null) => {
     if (id) hum().click();
@@ -1979,10 +2000,6 @@ export default function Home() {
       const col = Math.floor((x - block.x) / CELL);
       const row = Math.floor((z - block.z) / CELL);
       const date = dateAtCell(block.month, col, row);
-      if (moveMode) {
-        if (placeOn(moveMode, x, z)) setMoveMode(null);
-        return;
-      }
       if (!date || !today || date > today) return; // the future stays empty
       const existing = metrics.filter((m) => m.date === date);
       const file =
@@ -2002,7 +2019,7 @@ export default function Home() {
       hum().click();
       openWrite(file);
     },
-    [cityPlan.blocks, metrics, today, openWrite, hum, encounterKey, clearEncounterTimers, advanceEncounter, bubble, moveMode, touchPick, placeOn],
+    [cityPlan.blocks, metrics, today, openWrite, hum, encounterKey, clearEncounterTimers, advanceEncounter, bubble, touchPick],
   );
 
 
@@ -2262,6 +2279,8 @@ export default function Home() {
             onCreatureTap={onCreatureTap}
             onGroundTap={onGroundTap}
             onHold={onHold}
+            placing={moveMode}
+            onPlace={onPlace}
             // the sample city keeps nothing, and a talk or a page has your hands
             onMove={isDemoCity || encounterKey || writeOpen || moveMode || replayOn ? undefined : placeOn}
             onOutingTap={() => {
@@ -3414,6 +3433,7 @@ export default function Home() {
                     onClick={() => {
                       hum().click();
                       if (!demoRef.current) setMoveMode(cat.id);
+                      setTouchPick(null);
                       setShopOpen(false);
                     }}
                   >
@@ -3458,6 +3478,7 @@ export default function Home() {
                     onClick={() => {
                       hum().click();
                       if (!demoRef.current) setMoveMode(def.id);
+                      setTouchPick(null);
                       setShopOpen(false);
                     }}
                   >

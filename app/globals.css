@@ -2413,6 +2413,8 @@ label.panel-export {
   background: rgba(10, 12, 16, .94);
   font: 400 12px/1.5 var(--mono);
   color: var(--amber);
+  /* from the middle of the screen it would only get half of it */
+  width: max-content;
   max-width: calc(100vw - 32px);
 }
 .move-banner button {
