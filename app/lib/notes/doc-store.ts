@@ -13,6 +13,7 @@
 
 import { logDebug } from "../debuglog";
 import { drafts, metaCache } from "../drafts";
+import type { Draft } from "../drafts";
 import { countWords, leadOf } from "../city/metrics";
 
 export type DocStatus = "idle" | "loading" | "saving" | "saved" | "offline" | "error";
@@ -97,6 +98,8 @@ export function legacyTonightName() {
 }
 
 const SAVE_DELAY = 4000;
+/** the most typing a crash may take: a draft is written this long after the
+ *  first unwritten keystroke, whether or not the hand has paused */
 const DRAFT_DELAY = 400;
 
 export function createDocStore() {
@@ -122,6 +125,8 @@ export function createDocStore() {
 
   let saveTimer: number | null = null;
   let draftTimer: number | null = null;
+  /** what the running timer will write: always the latest keystroke */
+  let parked: Draft | null = null;
 
   let client: VaultDocClient | null = null;
   let callbacks: DocCallbacks = {};
@@ -176,10 +181,41 @@ export function createDocStore() {
       window.clearTimeout(saveTimer);
       saveTimer = null;
     }
-    if (draftTimer !== null) {
-      window.clearTimeout(draftTimer);
+    parkNow(); // the page is going away; its last words are not
+  }
+
+  /* ---- the journal ----
+     The countdown starts at the first unwritten keystroke and later ones
+     never restart it. They used to, and somebody typing without a pause
+     had nothing written down until they paused. */
+
+  function parkNow() {
+    if (draftTimer !== null) window.clearTimeout(draftTimer);
+    draftTimer = null;
+    const d = parked;
+    parked = null;
+    if (!d) return;
+    if (d.content.trim() === d.seed.trim()) void drafts.remove(d.file);
+    else void drafts.put(d);
+  }
+
+  function parkSoon(file: string) {
+    // another page's words are still waiting: write them, don't replace them
+    if (parked && parked.file !== file) parkNow();
+    parked = { file, content: doc.content, seed, baseMtime: doc.baseMtime, updatedAt: Date.now() };
+    draftTimer ??= window.setTimeout(parkNow, DRAFT_DELAY);
+  }
+
+  /** a save of this page landed: its draft has done its work — except for
+   *  words typed while the write was in flight, which start a new one */
+  function retireDraft(file: string) {
+    if (parked?.file === file) {
+      if (draftTimer !== null) window.clearTimeout(draftTimer);
       draftTimer = null;
+      parked = null;
     }
+    void drafts.remove(file);
+    if (dirty && doc.file === file) parkSoon(file);
   }
 
   function armSave() {
@@ -220,16 +256,12 @@ export function createDocStore() {
           doc = { file, content: doc.content, baseMtime: result.mtime, baseContent: content };
           dirty = doc.content !== content;
         }
-        // the save landed: a queued draft snapshot must not re-park a
-        // stale base behind it
-        if (draftTimer !== null) {
-          window.clearTimeout(draftTimer);
-          draftTimer = null;
-        }
         if (result.verified === false) {
-          // unverified landing: the journal keeps our copy until a seen one
+          // unverified landing: the journal keeps our copy until a seen one,
+          // on the base that write left behind, never a stale one
+          if (stillHere) parkSoon(file);
           logDebug("save", `${file}: kept draft (unverified write)`);
-        } else void drafts.remove(file);
+        } else retireDraft(file);
         void metaCache.put({ file, excerpt: firstLine(content), mtime: result.mtime ?? 0 });
         setStatus("saved");
         callbacks.onSaved?.(file, wasNew);
@@ -251,7 +283,7 @@ export function createDocStore() {
             doc = { ...doc, baseMtime: retry.mtime, baseContent: content };
             dirty = doc.content !== content;
           }
-          void drafts.remove(file);
+          retireDraft(file);
           setStatus("saved");
           callbacks.onSaved?.(file, false);
           return;
@@ -264,7 +296,7 @@ export function createDocStore() {
           if (doc.file === d.file) {
             putDoc(file, merged, retry.mtime, merged, false);
           }
-          void drafts.remove(file);
+          retireDraft(file);
           setStatus("saved");
           callbacks.onSaved?.(file, false);
           return;
@@ -444,19 +476,7 @@ export function createDocStore() {
     if (status === "saved") status = "idle";
     emit();
     callbacks.onWords?.(file, countWords(next), leadOf(next));
-    const parked = {
-      file,
-      content: next,
-      seed,
-      baseMtime: doc.baseMtime,
-      updatedAt: Date.now(),
-    };
-    if (draftTimer !== null) window.clearTimeout(draftTimer);
-    draftTimer = window.setTimeout(() => {
-      draftTimer = null;
-      if (parked.content.trim() === parked.seed.trim()) void drafts.remove(parked.file);
-      else void drafts.put(parked);
-    }, DRAFT_DELAY);
+    parkSoon(file);
     armSave();
   }
 
