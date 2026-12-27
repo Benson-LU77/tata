@@ -2918,7 +2918,7 @@ label.panel-export {
 .notebook .note-cm .cm-cursor { border-left: 2px solid var(--p0); margin-left: -1px; }
 .notebook .note-cm .cm-selectionBackground,
 .notebook .note-cm .cm-content ::selection { background: rgba(224, 168, 79, .3); }
-.notebook .note-cm .cm-placeholder { color: var(--p4); }
+.notebook .note-cm .cm-placeholder { color: var(--p4); padding-left: 4px; }
 .notebook .nh1, .notebook .nh2, .notebook .nh3 { color: var(--p0); }
 .notebook .nstrong { color: var(--p0); }
 .notebook .nquote { color: var(--p3); }
@@ -3105,6 +3105,7 @@ label.panel-export {
 }
 
 /* pixel tabs on the book's top edge: a fresh page, and the way home */
+.tab-plus.full { opacity: .3; }
 .tab-plus:disabled {
   opacity: .3;
   cursor: default;
@@ -4265,7 +4266,7 @@ label.panel-export {
   .notebook .notes-recent button:hover,
   .notebook .tab-plus:hover {
     position: relative;
-    width: 36px;
+    width: 38px;
     height: 30px;
     padding: 4px 0 0;
     border: 0;
@@ -4277,6 +4278,10 @@ label.panel-export {
   }
   .notebook .notes-recent button.current { color: var(--p0); }
   .notebook .notes-recent button::after { content: ""; position: absolute; inset: -8px -2px 0; }
+  .notebook .notes-recent .tab-plus,
+  .notebook .notes-recent .tab-plus:hover { width: 28px; }
+  .notebook .notes-recent .tab-plus::after { left: -10px; }
+  .notebook .notes-recent button.long { letter-spacing: -1px; padding-right: 1px; }
   .notebook .book-page-left { padding: 12px 16px 0; gap: 8px; border: 0; }
   .notebook .book-page-left .notes-tools { margin-left: 0; gap: 0; }
   .notebook .notes-tools .page-gear { margin-right: 2px; }
@@ -4290,4 +4295,31 @@ label.panel-export {
   .kb-open .notebook .book-page-right { padding: 4px 16px 12px; }
 }
 /* no room for half a hint */
-@media (max-width: 340px) { .notebook .notes-tools .tools-hint { visibility: hidden; } }
+@media (max-width: 340px) { .notebook .notes-tools .tools-hint:not(.past) { visibility: hidden; } }
+/* "/" is two keyboards away on a phone: said only where it is a key */
+@media (pointer: coarse) { .notebook .notes-tools .tools-hint.slash { visibility: hidden; } }
+.notebook .notes-tools .tools-hint.past { color: var(--p3); margin-right: 8px; }
+.notebook .notes-tools .tools-hint.nudged { animation: past-nudge .6s steps(1); }
+@keyframes past-nudge {
+  0%, 50% { color: var(--p7); background: var(--p1); }
+  25%, 75% { color: var(--p3); background: transparent; }
+}
+/* what a press has just done, over the head of the page */
+.notebook .notes-editor-bar { position: relative; }
+.page-tip { display: contents; }
+.page-tip span {
+  position: absolute;
+  z-index: 2;
+  inset: -4px -4px auto;
+  height: 24px;
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 12px/24px var(--px);
+  color: var(--p7);
+  background: var(--p1);
+  clip-path: polygon(2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px), 0 2px, 2px 2px);
+  animation: page-tip-in .16s steps(2);
+}
+@keyframes page-tip-in { from { opacity: 0; transform: translateY(4px); } }

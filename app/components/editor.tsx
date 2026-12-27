@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Annotation, Compartment, EditorState, StateEffect, StateField, RangeSetBuilder } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, RangeSetBuilder } from "@codemirror/state";
 import {
   EditorView,
   keymap,
-  placeholder as cmPlaceholder,
   Decoration,
   WidgetType,
   drawSelection,
@@ -13,12 +12,13 @@ import {
 import type { DecorationSet } from "@codemirror/view";
 import { history, defaultKeymap, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { syntaxHighlighting, HighlightStyle, syntaxTree } from "@codemirror/language";
-import { autocompletion, startCompletion } from "@codemirror/autocomplete";
+import { autocompletion, closeCompletion, startCompletion } from "@codemirror/autocomplete";
 import { tooltips } from "@codemirror/view";
 import type { CompletionContext, Completion } from "@codemirror/autocomplete";
 import { markdown, markdownLanguage, markdownKeymap } from "@codemirror/lang-markdown";
 import { stampRows, stampMenu } from "../lib/city/sprites/stamps";
 import { tags } from "@lezer/highlight";
+import { sentenceAt } from "../lib/notes/sentence";
 
 /** marks a doc swap that came from opening another page — it is not
  *  an edit, and reporting it as one marked fresh pages dirty and armed
@@ -28,6 +28,8 @@ const External = Annotation.define<boolean>();
 export type EditorApi = {
   toggle: (kind: "list" | "todo" | "heading") => void;
   getSelection: () => string;
+  /** the sentence the caret stands in, or the one just finished */
+  sentence: () => string;
   focus: () => void;
   cursorToEnd: () => void;
   /** insert text at the cursor (the toolbar's stamps use this) */
@@ -167,6 +169,40 @@ const stampField = StateField.define<DecorationSet>({
   },
   provide: (field) => EditorView.decorations.from(field),
 });
+
+/* ---------- what to begin with: gone at the first word ---------- */
+
+class PromptWidget extends WidgetType {
+  constructor(readonly text: string) {
+    super();
+  }
+  eq(other: PromptWidget) {
+    return other.text === this.text;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "cm-placeholder";
+    el.textContent = this.text;
+    el.setAttribute("aria-hidden", "true");
+    return el;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+/** a new page is never quite empty, its hour is on it already: CodeMirror's
+ *  own placeholder would wait for ever */
+const UNTOUCHED = /^(?:#{6} \d{2}:\d{2})?\s*$/;
+const promptComp = new Compartment();
+const prompt = (text: string) => [
+  EditorView.contentAttributes.of({ "aria-placeholder": text }),
+  EditorView.decorations.compute(["doc"], (state) =>
+    state.doc.length < 40 && UNTOUCHED.test(state.doc.toString())
+      ? Decoration.set(Decoration.widget({ widget: new PromptWidget(text), side: 1 }).range(state.doc.length))
+      : Decoration.none,
+  ),
+];
 
 /* ---------- the page's photo: above the first line, never in the text ---------- */
 
@@ -607,7 +643,10 @@ function toggleLines(view: EditorView, kind: "list" | "todo" | "heading") {
       insert: indent + target,
     });
   }
-  view.dispatch({ changes });
+  // the caret goes behind the mark it has just been given, or the first word
+  // typed on an empty line would land in front of it
+  const set = state.changes(changes);
+  view.dispatch({ changes: set, selection: state.selection.map(set, 1) });
   view.focus();
 }
 
@@ -727,9 +766,12 @@ export function MarkdownEditor({
             icons: false,
             defaultKeymap: true,
           }),
-          cmPlaceholder(placeholder),
+          promptComp.of(prompt(placeholder)),
           editableComp.of(EditorView.editable.of(!readOnly)),
           inlineKeys,
+          // Escape puts the menu away and is heard by nobody else, or the
+          // whole book would shut with it
+          Prec.highest(keymap.of([{ key: "Escape", run: closeCompletion, stopPropagation: true }])),
           keymap.of([...markdownKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
           EditorView.updateListener.of((update) => {
             if (
@@ -753,6 +795,7 @@ export function MarkdownEditor({
         const { from, to } = view.state.selection.main;
         return view.state.sliceDoc(from, to);
       },
+      sentence: () => sentenceAt(view.state.doc.toString(), view.state.selection.main.head),
       focus: () => view.focus(),
       cursorToEnd: () => {
         const end = view.state.doc.length;
@@ -850,6 +893,10 @@ export function MarkdownEditor({
     };
     apply();
   }, [readOnly]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: promptComp.reconfigure(prompt(placeholder)) });
+  }, [placeholder]);
 
   const dots = photo?.dots;
   const label = photo?.label;

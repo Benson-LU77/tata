@@ -1828,10 +1828,7 @@ export default function Home() {
     (text: string) => {
       if (demoRef.current) return;
       const clean = text.trim().replace(/\s+/g, " ").slice(0, 120);
-      if (!clean) {
-        moveSays(t("board.empty"), 3200);
-        return;
-      }
+      if (!clean) return;
       setGame((prev) => {
         const next: GameState = {
           ...prev,
@@ -1841,10 +1838,9 @@ export default function Home() {
         if (!demoRef.current) void saveGameState(next, clientRef.current);
         return next;
       });
-      hum().settle();
-      moveSays(t("board.pinned"), 3200);
+      hum().settle(); // the notebook says what was pinned: it covers the city
     },
-    [hum, t, moveSays],
+    [hum],
   );
 
   const openWrite = useCallback((file?: string) => {

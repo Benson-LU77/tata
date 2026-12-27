@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   DEFAULT_OBSIDIAN_URL,
   ObsidianClient,
@@ -27,6 +27,7 @@ import { wordWatts } from "../lib/game/watts";
 import { MarkdownEditor } from "./editor";
 import type { EditorApi } from "./editor";
 import { createDocStore, isSealed, newNoteName, todayStamp } from "../lib/notes/doc-store";
+import { dayTabs, pageNumber } from "../lib/notes/day-tabs";
 import { PageTurn } from "./page-turn";
 import { BookArt } from "./book-art";
 import { DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
@@ -73,16 +74,8 @@ const FOLDER_PICKING_SHIPPED = false;
 const noSubscription = () => () => {};
 const readNotebookFlag = () => !new URLSearchParams(window.location.search).has("oldnotes");
 
-/** flag label: just the day — the flag is small, the title says the rest.
- *  An undated page shows how its name begins: three letters, or the two
- *  full-width characters that take the same room */
-function shortLabel(file: string) {
-  const name = displayFile(file).replace(/^.*\//, "").replace(/\.md$/, "");
-  const m = name.match(/^\d{4}-\d{2}-(\d{2})/);
-  if (m) return String(Number(m[1]));
-  const head = Array.from(name);
-  return head.slice(0, head.slice(0, 3).some((c) => c > "\u2e7f") ? 2 : 3).join("");
-}
+/** the tools that have said once what they do */
+const TOLD_KEY = "tata.tools.told";
 
 export function prettyName(raw: string, lang?: "en" | "zh") {
   const file = displayFile(raw);
@@ -587,12 +580,53 @@ export function NotesPanel({
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [store]);
 
+  /* one line over the head of the page, where the keyboard never reaches:
+     what a press has just done, or why it did nothing */
+  const [tip, setTip] = useState<{ text: string; n: number } | null>(null);
+  const say = useCallback((text: string) => setTip((was) => ({ text, n: (was?.n ?? 0) + 1 })), []);
+  useEffect(() => {
+    if (!tip) return;
+    const id = window.setTimeout(() => setTip(null), 3000);
+    return () => window.clearTimeout(id);
+  }, [tip]);
+  /** a tool says what it is for the first time it is used, then no more */
+  const introduce = useCallback(
+    (tool: "list" | "todo" | "heading" | "size") => {
+      let told: string[] = [];
+      try {
+        told = (window.localStorage.getItem(TOLD_KEY) ?? "").split(",").filter(Boolean);
+        if (told.includes(tool)) return;
+        window.localStorage.setItem(TOLD_KEY, [...told, tool].join(","));
+      } catch {}
+      say(t(`notes.tip.${tool}`));
+    },
+    [say, t],
+  );
+
+  const today = todayStamp();
+  const tabs = useMemo(
+    () => (notebookSkin ? dayTabs(pages ?? [], activeFile, today) : null),
+    [notebookSkin, pages, activeFile, today],
+  );
+  const nth = pageNumber(activeFile, pages ?? [], today) ?? 1;
+  const todays = pageNumber(null, pages ?? [], today)! - 1;
+
   const newPage = useCallback(() => {
-    if (plusDisabled || lockAll) return;
+    if (lockAll) return;
+    if (plusDisabled) {
+      say(t("notes.tip.full"));
+      return;
+    }
+    // nothing on today yet: its first page is the one to begin with
+    if (notebookSkin && !todays) {
+      void openTonight();
+      return;
+    }
     store.newPage();
     setView("edit");
     cursorSoon(150);
-  }, [store, cursorSoon, plusDisabled, lockAll]);
+    if (notebookSkin) say(t("notes.tip.second"));
+  }, [store, cursorSoon, plusDisabled, lockAll, notebookSkin, todays, openTonight, say, t]);
 
   const handleClose = useCallback(() => {
     void store.flush();
@@ -728,6 +762,27 @@ export function NotesPanel({
   /* past days are the record, not the draft: sealed here, editable only
      in Obsidian itself */
   const sealed = Boolean(lockAll) || (notebookSkin && isSealed(activeFile, todayStamp()));
+
+  /** sealed for being a past day, not for being the sample city */
+  const past = sealed && !lockAll;
+  /** taps on words that cannot be changed: each makes the line that says so blink */
+  const [tapped, setTapped] = useState<{ file: string | null; n: number }>({ file: null, n: 0 });
+  const nudge = tapped.file === activeFile ? tapped.n : 0;
+  const pressTool = (tool: "list" | "todo" | "heading") => {
+    editorRef.current?.toggle(tool);
+    introduce(tool);
+  };
+  const pin = () => {
+    const picked = editorRef.current?.getSelection().trim();
+    // while writing, the sentence the caret is in; a past day has no caret
+    const words = picked || (past ? "" : (editorRef.current?.sentence() ?? ""));
+    if (!words) {
+      say(t(past ? "notes.tip.pick" : "notes.tip.write"));
+      return;
+    }
+    onPin?.(words);
+    say(`${t("notes.tip.pin")}${words.replace(/\s+/g, " ")}`);
+  };
 
   const photoDay = activeFile ? prettyName(activeFile, lang).replace(/ · .*$/, "") : "";
   const photoTitle = /\d{4}-\d{2}-\d{2}/.test(activeFile ?? "")
@@ -1003,8 +1058,8 @@ export function NotesPanel({
         <div className={"notes-editor size-" + fontSize}>
           {notebookSkin && (
             <BookArt
-              tabs={Math.min(5, 1 + (recent?.length ?? 0))}
-              current={1 + (recent ?? []).findIndex((f) => f === activeFile) || -1}
+              tabs={Math.min(5, 1 + (tabs ?? recent ?? []).length)}
+              current={1 + (tabs ? tabs.findIndex((tab) => tab.current) : (recent ?? []).indexOf(activeFile ?? "")) || -1}
             />
           )}
           <button
@@ -1024,8 +1079,8 @@ export function NotesPanel({
               {notebookSkin && (
                 <button
                   type="button"
-                  className="tab-plus"
-                  disabled={plusDisabled || lockAll}
+                  className={"tab-plus" + (plusDisabled ? " full" : "")}
+                  disabled={lockAll}
                   onClick={newPage}
                   aria-label={t("notes.newpage")}
                   title={t("notes.newpage")}
@@ -1033,7 +1088,22 @@ export function NotesPanel({
                   +
                 </button>
               )}
-              {(recent ?? []).slice(0, notebookSkin ? 5 : undefined).map((f) => (
+              {tabs?.map((tab) => (
+                <button
+                  key={tab.file ?? "new"}
+                  type="button"
+                  className={(tab.current ? "current" : "") + (tab.label.length > 3 ? " long" : "")}
+                  // today's tab is there before today's page is
+                  onClick={() => {
+                    if (tab.file && (tab.current || pages?.includes(tab.file))) void openNote(tab.file);
+                    else if (!tab.current) void openTonight();
+                  }}
+                  title={tab.file ? prettyName(tab.file, lang) : t("notes.today")}
+                >
+                  {tab.label}
+                </button>
+              ))}
+              {(tabs ? [] : (recent ?? [])).map((f) => (
                 <button
                   key={f}
                   type="button"
@@ -1041,7 +1111,7 @@ export function NotesPanel({
                   onClick={() => void openNote(f)}
                   title={prettyName(f, lang)}
                 >
-                  {notebookSkin ? shortLabel(f) : prettyName(f, lang)}
+                  {prettyName(f, lang)}
                 </button>
               ))}
             </div>
@@ -1096,7 +1166,16 @@ export function NotesPanel({
           <div className="book">
           <div className="book-page-left">
           <div className="notes-editor-bar">
-            <strong>{activeFile ? prettyName(activeFile, lang) : t("notes.today")}</strong>
+            <div role="status" className="page-tip">
+              {tip && <span key={tip.n}>{tip.text}</span>}
+            </div>
+            <strong>
+              {notebookSkin && nth > 1
+                ? `${prettyName(activeFile ?? `${today} Today.md`, lang).replace(/ · .*$/, "")} · ${t("notes.pageno").replace("{n}", String(nth))}`
+                : activeFile
+                  ? prettyName(activeFile, lang)
+                  : t("notes.today")}
+            </strong>
             <span className="bar-side">
               <em>
                 {(() => {
@@ -1140,41 +1219,43 @@ export function NotesPanel({
             aria-label="Formatting"
             onMouseDown={(e) => e.preventDefault()}
           >
-            <button
-              type="button"
-              onClick={() => editorRef.current?.toggle("list")}
-              aria-label={t("notes.tool.list")}
-            >
-              <PixelIcon rows={TOOL_PX.list} dot={1} pal={TOOL_PAL} />
-            </button>
-            <button
-              type="button"
-              onClick={() => editorRef.current?.toggle("todo")}
-              aria-label={t("notes.tool.todo")}
-            >
-              <PixelIcon rows={TOOL_PX.todo} dot={1} pal={TOOL_PAL} />
-            </button>
+            {/* a past day keeps the two that change nothing on it */}
+            {!past && (
+              <>
+                <button type="button" onClick={() => pressTool("list")} aria-label={t("notes.tool.list")}>
+                  <PixelIcon rows={TOOL_PX.list} dot={1} pal={TOOL_PAL} />
+                </button>
+                <button type="button" onClick={() => pressTool("todo")} aria-label={t("notes.tool.todo")}>
+                  <PixelIcon rows={TOOL_PX.todo} dot={1} pal={TOOL_PAL} />
+                </button>
+              </>
+            )}
             {onPin && (
               <button
                 type="button"
-                onClick={() => onPin(editorRef.current?.getSelection() ?? "")}
+                onClick={pin}
                 aria-label={t("notes.tool.pin")}
                 title={t("notes.tool.pin")}
               >
                 <PixelIcon rows={TOOL_PX.pin} dot={1} pal={TOOL_PAL} />
               </button>
             )}
+            {!past && (
+              <button type="button" onClick={() => pressTool("heading")} aria-label={t("notes.tool.heading")}>
+                <PixelIcon rows={TOOL_PX.heading} dot={1} pal={TOOL_PAL} />
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => editorRef.current?.toggle("heading")}
-              aria-label={t("notes.tool.heading")}
+              onClick={() => {
+                cycleFontSize();
+                introduce("size");
+              }}
+              aria-label={t("notes.tool.size")}
             >
-              <PixelIcon rows={TOOL_PX.heading} dot={1} pal={TOOL_PAL} />
-            </button>
-            <button type="button" onClick={cycleFontSize} aria-label={t("notes.tool.size")}>
               <PixelIcon rows={TOOL_PX.size} dot={1} pal={TOOL_PAL} />
             </button>
-            {photoBox && (
+            {photoBox && !past && (
               <button
                 type="button"
                 className="tool-photo"
@@ -1185,9 +1266,13 @@ export function NotesPanel({
                 <PixelIcon rows={TOOL_PX.photo} dot={1} pal={TOOL_PAL} />
               </button>
             )}
-            {/* one line does both jobs: how to begin, then what it is worth */}
-            <span className="tools-hint">
-              {photo.busy ? t("photo.busy") : written <= 0
+            {/* on a past day: that it is one. Before the first word: how to call
+                the menu, where there is a key for it. Then what tonight is worth */}
+            <span
+              key={past ? `past${nudge}` : "hint"}
+              className={"tools-hint" + (past ? " past" + (nudge ? " nudged" : "") : !photo.busy && written <= 0 ? " slash" : "")}
+            >
+              {past ? t("notes.past") : photo.busy ? t("photo.busy") : written <= 0
                 ? t("notes.tool.hint")
                 : [statusLabel, sealed ? "" : `${t("notes.tonight")}${Math.floor(Math.min(105, wordWatts(written)) + 28)}W`]
                     .filter(Boolean)
@@ -1245,7 +1330,14 @@ export function NotesPanel({
             </button>
           )}
           </div>
-          <div className="book-page-right">
+          <div
+            className="book-page-right"
+            onClick={(e) => {
+              if (!past || window.getSelection()?.toString()) return;
+              if ((e.target as Element).closest("button, a, .cm-photo, .cm-wikilink, .cm-tag")) return;
+              setTapped((was) => ({ file: activeFile, n: was.file === activeFile ? was.n + 1 : 1 }));
+            }}
+          >
           {conflict && (
             <div className="notes-conflict" role="alert">
               <span>{t("notes.conflict.message")}</span>
@@ -1275,7 +1367,7 @@ export function NotesPanel({
             docVersion={snap.docVersion}
             channelName=""
             pages={pages}
-            placeholder={t("notes.editor.placeholder")}
+            placeholder={t(notebookSkin && nth > 1 ? "notes.editor.placeholder2" : "notes.editor.placeholder")}
             onChange={(next) => store.edit(next)}
             photo={
               photo.here && photo.here.is !== "none"

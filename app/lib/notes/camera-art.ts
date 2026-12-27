@@ -537,7 +537,10 @@ export function keptLive(
 /* ── 5 · the notebook ── */
 /** how far the drawing reaches past the pages, in dots */
 export const BOOK = { side: 6, top: 24, bottom: 17 };
-export const TAB = { x: 5, w: 18, step: 20, h: 15 };
+/** the first tab only holds a "+": what it does not need, the dates do */
+export const TAB = { x: 5, plus: 14, w: 19, gap: 2, h: 15 };
+const tabAt = (i: number) =>
+  i ? { x: TAB.x + TAB.plus + TAB.gap + (i - 1) * (TAB.w + TAB.gap), w: TAB.w } : { x: TAB.x, w: TAB.plus };
 /** its way out is the camera's, a little lower */
 export const bookClose = (w: number): Spot => ({ x: w - 21, y: -3, w: 20, h: 20 });
 const LID = 6; // where the cover begins; the tabs stand out above it
@@ -585,18 +588,18 @@ export function bookStill(c: Ctx, w: number, h: number, tabs: number, current: n
   box(c, MIST, -1, top, w + 2, h - top + 1, 2);
   for (const [ink, less] of [[PAPER, 1], [MIST, 2], [PAPER, 3], [MIST, 4]] as const) box(c, ink, -1, top, w + 2 - less, h - top + 1 - less, 2);
   for (let i = 0; i < tabs; i += 1) {
-    const x = TAB.x + i * TAB.step;
+    const { x, w: wide } = tabAt(i);
     const on = i === current;
     const up = on ? 0 : 2;
-    box(c, NIGHT, x, up, TAB.w, TAB.h + 4 - up, 2);
-    box(c, on ? PAPER : MIST, x + 1, up + 1, TAB.w - 2, TAB.h + 3 - up, 2);
-    if (!on) box(c, PALE, x + 1, up + 1, TAB.w - 2, TAB.h - up - 2, 2);
-    if (on) R(c, AMBER, x + 2, 1, TAB.w - 4, 2);
+    box(c, NIGHT, x, up, wide, TAB.h + 4 - up, 2);
+    box(c, on ? PAPER : MIST, x + 1, up + 1, wide - 2, TAB.h + 3 - up, 2);
+    if (!on) box(c, PALE, x + 1, up + 1, wide - 2, TAB.h - up - 2, 2);
+    if (on) R(c, AMBER, x + 2, 1, wide - 4, 2);
   }
   box(c, NIGHT, -1, top - 1, w - 2, 3, 1);
   box(c, PAPER, -1, top, w - 3, h - top - 4, 2);
   // the open one is the same sheet as the page
-  if (current >= 0 && current < tabs) R(c, PAPER, TAB.x + current * TAB.step + 1, top - 2, TAB.w - 2, 4);
+  if (current >= 0 && current < tabs) R(c, PAPER, tabAt(current).x + 1, top - 2, tabAt(current).w - 2, 4);
   // somebody walked over the last page
   for (const [px, py] of [[w - 28, h - 22], [w - 44, h - 15]] as const) if (h > 190) mark(c, PRINT, PALE, px, py);
 }
