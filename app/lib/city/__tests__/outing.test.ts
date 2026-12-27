@@ -3,11 +3,11 @@
 import { describe, expect, it } from "vitest";
 import { demoMetrics } from "../metrics";
 import { planCity } from "../plan";
-import { FILM_SECONDS, GAZE_SECONDS, airborne, goOn, headHome, outingFrames, setOut, wayTo, type Outing, type Spot } from "../outing";
+import { FILM_SECONDS, GAZE_SECONDS, airborne, carried, goOn, headHome, outingFrames, setOut, wayTo, type Outing, type Spot } from "../outing";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, roadFrom } from "../residents";
 import { composeYou, DEFAULT_LOOK } from "../sprites/compose";
 import { fireworksOn, tramAt, tramLine } from "../sprites/landmarks";
-import { FLIGHT, RIDE_SECONDS, flightFrom } from "../sprites/turning";
+import { FLIGHT, RIDE_SECONDS, TOUCHDOWN, flightFrom, rocketAt } from "../sprites/turning";
 
 const NOW = new Date(2026, 11, 27, 14, 0).getTime();
 const plan = planCity(demoMetrics(90, NOW), NOW, undefined, "2026-12-27");
@@ -54,6 +54,30 @@ describe("an evening out", () => {
     }
   });
 
+  it("lets you off the rocket the moment it is down, and not before", () => {
+    const o: Outing = { id: "rocket", phase: "there", at: road, path: [], speed: 2, since: 500, end: 1, facing: 0 };
+    for (let s = 0; s < FLIGHT; s += 0.25) {
+      if (rocketAt(500 + s, 500).up > 0) expect(airborne(o, 500 + s), `${s}s`).toBe(true);
+    }
+    expect(airborne(o, 500 + TOUCHDOWN - 0.1)).toBe(true);
+    expect(airborne(o, 500 + TOUCHDOWN)).toBe(false);
+    expect(airborne({ ...o, phase: "home" }, 501)).toBe(false);
+  });
+
+  it("the city laid out afresh takes you along, or turns you back", () => {
+    const o: Outing = { id: "rocket", phase: "there", at: road, path: [], speed: 2, since: 500, end: 1, facing: 0 };
+    expect(carried(o, { x: 0, z: 0 }, plan, [], home, 505)).toBe(o);
+    // aboard: still aboard, on the same clock, where the thing stands now
+    expect(carried(o, { x: 3, z: -6 }, plan, [], home, 505)).toEqual({ ...o, at: { x: road.x + 3, z: road.z - 6 } });
+    // on the way: it is not there any more
+    const back = carried({ ...o, phase: "walk", path: [{ x: 0, z: 0 }] }, { x: 3, z: 0 }, plan, [], home, 505);
+    expect(back.phase).toBe("home");
+    expect(back.at).toEqual(road);
+    // looking up at the sky moves for nobody
+    const gaze: Outing = { ...o, id: "fireworks" };
+    expect(carried(gaze, { x: 3, z: 0 }, plan, [], home, 505)).toBe(gaze);
+  });
+
   it("two turns on a horse, a trip into space, a while under the lights", () => {
     const by = { x: block.x + BLOCK_SPAN_X / 2, z: block.z + BLOCK_SPAN_Z + 0.5 };
     const there = (id: "carousel" | "rocket" | "aurora", from: number) => {
@@ -76,9 +100,9 @@ describe("an evening out", () => {
   it("nobody boards a rocket that is out", () => {
     let o = setOut("rocket", plan, [], road, road, 80);
     expect(flightFrom(80, null)).not.toBeNull();
-    for (let t = 80; !airborne(o); t += 1 / 30) {
+    for (let t = 80; !airborne(o, t); t += 1 / 30) {
       o = goOn(o, plan, [], home, t, 1 / 30).outing;
-      if (airborne(o)) expect(flightFrom(t, null)).toBeNull();
+      if (airborne(o, t)) expect(flightFrom(t, null)).toBeNull();
     }
   });
 

@@ -9,7 +9,7 @@ import type { CityPlan } from "./plan";
 import { phaseToGo } from "./overture";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, roadFrom } from "./residents";
 import { fireworksOn, tramAt, tramLine } from "./sprites/landmarks";
-import { FLIGHT, RIDE_SECONDS, flightFrom } from "./sprites/turning";
+import { FLIGHT, RIDE_SECONDS, TOUCHDOWN, flightFrom } from "./sprites/turning";
 import { SPRITES } from "./sprites/data";
 
 export type Spot = { x: number; z: number };
@@ -37,8 +37,10 @@ export const FILM_SECONDS = 45;
 export const GAZE_SECONDS = 20;
 /** things you look up at from wherever you are */
 export const overhead = (id: OutingId) => id === "fireworks" || id === "aurora";
-/** up there is no getting off */
-export const airborne = (o: Outing) => o.id === "rocket" && o.phase === "there";
+/** up there is no getting off, until it is down again */
+export const airborne = (o: Outing, t: number) => o.id === "rocket" && o.phase === "there" && t - o.since < TOUCHDOWN;
+/** part of the picture: in a seat, on a horse, at a window */
+export const aboard = (o: Outing) => o.phase === "there" && !overhead(o.id);
 
 const dist = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 const lengthOf = (from: Spot, path: Spot[]) =>
@@ -215,6 +217,16 @@ export function setOut(id: OutingId, plan: CityPlan, things: Spot[], from: Spot,
 export function headHome(o: Outing, plan: CityPlan, things: Spot[], home: number, t: number): Outing {
   const path = wayTo(plan, things, o.at, roadFrom(plan, home, o.at));
   return { ...o, phase: "home", path, speed: paceFor(o.at, path), since: t };
+}
+
+/** the city was laid out afresh around you, and the place you went to may stand
+ *  somewhere else now: aboard, you go with it; on the way there, you turn back */
+export function carried(
+  o: Outing, moved: Spot, plan: CityPlan, things: Spot[], home: number, t: number,
+): Outing {
+  if (overhead(o.id) || o.phase === "home" || Math.hypot(moved.x, moved.z) < 0.01) return o;
+  if (!aboard(o)) return headHome(o, plan, things, home, t);
+  return { ...o, at: { x: o.at.x + moved.x, z: o.at.z + moved.z } };
 }
 
 /** one step on. `done` once you are back on the road of your own month */

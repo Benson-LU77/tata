@@ -377,7 +377,9 @@ const IGNITE = 3.5;
 const CLIMB = 9;
 const AWAY = 3;
 const LAND = 9;
-export const FLIGHT = IGNITE + CLIMB + AWAY + LAND + 3;
+/** on the ground again, this long after setting off; the rest is steam */
+export const TOUCHDOWN = IGNITE + CLIMB + AWAY + LAND;
+export const FLIGHT = TOUCHDOWN + 3;
 const EVERY = 300;
 const FIRST = 75;
 const TOP = 80;

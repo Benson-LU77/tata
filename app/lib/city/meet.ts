@@ -20,6 +20,16 @@ export const across = (a: XZ, b: XZ, yaw: number) =>
 
 /** the nearest good spot beside `them`; `cost` says what is wrong with the
  *  ground there, in steps you would rather walk */
+/** right behind something tall, seen from here: whoever is talking is drawn in
+ *  front of everything, and would seem to hang on the side of it */
+export function behind(p: XZ, tall: XZ, yaw: number): boolean {
+  const dx = p.x - tall.x;
+  const dz = p.z - tall.z;
+  const across = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+  const away = -(dx * Math.sin(yaw) + dz * Math.cos(yaw));
+  return Math.abs(across) < 1.5 && away > 0 && away < 5;
+}
+
 export function meetSpot(them: XZ, you: XZ, yaw: number, cost: (p: XZ) => number = () => 0): XZ {
   let best: XZ = you;
   let bestC = Infinity;

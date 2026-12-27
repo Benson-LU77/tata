@@ -772,7 +772,7 @@ export default function Home() {
   }, [clearEncounterTimers, hum, replyChoices]);
 
   const onCreatureTap = useCallback(
-    (hit: { key: string; kind: string; seed: number; x: number; y: number }) => {
+    (hit: { key: string; kind: string; seed: number; x: number; y: number }, later = false) => {
       // while the notebook is open, the street waits — no meetings can
       // start behind the page you are writing
       if (writeOpenRef.current) return;
@@ -782,6 +782,14 @@ export default function Home() {
       }
       if (encounterKey && hit.key === encounterKey) {
         advanceEncounter();
+        return;
+      }
+      if (later) {
+        // you are up in the rocket: they wave, and the walk starts once you
+        // are down again
+        setTouchPick(null);
+        hum().click();
+        setEmote({ key: hit.key, icon: "emote_wave", until: Date.now() + 2200 });
         return;
       }
       // start the walk — the greeting happens when you actually arrive.

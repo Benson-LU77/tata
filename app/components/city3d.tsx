@@ -19,13 +19,13 @@ import {
   carouselSeen, gantrySeen, horseBack, nearestHorse, porthole, rocketAt, rocketSeen, roofSeen, saddle,
 } from "../lib/city/sprites/turning";
 import {
-  type Outing, type OutingId, type OutingPose, airborne, goOn, headHome, inked, outingFrames, overhead, setOut,
+  type Outing, type OutingId, type OutingPose, aboard, airborne, carried, goOn, headHome, inked, outingFrames, overhead, setOut,
 } from "../lib/city/outing";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
 import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, RISE_SEEN_MS, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
-import { across, MEET_CLOSE, meetSpot } from "../lib/city/meet";
+import { across, behind, MEET_CLOSE, meetSpot } from "../lib/city/meet";
 import { chaseStep, idleChase } from "../lib/city/chase";
 import { HALVE_BELOW, baseGrain, grainFor } from "../lib/city/grain";
 import type { ChaseState } from "../lib/city/chase";
@@ -1087,7 +1087,8 @@ export function City3D({
   onHover: (file: string | null, x: number, y: number) => void;
   onOpen: (file: string) => void;
   /** a resident was tapped (never fires for ships) */
-  onCreatureTap: (hit: { key: string; kind: string; seed: number; x: number; y: number }) => void;
+  /** `later`: you are up in the rocket, and will go over once you are down */
+  onCreatureTap: (hit: { key: string; kind: string; seed: number; x: number; y: number }, later?: boolean) => void;
   /** tapped the island itself — world coords, for the calendar inverse */
   onGroundTap?: (x: number, z: number) => void;
   /** something you can go to was tapped: true if you may set out for it */
@@ -1162,6 +1163,10 @@ export function City3D({
   const alongRef = useRef(false);
   /** when the last flight somebody asked for began */
   const flightRef = useRef<number | null>(null);
+  /** somebody you waved to from up there: you go over once you are down */
+  const calledRef = useRef<{ key: string; kind: string; seed: number; x: number; y: number } | null>(null);
+  const creatureTapRef = useRef(onCreatureTap);
+  creatureTapRef.current = onCreatureTap;
   /** your first evening ends: you have seen it go up, and you walk on */
   const setOffRef = useRef(false);
   const leaveAtRef = useRef<number | null>(null);
@@ -1367,7 +1372,7 @@ export function City3D({
           shifts.set(you1.key, clockAt(you1, pl, t, next.outing.at));
         } else {
           outingRef.current = next.outing;
-          if (airborne(next.outing)) flightRef.current = next.outing.since;
+          if (next.outing.id === "rocket" && next.outing.phase === "there") flightRef.current = next.outing.since;
           you1.stand = { ...next.outing.at };
           if (alongRef.current && next.outing.id === "tram" && next.outing.phase === "there") {
             panTargetRef.current = {
@@ -1395,6 +1400,11 @@ export function City3D({
         leaveAtRef.current ??= t + 1.6; // one more look at it
         if (t > leaveAtRef.current) setOffRef.current = true;
       }
+    }
+    if (calledRef.current && !(outingRef.current && airborne(outingRef.current, t))) {
+      const who = calledRef.current;
+      calledRef.current = null;
+      creatureTapRef.current(who);
     }
     const poses = h.creatures.map((c) => (leaving && c === you1 ? leaving : poseAt(c, pl, t + (shifts.get(c.key) ?? 0))));
     // the opening: you are on the newest month's front street — the camera
@@ -1536,6 +1546,7 @@ export function City3D({
         let c = 0;
         if (pl.lots.some((l) => Math.abs(l.x - p.x) < l.half + 0.5 && Math.abs(l.z - p.z) < l.half + 0.5)) c += 50;
         if ([...h.trees, ...h.animSpots, ...ornamentsRef.current].some((o) => Math.hypot(o.x - p.x, o.z - p.z) < 0.9)) c += 6;
+        if (h.animSpots.some((o) => (o.id ? !overhead(o.id) && o.id !== "tram" : /^(ferris|mill)/.test(o.frames[0])) && behind(p, o, camYaw))) c += 12;
         const off = Math.min(
           ...pl.blocks.map((b) =>
             Math.max(b.x - p.x, p.x - b.x - BLOCK_SPAN_X, b.z - p.z, p.z - b.z - BLOCK_SPAN_Z),
@@ -3024,6 +3035,7 @@ export function City3D({
       });
     }
     h.trees = standing;
+    const stood = h.animSpots;
     h.animSpots = spots;
     if (decor.fountain && plan.blocks.length > 0) {
       const first = plan.blocks[0];
@@ -3273,9 +3285,17 @@ export function City3D({
     const creatures = creaturesFor(plan, plan.lots.length, extras);
     const was = h.creatures.find((c) => c.kind === "you");
     for (const c of creatures) {
-      if (!c.stand || !setOffRef.current) continue;
-      // the city was rebuilt while you were on your way, or after
+      if (c.kind !== "you" || !setOffRef.current) continue;
+      // the city was rebuilt while you were on your way, or after. An evening
+      // out stands on this spot: without it you never got off the rocket
       c.stand = was ? was.stand : undefined;
+      const out = outingRef.current;
+      const from = stood.find((s) => s.id && s.id === out?.id);
+      const to = spots.find((s) => s.id && s.id === out?.id);
+      if (out && from && to) {
+        const things = [...h.trees, ...spots, ...ornamentsRef.current];
+        outingRef.current = carried(out, { x: to.x - from.x, z: to.z - from.z }, plan, things, c.block, lastDrawRef.current / 1000);
+      }
     }
     const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 48; // umbrellas, emotes, groves, spot animations, street ornaments
     if (slots > 0 && h.spriteMat) {
@@ -3618,6 +3638,8 @@ export function City3D({
       let bestD = radius;
       for (const c of h.creatures) {
         if (c.kind === "bird") continue; // you can't greet a courier ship
+        // aboard something you are not standing where your feet are
+        if (c.kind === "you" && outingRef.current && aboard(outingRef.current)) continue;
         const pos = projectCreature(c.key, lastDrawRef.current);
         if (!pos) continue;
         const d = Math.hypot(pos.x - px, pos.y - py + 8); // aim at the body
@@ -3764,16 +3786,33 @@ export function City3D({
       }
       // residents first — they are small targets, buildings are not
       const creature = pickCreature(event.clientX, event.clientY);
+      const out = outingRef.current;
+      const t = lastDrawRef.current / 1000;
+      const up = out !== null && airborne(out, t);
       if (creature) {
-        onCreatureTap(creature);
+        // from up there you can only wave: the visit waits for the ground
+        if (up) calledRef.current = creature;
+        onCreatureTap(creature, up);
         return;
       }
+      // enough of that: you get off, and stroll back to your round
+      const comeAway = (o: Outing) => {
+        const h = hRef.current;
+        const you = h?.creatures.find((c) => c.kind === "you");
+        if (!h || !you) return;
+        const things = [...h.trees, ...h.animSpots, ...ornamentsRef.current];
+        outingRef.current = headHome(o, stateRef.current.plan, things, you.block, t);
+        loop();
+      };
       const hit = raycast(event.clientX, event.clientY);
       const venue = overtureStopRef.current || overtureHoldRef.current || wonderRef.current
         ? null
         : pickOuting(event.clientX, event.clientY, hit === "__billboard__" ? null : hit);
-      const out = outingRef.current;
-      if (venue && out?.id === venue && out.phase !== "home") return; // on your way, or there
+      if (venue && out?.id === venue && out.phase !== "home") {
+        // on your way, or there: a touch of what you are riding lets you off
+        if (aboard(out) && !up && t - out.since > 1) comeAway(out);
+        return;
+      }
       if (venue && onOutingTap?.(venue)) {
         startOuting(venue);
         return;
@@ -3787,16 +3826,12 @@ export function City3D({
         return;
       }
       if (!hit && onGroundTap) {
-        if (out && airborne(out)) return; // not from up here
+        if (up) {
+          calledRef.current = null; // never mind
+          return;
+        }
         if (out && out.phase !== "home") {
-          // enough of that: the open street calls it off, as it does a visit
-          const h = hRef.current;
-          const you = h?.creatures.find((c) => c.kind === "you");
-          if (h && you) {
-            const things = [...h.trees, ...h.animSpots, ...ornamentsRef.current];
-            outingRef.current = headHome(out, stateRef.current.plan, things, you.block, lastDrawRef.current / 1000);
-            loop();
-          }
+          comeAway(out); // the open street calls it off, as it does a visit
           return;
         }
         const g = groundPoint(event.clientX, event.clientY);
