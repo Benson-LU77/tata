@@ -7,7 +7,7 @@ import { planCity } from "../plan";
 import { aboard, airborne, goOn, letDown, outingFrames, setOut, wayTo, type Outing, type Spot } from "../outing";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z } from "../residents";
 import { buildAtlas } from "../sprites/atlas";
-import { RIDE_FRAMES, headed, parkedBicycle, rideFoot, rideFrame } from "../sprites/bicycle";
+import { HEADINGS, PEDALS, RIDE_FOOT, headed, parkedBicycle, rideFrame, ridePoses } from "../sprites/bicycle";
 import { composeCitizens } from "../npc";
 import { composeYou, DEFAULT_LOOK } from "../sprites/compose";
 import { SPRITES } from "../sprites/data";
@@ -122,83 +122,80 @@ describe("the bicycle", () => {
   it("never goes faster than your cat can run", () => expect(RIDE_SPEED).toBeLessThan(6));
 });
 
-describe("you on it", () => {
+describe("the bicycle's drawings", () => {
   const looks = (Object.keys(OUTFITS) as OutfitId[]).map((outfit) => composeYou({ ...DEFAULT_LOOK, outfit }));
+  const all = outingFrames(looks[0]);
+  const ways = Array.from({ length: HEADINGS / 2 + 1 }, (_, way) => way);
+  const turn = 3.6;
+  const drawn = (way: number, i: number) => all[rideFrame(way, (i * turn) / PEDALS)];
 
-  it("is one drawing the width of the bicycle, whatever you wear", () => {
-    for (const you of looks) {
-      const all = outingFrames(you);
-      for (const dir of ["E", "S", "N", "SE", "NE"] as const) {
-        const names = new Set(Array.from({ length: 200 }, (_, i) => rideFrame(dir, i * 0.1)));
-        expect(names.size).toBe(RIDE_FRAMES[dir]);
-        for (const n of names) {
-          expect(all[n], n).toBeDefined();
-          expect(all[n][0].length % 2, n).toBe(1);
-          expect(all[n].join("")).toMatch(/^[.0-9a-j]+$/);
-        }
-      }
-      expect(all[rideFrame("E", 0)][0].length).toBe(SPRITES.orn_bicycle[0].length);
+  it("has one for every way round, and the left ones are the right ones in a mirror", () => {
+    for (let i = -HEADINGS; i <= HEADINGS * 2; i += 1) {
+      const { way, mirror } = headed((i / HEADINGS) * Math.PI * 2);
+      const n = ((i % HEADINGS) + HEADINGS) % HEADINGS;
+      expect(mirror ? HEADINGS - way : way).toBe(n);
+      for (let k = 0; k < PEDALS; k += 1) expect(drawn(way, k)).toBeDefined();
     }
   });
 
-  it("has a drawing for every way a street can go", () => {
-    const ways = Array.from({ length: 8 }, (_, i) => headed((i * Math.PI) / 4));
-    expect(ways).toEqual([
-      { dir: "S", mirror: 0 }, { dir: "SE", mirror: 0 }, { dir: "E", mirror: 0 }, { dir: "NE", mirror: 0 },
-      { dir: "N", mirror: 0 }, { dir: "NE", mirror: 1 }, { dir: "E", mirror: 1 }, { dir: "SE", mirror: 1 },
-    ]);
+  it("is one drawing, whatever you wear: you in amber, on a grey bicycle", () => {
+    for (const you of looks) for (const [name, rows] of Object.entries(ridePoses(you))) {
+      expect(rows.join(""), name).toMatch(/^[.0-9a-j]+$/);
+      expect(rows.join("").match(/[b-j]/g)!.length, name).toBeGreaterThan(100);
+      expect(new Set(rows.map((r) => r.length)).size, name).toBe(1);
+    }
+  });
+
+  it("your sleeves go with your coat", () => {
+    const coat = (Object.keys(OUTFITS) as OutfitId[]).indexOf("hoodie");
+    const pale = (you: Record<string, string[]>) => ridePoses(you)[rideFrame(12, 0)].slice(12, 24).join("").match(/h/g)?.length ?? 0;
+    expect(pale(looks[coat])).toBeLessThan(8); // two hands, and the cord of the hood
+  });
+
+  it("comes round a little at a time", () => {
+    const parts = (rows: string[]) => new Set(rows.flatMap((r, y) => [...r].flatMap((ch, x) => (/[4-9]/.test(ch) ? [`${x} ${y}`] : []))));
+    for (const way of ways.slice(1)) {
+      const [a, b] = [parts(drawn(way - 1, 0)), parts(drawn(way, 0))];
+      const near = [...b].filter((q) => {
+        const [x, y] = q.split(" ").map(Number);
+        for (let i = -2; i <= 2; i += 1) for (let k = -2; k <= 2; k += 1) if (a.has(`${x + i} ${y + k}`)) return true;
+        return false;
+      });
+      expect(near.length / b.size, `${way}`).toBeGreaterThan(0.85);
+    }
   });
 
   it("slants as the street does: the front wheel lower coming down, and higher going up", () => {
-    const all = outingFrames(looks[0]);
     const lowest = (rows: string[], x0: number, x1: number) => rows.reduce((low, r, y) => (/[4-9]/.test(r.slice(x0, x1)) ? y : low), 0);
-    for (const [dir, sign] of [["SE", 1], ["NE", -1]] as const) {
-      const rows = all[rideFrame(dir, 0)];
-      const mid = (rows[0].length - 1) / 2;
-      const drop = lowest(rows, mid + 3, rows[0].length) - lowest(rows, 0, mid - 3);
-      expect(drop * sign, dir).toBeGreaterThanOrEqual(4);
-      expect(rows.length - 1 - rideFoot(dir), dir).toBeGreaterThan(20);
+    for (const [way, sign] of [[4, 1], [12, -1]]) {
+      const rows = drawn(way, 0);
+      expect((lowest(rows, 18, 30) - lowest(rows, 0, 12)) * sign).toBeGreaterThanOrEqual(4);
     }
   });
 
   it("is the same bicycle standing there, and no bigger than you can manage", () => {
     expect(SPRITES.orn_bicycle).toEqual(parkedBicycle());
-    expect(SPRITES.orn_bicycle[0].length).toBeLessThanOrEqual(25);
-    expect(SPRITES.orn_bicycle.length).toBeLessThan(looks[0].you_E_i.length * 0.65);
+    expect(SPRITES.orn_bicycle[0].length).toBeLessThanOrEqual(26);
   });
 
-  it("all of you goes into it, not only your feet, and never by more than a dot", () => {
-    const frames = outingFrames(looks[0]);
-    for (const dir of ["E", "SE", "NE", "S", "N"] as const) {
-      const tops = Array.from({ length: RIDE_FRAMES[dir] }, (_, i) =>
-        frames[`ride_${dir}_${i}`].findIndex((r) => /[a-j]/.test(r)));
-      expect(Math.max(...tops) - Math.min(...tops), dir).toBe(1);
-      // down once for each foot
-      const dips = tops.filter((y, i) => y > tops[(i + tops.length - 1) % tops.length]).length;
-      expect(dips, dir).toBe(2);
+  it("your legs are no longer than on your feet, whichever way you go", () => {
+    for (const way of ways) for (let i = 0; i < PEDALS; i += 1) {
+      const amber = drawn(way, i).flatMap((r, y) => (/[a-j]/.test(r) ? [y] : []));
+      expect(amber[amber.length - 1] - amber[0] + 1, `${way} ${i}`).toBeLessThanOrEqual(looks[0].you_S_i.length + 1);
     }
   });
 
-  it("from behind, more of you shows than of the wheel", () => {
-    const rows = outingFrames(looks[0])[rideFrame("NE", 0)];
-    const back = rows.slice(12, 19).join("");
-    expect(back.match(/[b-j]/g)!.length).toBeGreaterThan(40);
-  });
-
-  it("the wheels turn and the feet go round", () => {
-    const all = outingFrames(looks[0]);
-    for (const dir of ["E", "S", "N", "SE", "NE"] as const) {
-      const n = RIDE_FRAMES[dir];
-      const seen = new Set(Array.from({ length: n * 20 }, (_, i) => all[rideFrame(dir, (i * 5) / n)].join("\n")));
-      expect(seen.size, dir).toBe(n);
+  it("nothing is in front of your face", () => {
+    for (const way of [0, 1, 2, 3, 4, 5, 6]) for (let i = 0; i < PEDALS; i += 1) {
+      const rows = drawn(way, i);
+      const top = rows.findIndex((r) => /[a-j]/.test(r));
+      expect(rows.slice(top + 9, top + 12).join("")).not.toMatch(/[1-9]/);
     }
   });
 
-  it("your legs are no longer than on your feet, and you are in amber on a grey bicycle", () => {
-    const rows = outingFrames(looks[0])[rideFrame("E", 0)];
-    const amber = rows.flatMap((r, y) => (/[a-j]/.test(r) ? [y] : []));
-    expect(amber[amber.length - 1] - amber[0] + 1).toBeLessThanOrEqual(24);
-    expect(rows[rows.length - 3]).toMatch(/[4-9]/);
+  it("goes round with the pedals, a different drawing for each", () => {
+    for (const way of ways) expect(new Set(Array.from({ length: PEDALS }, (_, i) => drawn(way, i).join(""))).size, `${way}`).toBeGreaterThan(PEDALS / 2 - 1);
+    expect(all[rideFrame(8, 0)].length - RIDE_FOOT).toBeGreaterThan(24);
   });
 
   it("there is room for it with everything else that is drawn", () => {

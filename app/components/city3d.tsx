@@ -27,7 +27,7 @@ import {
   type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, indoors, letDown, headHome, inked, outingFrames, overhead, setOff, setOut, wayTo, YARD_SECONDS,
 } from "../lib/city/outing";
 import { MOUNT, rideTo } from "../lib/city/bicycle";
-import { RIDE_ROWS, SADDLE, headed, rideFoot, rideFrame } from "../lib/city/sprites/bicycle";
+import { RIDE_FOOT, RIDE_ROWS, SADDLE, headed, rideFrame } from "../lib/city/sprites/bicycle";
 import { type Ground, type Room, cellMap, cellUnder, nearestCell, openCells, tether } from "../lib/city/moving";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
@@ -2435,10 +2435,10 @@ export function City3D({
             place("you_E_a", up.x, up.y, up.z, spriteHeight("you_E_a"), leftward(hopRef.current.from ?? saddle, saddle), 1);
             hopRef.current.last = up;
           } else {
-            const way = headed(rel);
-            const name = rideFrame(way.dir, out.ride?.rode ?? 0);
+            const way = headed(p.facing - yawRef.current);
+            const name = rideFrame(way.way, out.ride?.rode ?? 0);
             // the nearer wheel is lower on the screen than the spot it is on
-            const near = (rideFoot(way.dir) * TEXEL) / Math.sin(ELEVATION);
+            const near = (RIDE_FOOT * TEXEL) / Math.sin(ELEVATION);
             const by = clear({ x: here.x + Math.sin(yawRef.current) * near, y: 0, z: here.z + Math.cos(yawRef.current) * near });
             place(name, by.x, by.y, by.z, h.spriteFrames[name].h * TEXEL, way.mirror, 0);
             hopRef.current.last = saddle;
@@ -4619,7 +4619,7 @@ export function City3D({
     for (const sp of h.animSpots) if (sp.id && under.onSpot(sp)) return { id: sp.id };
     // out on the bicycle: it is wherever you are
     const out = outingRef.current?.ride && outingRef.current.phase === "there" ? outingRef.current : null;
-    if (out && under.onSmall("ride_E_0", out.at)) return { id: out.id, bench: out.bench };
+    if (out && under.onSmall("ride_8_0", out.at)) return { id: out.id, bench: out.bench };
     for (const b of seatsOf(h.trees, ornamentsRef.current)) if (!(out && b.id === out.id) && under.onSmall(b.name, b)) return { id: b.id, bench: { x: b.x, z: b.z } };
     if (h.ground && h.groundMat!.uniforms.uAurora.value > 0 && !building) {
       // open sky, where the curtains hang: nothing of the island under here

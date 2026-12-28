@@ -1,272 +1,178 @@
 /**
- * The bicycle, and you on it. Worked out once in the round, so it is the same
- * bicycle whichever way it goes. With you on it, it is one drawing: it stays
- * grey and you stay amber, so your inks are written out on the amber ramp and
- * the shader leaves both alone.
+ * The bicycle, and you on it. Worked out in the round: every part has a place
+ * ahead, to your left and up, so it is the same bicycle from wherever you see
+ * it, and it comes round a corner a little at a time. With you on it, it is one
+ * drawing: it stays grey and you stay amber, so your inks are written out on
+ * the amber ramp and the shader leaves both alone.
  */
-import { inkOf, put, text } from "./toys";
-
-/** across, towards you, away, and the two ways a street slants */
-export type Dir = "E" | "S" | "N" | "SE" | "NE";
+type V = [number, number, number]; // ahead, to your left, up; in drawn pixels
+/** drawings for the ways it can face, all the way round; the left ones are the
+ *  right ones in a mirror */
+export const HEADINGS = 32;
 /** drawings to one turn of the pedals */
-export const RIDE_FRAMES: Record<Dir, number> = { E: 12, S: 4, N: 4, SE: 12, NE: 12 };
+export const PEDALS = 12;
 /** how far one turn of them takes you */
 const TURN = 3.6;
 /** how much higher you sit than you stand */
 export const SADDLE = 3;
-export const RIDE_ROWS = 27;
+const DEEP = Math.sin(0.62); // how much of the ground's depth the camera sees
+const R = 4.9;
+const HUB = 5.4;
+const REAR = -6.8;
+const FORE = 7;
+const W = 30;
+const H = 38;
+const GROUND = 31;
+/** how high you sit, and hold on */
+const SEAT = 8.8;
+const BARS = 11;
+/** rows below the spot it stands on, for the nearer wheel */
+export const RIDE_FOOT = H - GROUND;
+export const RIDE_ROWS = GROUND;
 
-export const rideFrame = (dir: Dir, rode: number): string =>
-  `ride_${dir}_${Math.floor((rode / TURN) * RIDE_FRAMES[dir] + 1e-6) % RIDE_FRAMES[dir]}`;
+export const rideFrame = (way: number, rode: number): string =>
+  `ride_${way}_${Math.floor((rode / TURN) * PEDALS + 1e-6) % PEDALS}`;
 
-const WAYS: Dir[] = ["S", "SE", "E", "NE", "N", "NE", "E", "SE"];
 /** the drawing for a heading, counted from straight towards the camera */
-export function headed(rel: number): { dir: Dir; mirror: 0 | 1 } {
-  const i = ((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8;
-  return { dir: WAYS[i], mirror: i > 4 ? 1 : 0 };
+export function headed(rel: number): { way: number; mirror: 0 | 1 } {
+  const i = ((Math.round((rel / (Math.PI * 2)) * HEADINGS) % HEADINGS) + HEADINGS) % HEADINGS;
+  return i > HEADINGS / 2 ? { way: HEADINGS - i, mirror: 1 } : { way: i, mirror: 0 };
 }
 
-/** the slanted ones reach below the spot they stand on, by the nearer wheel */
-const SLANT_FOOT = 3;
-export const rideFoot = (dir: Dir) => (dir === "SE" || dir === "NE" ? SLANT_FOOT : 0);
-
-const amber = (rows: string[]) => rows.map((r) => r.replace(/[0-9]/g, (c) => "abcdefghij"[Number(c)]));
-
-const W = 25;
-/** rows of you above the bend of your legs, and how high that is */
-const BODY = 19;
-const HIP = 7;
-
-/** a wheel seen from a slant, coming down the street; going up it is the other
- *  way round */
-const RIM = [
-  "..99....",
-  ".9..9...",
-  "9....9..",
-  "9.....9.",
-  "9.....9.",
-  "9......9",
-  "9......9",
-  ".5.....5",
-  ".5.....5",
-  "..5....5",
-  "...5..5.",
-  "....55..",
-];
-/** mudguards, over the back wheel and over the front one */
-const GUARD = ["..666...", ".6...6..", "6......."];
-const BASKET_DOWN = [
-  "...99..",
-  ".99339.",
-  "9333339",
-  "5993399",
-  "4549948",
-  "5455884",
-  ".45484.",
-];
-const BASKET_UP = [
-  "..999...",
-  "99333999",
-  "59993339",
-  "45459995",
-  "54545484",
-];
-
-type Dot = (x: number, y: number, ink: string) => void;
-const draw = (h: number, paint: (dot: Dot) => void): string[][] => {
-  const g = sheet(W, h);
-  paint((x, y, ink) => { if (g[y]?.[x] !== undefined && ink !== ".") g[y][x] = ink; });
-  return g;
-};
-const line = (dot: Dot, [x0, y0]: number[], [x1, y1]: number[], ink: string) => {
-  const n = Math.max(1, Math.abs(x1 - x0), Math.abs(y1 - y0));
-  for (let k = 0; k <= n; k += 1) dot(Math.round(x0 + ((x1 - x0) * k) / n), Math.round(y0 + ((y1 - y0) * k) / n), ink);
-};
-/** with a dark line round it, so it stands clear of whatever is behind */
-const lined = (g: string[][]) => g.map((r, y) => r.map((ch, x) =>
-  (ch === "." && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, k]) => !".0".includes(g[y + k]?.[x + i] ?? ".")) ? "0" : ch)).join(""));
-
-/** the parts of it along a slanted street, with its wheels turned so far */
-function parts(up: boolean, h: number, ground: number, roll: number) {
-  /** where on the sheet: so far ahead of the middle, and so high */
-  const at = (ahead: number, z: number) => [12 + ahead * Math.SQRT1_2, ground + (up ? -1 : 1) * ahead * 0.41 - z];
-  const flip = (rows: string[]) => (up ? rows.map((r) => [...r].reverse().join("")) : rows);
-  const stamp = (dot: Dot, rows: string[], x: number, y: number) => rows.forEach((r, j) => [...r].forEach((c, i) => dot(x + i, y + j, c)));
-  const wheel = (hub: number, guard: boolean) => lined(draw(h, (dot) => {
-    const [x, y] = at(hub, 5.5).map(Math.round);
-    const rim = flip(RIM);
-    rim.forEach((r, j) => {
-      const [a, b] = [r.search(/[59]/), r.length - 1 - [...r].reverse().join("").search(/[59]/)];
-      for (let i = a; i <= b; i += 1) dot(x - 4 + i, y - 6 + j, "2"); // the street, through it
-    });
-    // two spokes right across, and no more than that: they have to be seen to turn
-    for (const a of [roll, roll + Math.PI / 2]) {
-      const [i, k] = [Math.cos(a) * 3, (up ? -1 : 1) * Math.cos(a) * 1.8 - Math.sin(a) * 4.4];
-      line(dot, [x - 0.5 - i, y - 0.5 - k], [x - 0.5 + i, y - 0.5 + k], "4");
+/** `n`: 0 towards you, 8 to the right, 16 away; `beat`: how far the pedals are round */
+export function drawRide(n: number, beat: number, you: Record<string, string[]> | null): string[] {
+  const by = (n / HEADINGS) * Math.PI * 2;
+  const [s, c] = [Math.sin(by), Math.cos(by)];
+  const ink = Array.from({ length: H }, () => Array<string>(W).fill("."));
+  const near = Array.from({ length: H }, () => Array<number>(W).fill(-1e9));
+  const at = ([a, b, z]: V) => {
+    const [x, d] = [a * s + b * c, a * c - b * s];
+    return { x: W / 2 - 0.5 + x, y: GROUND - 0.5 + d * DEEP - z, t: d + z * 0.05 };
+  };
+  const dot = (x: number, y: number, t: number, ch: string) => {
+    const [i, j] = [Math.round(x), Math.round(y)];
+    if (ch === "." || i < 0 || j < 0 || i >= W || j >= H || t < near[j][i]) return;
+    ink[j][i] = ch;
+    near[j][i] = t;
+  };
+  const line = (p: V, q: V, ch: string, over = 0) => {
+    const [a, b] = [at(p), at(q)];
+    const k = Math.max(1, Math.ceil(Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y))));
+    for (let i = 0; i <= k; i += 1) {
+      const f = i / k;
+      dot(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.t + (b.t - a.t) * f + over, ch);
     }
-    stamp(dot, rim, x - 4, y - 6);
-    for (const i of [-1, 0]) dot(x + i, y - 1, "7");
-    if (guard) stamp(dot, flip(GUARD), x - 4, y - 7);
-  }));
-  const frame = lined(draw(h, (dot) => {
-    line(dot, at(-7, 5.5), at(-0.5, 4.2), "6");
-    line(dot, at(-7, 5.5), at(-3, 9.5), "6");
-    line(dot, at(-3, 10.5), at(-0.5, 4.2), "6");
-    line(dot, at(-0.5, 4.2), at(4.6, 9), "6");
-    line(dot, at(-3, 9.6), at(4.6, 10), "7");
-  }));
-  const fork = lined(draw(h, (dot) => line(dot, at(7, 5.5), at(4.4, 12.5), "7")));
-  // all of it on the way down; going up, the end that shows beside you
-  const bars = lined(draw(h, (dot) => {
-    if (up) stamp(dot, ["77....", "..777.", ".....4"], 15, 11);
-    else stamp(dot, ["......4", "....77.", "..77...", "77.....", "4......"], 11, 12);
-  }));
-  const basket = lined(draw(h, (dot) => {
-    if (up) return stamp(dot, BASKET_UP, 16, 7);
-    stamp(dot, BASKET_DOWN, 14, 15);
-    // a lamp under it, for the way down
-    stamp(dot, ["77", "79"], 17, 22);
-  }));
-  /** the light at the back */
-  const tail = lined(draw(h, (dot) => { const [x, y] = at(-9.4, 9.4).map(Math.round); stamp(dot, ["7", "9"], x, y); }));
-  return { at, rear: wheel(-7, true), front: wheel(7, false), frame, fork, bars, basket, tail };
-}
+  };
+  const hollow: [number, number][] = [];
+  const turn = (beat / PEDALS) * Math.PI * 2;
+  for (const hub of [REAR, FORE]) {
+    // seen from an angle a tyre is a line; from the end you see it has a width
+    const wide = Math.abs(s) < 0.45 ? [0.5, -0.5] : [0];
+    for (const b of wide) {
+      for (let i = 0; i < 64; i += 1) {
+        const a = (i / 64) * Math.PI * 2;
+        const p = at([hub + Math.cos(a) * R, b, HUB + Math.sin(a) * R]);
+        const lug = wide.length > 1 && (((i / 8 - turn * 4 / Math.PI) % 2) + 2) % 2 < 0.6;
+        dot(p.x, p.y, p.t, lug ? "4" : Math.sin(a) > -0.2 ? "9" : "8");
+      }
+    }
+    if (wide.length === 1) {
+      for (const a of [turn, turn + Math.PI / 2]) {
+        const [i, j] = [Math.cos(a) * (R - 1), Math.sin(a) * (R - 1)];
+        line([hub - i, 0, HUB - j], [hub + i, 0, HUB + j], "4", -0.2);
+      }
+      for (let r = 0; r < R; r += 0.8) for (let i = 0; i < 28; i += 1) {
+        const a = (i / 28) * Math.PI * 2;
+        const p = at([hub + Math.cos(a) * r, 0, HUB + Math.sin(a) * r]);
+        hollow.push([Math.round(p.x), Math.round(p.y)]);
+      }
+    }
+    line([hub, 0, HUB], [hub, 0, HUB], "7", 0.2);
+  }
+  const [crank, seat, head]: V[] = [[0, 0, 5.4], [-3, 0, 9.2], [4.6, 0, 10]];
+  line([REAR, 0, HUB], crank, "6");
+  line([REAR, 0, HUB], seat, "6");
+  line(seat, crank, "6");
+  line(crank, head, "6");
+  line([-2.7, 0, 8.8], head, "7");
+  line([FORE, 0, HUB], [4.2, 0, BARS], "7");
+  const GRIP = 4.2;
+  line([4.2, GRIP, BARS], [4.2, -GRIP, BARS], "7", 0.1);
+  // a lamp on the front, and a light on the back
+  for (const z of [10, 11]) line([6, 0.5, z], [6, -0.5, z], z > 10 ? "7" : "9", 0.6);
+  line([-9.6, 0, 9.6], [-9.6, 0, 8.6], "7", 0.4);
+  line([REAR - 2, 0, 10.6], [-9.6, 0, 9.6], "5");
 
-const sheet = (w: number, h: number) => Array.from({ length: h }, () => Array<string>(w).fill("."));
-
-const SIDE = 15;
-/** from the side it is all thin lines, so those are set down one by one */
-export function sideOf(roll: number): { wheels: string[]; frame: string[]; front: string[] } {
-  const [rear, fore, axle] = [5, 19, 9];
-  const quarter = Math.PI / 2;
-  const wheels = draw(SIDE, (dot) => {
-    for (const hub of [rear, fore])
-      for (let y = -5; y <= 5; y += 1)
-        for (let x = -5; x <= 5; x += 1) {
-          const d = Math.hypot(x, y);
-          if (d > 5.4) continue;
-          const off = (((Math.atan2(y, x) - roll) % quarter) + quarter) % quarter;
-          const spoke = Math.min(off, quarter - off) * d < 0.6;
-          dot(hub + x, axle + y, d > 4.4 ? "0" : d > 3.5 ? (y < 1 ? "9" : "5") : d < 0.5 ? "7" : spoke ? "4" : "0");
-        }
-  });
-  const frame = draw(SIDE, (dot) => {
-    line(dot, [rear, axle], [11, 10], "6");
-    line(dot, [rear, axle], [9, 4], "6");
-    line(dot, [9, 3], [11, 10], "6");
-    line(dot, [11, 10], [17, 5], "6");
-    line(dot, [10, 5], [17, 4], "7");
-    line(dot, [7, 2], [11, 2], "7");
-  });
-  const front = draw(SIDE, (dot) => {
-    line(dot, [17, 2], [fore, axle], "7");
-    line(dot, [15, 1], [18, 1], "7");
-    ["99999", "95959", "09990"].forEach((r, y) => [...r].forEach((c, x) => dot(19 + x, 2 + y, c)));
-  });
-  return { wheels: text(wheels), frame: lined(frame), front: lined(front) };
+  if (you) {
+    const amber = (ch: string) => (/[0-9]/.test(ch) ? "abcdefghij"[Number(ch)] : ch);
+    const away = Math.abs(by > Math.PI ? 2 * Math.PI - by : by);
+    const kind = away < 1.2 ? "S" : away < 1.95 ? "E" : "N";
+    const slant = kind === "S" && away > 0.35;
+    const rows = you[`you_${kind}_i`].slice(0, 19).map((r, j) => {
+      let q = [...r];
+      if (slant && (j === 10 || j === 11)) q = [...q.slice(0, 3), q[11], ...q.slice(3, 11), ...q.slice(12)];
+      // your arms are on the bars
+      if (kind !== "E" && j > 13) q = q.map((ch, i) => (i < 3 || i > 12 ? "." : (i === 3 || i === 12) && ch !== "." ? "0" : ch));
+      return q;
+    });
+    const dip = Math.sin(turn * 2) > 0 ? 1 : 0;
+    const hip = at([-2.6, 0, SEAT]);
+    const [x0, y0] = [Math.round(hip.x - 7.5), Math.round(hip.y) - 18 + dip];
+    rows.forEach((r, j) => r.forEach((ch, i) => dot(x0 + i, y0 + j, hip.t, amber(ch))));
+    const [sleeve, hand] = [amber(you.you_S_i[16][4]), amber("6")];
+    /** your trousers, a step below your coat */
+    const darker = (ch: string) => ({ d: "c", e: "d", i: "d", f: "i", j: "e", g: "f", h: "g" })[ch] ?? ch;
+    /** an arm or a leg: strokes, with a dark edge, so it shows against your coat */
+    const floor = Math.round(hip.y) + 4; // and no lower than on your feet
+    const limb = (over: number, ...strokes: [V, V, string][]) => {
+      const done: [number, number, number, string][] = [];
+      for (const [p, q, ch] of strokes) {
+        const [m, n2] = [at(p), at(q)];
+        const k = Math.max(1, Math.ceil(Math.max(Math.abs(m.x - n2.x), Math.abs(m.y - n2.y))));
+        for (let i = 0; i <= k; i += 1) done.push([Math.round(m.x + ((n2.x - m.x) * i) / k), Math.min(floor, Math.round(m.y + ((n2.y - m.y) * i) / k)), m.t + ((n2.t - m.t) * i) / k + over, ch]);
+      }
+      const own = new Set(done.map(([x, y]) => `${x} ${y}`));
+      for (const [x, y, t] of done) for (const [i, k] of [[1, 0], [-1, 0], [0, 1]]) if (!own.has(`${x + i} ${y + k}`) && ink[y + k]?.[x + i] !== ".") dot(x + i, y + k, t - 0.4, "a");
+      for (const [x, y, t, ch] of done) dot(x, y, t, ch);
+    };
+    for (const side of [1, -1]) {
+      const far = side * s > 0.3; // the side turned away
+      const a = turn + (side > 0 ? Math.PI : 0);
+      const pedal: V = [Math.cos(a) * 1.5, side * 2.4, 6.2 - Math.sin(a) * 0.8]; // short legs: high pedals
+      const top: V = [-1.2, side * 2.2, 7.4];
+      const cloth = far ? "c" : darker(amber(you.you_S_i[20][5]));
+      const shoe = far ? "d" : amber(you.you_S_i[22][5]);
+      const wider = (p: V, i: number): V => [p[0] + i * Math.abs(s), p[1] + i * c * side * Math.sign(c || 1), p[2]];
+      limb(0.8, ...[0, 1].flatMap((i): [V, V, string][] => [[wider(top, i), wider(pedal, i), cloth]]),
+        ...[0, 1, 2].map((i): [V, V, string] => { const p = wider(pedal, i - 0.4); return [[p[0], p[1], p[2] - 1], [p[0], p[1], p[2] - 1], shoe]; }));
+      if (side * s > 0.75) continue; // behind you, that arm
+      const shoulder: V = [-2, side * 4.4, 11.8 - dip];
+      const grip: V = [3.6, side * GRIP, BARS + 0.4];
+      limb(1, [shoulder, grip, sleeve], [[shoulder[0], shoulder[1], shoulder[2] - 1], [grip[0] - 1, grip[1], grip[2] - 1], sleeve], [grip, grip, hand]);
+    }
+  }
+  // dark through the wheels where there is nothing behind them, and all round
+  const out = ink.map((r) => [...r]);
+  const drawn = (x: number, y: number) => {
+    const ch = ink[y]?.[x];
+    return ch !== undefined && ch !== "." && ch !== "a";
+  };
+  for (const [i, j] of hollow) if (ink[j]?.[i] === ".") out[j][i] = "0";
+  for (let y = 0; y < H; y += 1) for (let x = 0; x < W; x += 1)
+    if (ink[y][x] === "." && (drawn(x + 1, y) || drawn(x - 1, y) || drawn(x, y + 1) || drawn(x, y - 1))) out[y][x] = "0";
+  return out.map((r) => r.join(""));
 }
 
 /** stood by the street, with nobody on it */
-export function parkedBicycle(): string[] {
-  const g = sheet(W, SIDE);
-  const { wheels, frame, front } = sideOf(0);
-  for (const rows of [wheels, frame, front]) put(g, rows, 0, 0);
-  return text(g);
-}
+export const parkedBicycle = (): string[] => {
+  const rows = drawRide(HEADINGS / 4, 0, null).filter((r) => /[^.]/.test(r));
+  const [a, z] = [Math.min(...rows.map((r) => r.search(/[^.]/)).filter((i) => i >= 0)), Math.max(...rows.map((r) => r.replace(/\.+$/, "").length))];
+  return rows.map((r) => r.slice(a, z));
+};
 
 export function ridePoses(you: Record<string, string[]>): Record<string, string[]> {
   const out: Record<string, string[]> = {};
-  const L = inkOf(you.you_E_i[20]);
-  const S = inkOf(you.you_E_i[22]);
-  const leg = (ink: string, shoe: string) => amber([`0${ink}${ink}${ink}0.`, `0${ink}${ink}${ink}0.`, `0${shoe}${shoe}${shoe}${shoe}0`, ".0000."]);
-  const [near, far] = [leg(L, S), leg("3", "3")];
-
-  /** you go down a dot with each push, and come up again between */
-  const dip = (i: number, n: number) => (((i * 2) / n) % 1 < 0.5 ? 0 : 1);
-  const rolled = (i: number) => ((i % 3) / 3) * (Math.PI / 2);
-  for (let i = 0; i < RIDE_FRAMES.E; i += 1) {
-    const g = sheet(W, RIDE_ROWS);
-    const top = RIDE_ROWS - SIDE;
-    const { wheels, frame, front } = sideOf(rolled(i));
-    const turn = (i / RIDE_FRAMES.E) * Math.PI * 2;
-    const foot = (rows: string[], a: number) => put(g, rows, 8 + Math.round(1.8 * Math.cos(a)), top + 6 + Math.round(1.3 * Math.sin(a)));
-    foot(far, turn + Math.PI);
-    put(g, wheels, 0, top);
-    put(g, frame, 0, top);
-    foot(near, turn);
-    put(g, amber(you.you_E_i.slice(0, BODY)), 2, dip(i, RIDE_FRAMES.E));
-    // an arm to the handlebar
-    put(g, amber(["0000..", `0${L}${L}${L}00`, "000066", "...000"]), 11, 13);
-    put(g, front, 0, top);
-    out[`ride_E_${i}`] = text(g);
-  }
-
-  for (const dir of ["SE", "NE"] as const) {
-    const back = dir === "NE";
-    // you sit behind the middle of it: higher up coming down a street
-    const h = BODY + HIP + 1 + SLANT_FOOT + (back ? -1 : 1);
-    const ground = h - 1 - SLANT_FOOT;
-    for (let i = 0; i < RIDE_FRAMES[dir]; i += 1) {
-      const p = parts(back, h, ground, rolled(i));
-      const g = sheet(W, h);
-      const lay = (...all: string[][]) => all.forEach((rows) => put(g, rows, 0, 0));
-      const turn = (i / RIDE_FRAMES[dir]) * Math.PI * 2;
-      const foot = (rows: string[], a: number, side: number) => {
-        const [x, y] = p.at(0.2 + 1.9 * Math.cos(a), 3.4 - 1.3 * Math.sin(a)).map(Math.round);
-        put(g, rows, x - 3 + (back ? side : -side), y - 2);
-      };
-      if (back) lay(p.front, p.basket, p.bars);
-      else lay(p.rear);
-      foot(far, turn + Math.PI, -1);
-      lay(p.frame);
-      put(g, amber(you[back ? "you_N_i" : "you_S_i"].slice(0, BODY)), back ? 4 : 2, dip(i, RIDE_FRAMES[dir]));
-      // an arm to the bars
-      if (back) put(g, amber(["00..", `${L}${L}0.`, `${L}${L}${L}0`, `.0${L}6`]), 14, 12);
-      foot(near, turn, 1);
-      if (back) lay(p.rear, p.tail);
-      else lay(p.front, p.fork, p.basket, p.bars);
-      out[`ride_${dir}_${i}`] = text(g);
-    }
-  }
-
-  // towards you, and away: one wheel, the bars, and a foot on either side
-  const tread = (i: number, rows: number) => Array.from({ length: rows }, (_, y) =>
-    y === rows - 1 ? ".000." : `0${["595", "454", "555", "353"][(y + i) % 4]}0`);
-  const pedal = (left: boolean) => {
-    const rows = [`0${L}${L}0`, `0${L}${L}0`, `0${S}${S}0`, "0000"];
-    return amber(left ? rows : rows.map((r) => [...r].reverse().join("")));
-  };
-  const wide = 17;
-  const mid = 8;
-  for (let i = 0; i < 4; i += 1) {
-    const up = i < 2 ? 0 : 1;
-    const feet = (g: string[][]) => {
-      put(g, pedal(true), mid - 5, 18 + up);
-      put(g, pedal(false), mid + 2, 19 - up);
-    };
-    const s = sheet(wide, RIDE_ROWS);
-    put(s, amber(you.you_S_i.slice(0, BODY)), 0, dip(i, 4));
-    feet(s);
-    put(s, tread(i, 7), mid - 2, RIDE_ROWS - 7);
-    put(s, [".00000.", "0666660", "0600060"], mid - 3, RIDE_ROWS - 9); // the guard
-    put(s, ["0477777777740", ".00000000000."], mid - 6, 14);
-    put(s, ["099999990", "093333390", "054545450", "045454540", ".0545450.", "..00000.."], mid - 4, 15);
-    put(s, [".000.", "07790", "07970", ".000."], mid - 2, 19); // and the lamp
-    out[`ride_S_${i}`] = text(s);
-    // from behind your whole back shows, down to the saddle; the bars stick
-    // out past your hands, and your knees either side of the wheel
-    const n = sheet(wide, RIDE_ROWS);
-    put(n, amber(you.you_N_i.slice(0, BODY + 1)), 0, dip(i, 4));
-    put(n, ["000", "477", "000"], 0, 16);
-    put(n, ["000", "774", "000"], 13, 16);
-    put(n, pedal(true), 2, 19 + up);
-    put(n, pedal(false), 10, 20 - up);
-    // the tyre, all one piece, with a mark on it that comes round
-    put(n, Array.from({ length: 6 }, (_, y) => `0${(y + 4 - i) % 4 === 0 ? "33" : "55"}0`), 6, 20);
-    put(n, [".00."], 6, 26);
-    put(n, ["0000", "0770", "0000"], 6, 20); // the light over it
-    put(n, ["066660", ".0000."], 5, 19); // and the saddle over that
-    out[`ride_N_${i}`] = text(n);
-  }
+  for (let way = 0; way <= HEADINGS / 2; way += 1)
+    for (let i = 0; i < PEDALS; i += 1) out[`ride_${way}_${i}`] = drawRide(way, i, you);
   return out;
 }
