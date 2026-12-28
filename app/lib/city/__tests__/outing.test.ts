@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { demoMetrics } from "../metrics";
 import { planCity } from "../plan";
-import { FILM_SECONDS, GAZE_SECONDS, airborne, carried, goOn, headHome, outingFrames, setOut, wayTo, type Outing, type Spot } from "../outing";
+import { FILM_SECONDS, GAZE_SECONDS, airborne, carried, goOn, headHome, letDown, outingFrames, setOut, wayTo, type Outing, type Spot } from "../outing";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, roadFrom } from "../residents";
 import { composeYou, DEFAULT_LOOK } from "../sprites/compose";
 import { fireworksOn, tramAt, tramLine } from "../sprites/landmarks";
@@ -122,11 +122,38 @@ describe("an evening out", () => {
       let prev = "walk";
       const r = live(setOut("tram", plan, [], road, road, t0), t0, 200, (o, t) => {
         if (o.phase !== prev && (o.phase === "there" || prev === "there")) expect(Math.abs(tramAt(t))).toBeCloseTo(1, 5);
-        if (o.phase === "there") expect(o.at.x).toBeCloseTo(line.mid + tramAt(t) * line.reach, 5);
+        // you go with the car: past its nose at either stop, and never on the rails
+        if (o.phase === "there") expect(Math.sign(o.at.x - line.mid)).toBe(Math.sign(tramAt(t)) || 1);
+        if (o.phase === "wait") expect(Math.abs(o.at.x - line.mid)).toBeGreaterThan(line.reach + 2);
+        if (o.phase === "wait" || o.phase === "there") expect(Math.abs(o.at.z - line.z)).toBeGreaterThan(0.6);
         prev = o.phase;
       });
       expect(r.phases).toEqual(["walk", "wait", "there", "home"]);
       expect(r.done).toBe(true);
+    }
+  });
+
+  it("the tram lets nobody off between its stops", () => {
+    let o = setOut("tram", plan, [], road, road, 0);
+    let t = 0;
+    for (; o.phase !== "there" || Math.abs(tramAt(t)) === 1; t += 1 / 30) {
+      if (o.phase !== "there") expect(airborne(o, t)).toBe(false);
+      o = goOn(o, plan, [], home, t, 1 / 30).outing;
+    }
+    expect(airborne(o, t)).toBe(true);
+    // you say so, it hears you, and you are still on it
+    o = letDown(o, t);
+    expect(o.asked).toBe(t);
+    for (; o.phase === "there"; t += 1 / 30) o = goOn(o, plan, [], home, t, 1 / 30).outing;
+    expect(Math.abs(tramAt(t - 1 / 30))).toBeCloseTo(1, 5);
+    expect(airborne(o, t)).toBe(false);
+  });
+
+  it("waits for the tram on the side of the rails you are seen from", () => {
+    const line = tramLine(block);
+    for (const side of [-1, 1]) {
+      const o = setOut("tram", plan, [], road, { x: line.mid, z: line.z + side }, 0);
+      expect(Math.sign(o.path[o.path.length - 1].z - line.z)).toBe(side);
     }
   });
 

@@ -178,6 +178,28 @@ export class Hum {
     note(110, t0, 0.14, 0.05);
   }
 
+  /** world bus: a key of the piano on the street, so many semitones up from
+   *  middle C. Struck, and left to ring: the high part goes first */
+  key(semitones: number) {
+    if (!this.chimeOn) return;
+    const ctx = this.ensure();
+    void ctx.resume();
+    const t0 = ctx.currentTime + 0.01;
+    const freq = 261.63 * 2 ** (semitones / 12);
+    for (const [times, peak, dur] of [[1, 0.032, 1.5], [2, 0.012, 0.8], [3, 0.005, 0.4]]) {
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = freq * times;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(peak, t0 + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(g).connect(this.master!);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.05);
+    }
+  }
+
   /** ui bus: one soft 60 ms tick for panels opening and closing */
   click() {
     if (!this.chimeOn) return;

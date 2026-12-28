@@ -13,10 +13,12 @@ import { FLIGHT, RIDE_SECONDS, TOUCHDOWN, flightFrom } from "./sprites/turning";
 import { BALLOON_DOWN, WHEEL_TURN, wheelBoards } from "./sprites/aloft";
 import { SPRITES } from "./sprites/data";
 import { throughGate } from "./stroll";
+import { HOP } from "./hop";
+import { SLIDE_SECONDS, type Toy, toyPoses } from "./sprites/toys";
 
 export type Spot = { x: number; z: number };
 export type OutingId = "cinema" | "tram" | "fireworks" | "carousel" | "rocket" | "aurora"
-  | "ferris" | "balloon" | "observatory" | "bench" | "stroll";
+  | "ferris" | "balloon" | "observatory" | "bench" | "stroll" | Toy;
 export type Outing = {
   id: OutingId;
   /** wait: on the platform; there: sat down, aboard, or looking up */
@@ -28,6 +30,8 @@ export type Outing = {
   since: number;
   /** which end of the line you got on at */
   end: -1 | 1;
+  /** which side of the rails you wait and get off on: the one you are seen from */
+  side?: -1 | 1;
   /** which way you look once you are there */
   facing: number;
   /** when it is over, once you are there */
@@ -36,7 +40,7 @@ export type Outing = {
   stay?: number;
   /** when you asked to get off, up where you cannot just step out */
   asked?: number;
-  /** which bench: there are many */
+  /** which bench: there are many. Or where the thing from the depot stands */
   bench?: Spot;
 };
 export type OutingPose = Spot & { y: number; facing: number; moving: boolean; phase: number };
@@ -48,6 +52,8 @@ export const FILM_SECONDS = 45;
 export const GAZE_SECONDS = 20;
 export const BENCH_SECONDS = 60;
 export const STARS_SECONDS = 40;
+export const SWING_SECONDS = 30;
+export const PIANO_SECONDS = 35;
 /** where somebody sent you: a while on a street, longer in the cat's yard */
 export const STROLL_SECONDS = 25;
 export const YARD_SECONDS = 60;
@@ -57,18 +63,23 @@ export const BALLOON_SECONDS = BALLOON_DOWN * 2 + 26;
 const STAY: Record<OutingId, number> = {
   cinema: FILM_SECONDS, carousel: RIDE_SECONDS, rocket: FLIGHT, aurora: GAZE_SECONDS, fireworks: Infinity, tram: Infinity,
   ferris: WHEEL_TURN * 2, balloon: BALLOON_SECONDS, observatory: STARS_SECONDS, bench: BENCH_SECONDS,
-  stroll: STROLL_SECONDS,
+  stroll: STROLL_SECONDS, swing: SWING_SECONDS, slide: HOP + SLIDE_SECONDS, piano: PIANO_SECONDS,
 };
 /** things you look up at from wherever you are */
 export const overhead = (id: OutingId) => id === "fireworks" || id === "aurora";
-/** up there is no getting off, until it is down again */
+/** up there is no getting off, until it is down again; nor off a tram between
+ *  its two stops */
 export const airborne = (o: Outing, t: number) =>
   o.phase === "there" &&
-  (o.id === "rocket" ? t - o.since < TOUCHDOWN : (o.id === "ferris" || o.id === "balloon") && t < (o.until ?? Infinity));
+  (o.id === "rocket" ? t - o.since < TOUCHDOWN
+    : o.id === "tram" ? Math.abs(tramAt(t)) < 1 - 1e-6
+    : (o.id === "ferris" || o.id === "balloon") && t < (o.until ?? Infinity));
 /** asked to get off up there: the wheel lets you out next time round, the
- *  balloon starts down at once. The rocket goes where it goes */
+ *  balloon starts down at once. The tram goes on to its stop, and the rocket
+ *  goes where it goes */
 export function letDown(o: Outing, t: number): Outing {
   if (o.id === "rocket" || !airborne(o, t)) return o;
+  if (o.id === "tram") return { ...o, asked: t };
   const soonest = o.id === "ferris" ? o.since + Math.max(1, Math.ceil((t - o.since) / WHEEL_TURN)) * WHEEL_TURN : t + BALLOON_DOWN;
   return { ...o, asked: t, until: Math.min(o.until ?? Infinity, soonest) };
 }
@@ -221,16 +232,18 @@ const paceFor = (from: Spot, path: Spot[]) => Math.min(HURRY, Math.max(WALK, len
 
 /* ---------- the evening itself ---------- */
 
-/** the platform: beside the car, at one end of the line */
-const platform = (plan: CityPlan, end: -1 | 1): Spot => {
+/** where you stand for a car that is `where` along its line: just past its
+ *  nose, at the stop it left or the one it is coming to, and a step to the side
+ *  you are seen from. Anywhere nearer and the car would hide you */
+const footOf = (plan: CityPlan, where: number, side: -1 | 1 = 1): Spot => {
   const line = tramLine(plan.blocks[plan.blocks.length - 1]);
-  return { x: line.mid + end * line.reach, z: line.z - 1.15 };
+  return { x: line.mid + where * (line.reach + 2.5), z: line.z + side * 0.9 };
 };
 /** standing at this end, doors open, for a moment yet */
 const boarding = (t: number, end: -1 | 1) => Math.abs(tramAt(t) - end) < 1e-6 && Math.abs(tramAt(t + 1) - end) < 1e-6;
 
-/** set out. `goal` is the seat, for the pictures; the tram and the sky know
- *  where they are */
+/** set out. `goal` is the seat, for the pictures; the sky knows where it is, and
+ *  the tram wants only the side of its rails that `goal` is on */
 export function setOut(id: OutingId, plan: CityPlan, things: Spot[], from: Spot, goal: Spot, t: number): Outing {
   const base = { id, at: { ...from }, since: t, end: 1 as -1 | 1, facing: Math.PI };
   if (overhead(id)) {
@@ -240,17 +253,18 @@ export function setOut(id: OutingId, plan: CityPlan, things: Spot[], from: Spot,
     const path = wayTo(plan, things, from, goal);
     return { ...base, phase: "walk", path, speed: paceFor(from, path) };
   }
+  const side = goal.z < tramLine(plan.blocks[plan.blocks.length - 1]).z ? -1 : 1;
   // whichever end has you aboard sooner
   const [soonest] = ([1, -1] as const)
     .map((end) => {
-      const path = wayTo(plan, things, from, platform(plan, end));
+      const path = wayTo(plan, things, from, footOf(plan, end, side));
       const speed = paceFor(from, path);
       let on = t + lengthOf(from, path) / speed;
       while (!boarding(on, end)) on += 0.25;
       return { end, path, speed, on };
     })
     .sort((a, b) => a.on - b.on);
-  return { ...base, phase: "walk", end: soonest.end, path: soonest.path, speed: soonest.speed, facing: 0 };
+  return { ...base, phase: "walk", side, end: soonest.end, path: soonest.path, speed: soonest.speed, facing: (-soonest.end * Math.PI) / 2 };
 }
 
 /** to some spot on the street, by a way already found */
@@ -260,6 +274,8 @@ export const setOff = (id: OutingId, from: Spot, path: Spot[], t: number): Outin
 /** enough for tonight: back to your own round, from wherever you are */
 export function headHome(o: Outing, plan: CityPlan, things: Spot[], home: number, t: number): Outing {
   const path = wayTo(plan, things, o.at, roadFrom(plan, home, o.at));
+  // clear of the car first, or it hides you the moment you are down
+  if (o.id === "tram" && aboard(o)) path.unshift({ x: o.at.x + Math.sign(tramAt(t)) * 0.9, z: o.at.z });
   return { ...o, phase: "home", path, speed: paceFor(o.at, path), since: t };
 }
 
@@ -311,9 +327,8 @@ export function goOn(
     return still(ready ? { ...o, phase: "there", since: t, until: t + STAY[o.id] } : o);
   }
   if (o.id === "tram") {
-    const line = tramLine(plan.blocks[plan.blocks.length - 1]);
     const where = tramAt(t);
-    const n = { ...o, at: { x: line.mid + where * line.reach, z: line.z - 1.15 } };
+    const n = { ...o, at: footOf(plan, where, o.side) };
     return still(Math.abs(where + o.end) < 1e-6 ? headHome(n, plan, things, home, t) : n);
   }
   const over = t > (o.until ?? o.since + STAY[o.id]) || (o.id === "fireworks" && !fireworksOn(t));
@@ -342,7 +357,7 @@ export function outingFrames(you: Record<string, string[]>): Record<string, stri
     // the head comes down between the shoulders by a row
     out[`you_up_${dir}`] = [...rows.slice(0, 11), ...rows.slice(12)];
   }
-  return out;
+  return { ...out, ...toyPoses(you) };
 }
 
 /** does the drawing have anything at this pixel, counted from its top left */

@@ -61,7 +61,7 @@ describe("places with a view", () => {
   it("only what leaves the ground keeps you", () => {
     const o = (id: OutingId): Outing => ({ id, phase: "there", at: road, path: [], speed: 2, since: 10, end: 1, facing: 0, until: 50 });
     expect((["ferris", "balloon", "rocket"] as const).every((id) => airborne(o(id), 12))).toBe(true);
-    expect((["observatory", "bench", "cinema", "carousel", "tram"] as const).some((id) => airborne(o(id), 12))).toBe(false);
+    expect((["observatory", "bench", "cinema", "carousel"] as const).some((id) => airborne(o(id), 12))).toBe(false);
     expect(airborne(o("ferris"), 50)).toBe(false);
   });
 

@@ -1042,11 +1042,12 @@ export function cinemaSeat(yaw: number): Perch {
   return { x: eighth > 4 ? -1.6 : 1.6, z: 0.97, up: eighth === 0 ? 8 : eighth === 2 || eighth === 6 ? 7 : 10 };
 }
 
-/** a window of the tram, on whichever side is turned this way */
-export function tramWindow(yaw: number): Perch {
-  const s = Math.sin(yaw);
-  const c = Math.cos(yaw);
-  return Math.abs(c) > 0.3 ? { x: -0.66, z: Math.sign(c) * 0.6, up: 14 } : { x: Math.sign(s) * 1.9, z: 0, up: 14 };
+/** out of the roof of the tram, clear of the pantograph: a face in one of its
+ *  windows is too small to find. You are at one end, your cat at the other */
+export function tramRoof(yaw: number, pet = false): Perch {
+  const eighth = ((Math.round(yaw / (Math.PI / 4)) % 4) + 4) % 4;
+  // the corner drawing is mirrored on the other side, and its pantograph too
+  return { x: (eighth === 3 ? 1 : -1) * (pet ? -1.05 : 0.75), z: 0, up: 29 };
 }
 
 export const LANDMARKS_PX: Record<string, string[]> = {

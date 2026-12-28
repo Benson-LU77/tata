@@ -18,6 +18,7 @@ import { FIGURE_H } from "./parts";
 import { LANDMARKS_PX } from "./landmarks";
 import { TURNING_PX } from "./turning";
 import { ALOFT_PX } from "./aloft";
+import { toyFrames } from "./toys";
 
 export const SPRITES: Record<string, string[]> = {
   /* cat · slate coat, tabby stripes, pale bib and socks. Idle is the sit, so
@@ -536,6 +537,44 @@ export const SPRITES: Record<string, string[]> = {
     "0777777777770",
     "0733773377330",
     "0733773377330",
+    "0777777777770",
+    ".07777777770.",
+    "..00077000...",
+    ".....070.....",
+    "......0......",
+  ],
+
+  // not here yet: a dot at a time
+  emote_wait_1: [
+    "..000000000..",
+    ".07777777770.",
+    "0777777777770",
+    "0773777777770",
+    "0773777777770",
+    "0777777777770",
+    ".07777777770.",
+    "..00077000...",
+    ".....070.....",
+    "......0......",
+  ],
+  emote_wait_2: [
+    "..000000000..",
+    ".07777777770.",
+    "0777777777770",
+    "0773773777770",
+    "0773773777770",
+    "0777777777770",
+    ".07777777770.",
+    "..00077000...",
+    ".....070.....",
+    "......0......",
+  ],
+  emote_wait_3: [
+    "..000000000..",
+    ".07777777770.",
+    "0777777777770",
+    "0773773773770",
+    "0773773773770",
     "0777777777770",
     ".07777777770.",
     "..00077000...",
@@ -2003,7 +2042,7 @@ export const ORNAMENTS_PX: Record<string, string[]> = {
     ".00000..............00000.0...0..",
   ],
 };
-for (const [k, v] of Object.entries(ORNAMENTS_PX)) SPRITES[k] = v;
+for (const [k, v] of Object.entries({ ...ORNAMENTS_PX, ...toyFrames(ORNAMENTS_PX) })) SPRITES[k] = v;
 
 /* the big things that move: a wheel, a mill, a balloon. Every frame of one
    thing shares a canvas, so nothing hops as it turns */

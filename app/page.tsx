@@ -2527,6 +2527,10 @@ export default function Home() {
               hum().click();
               walkKnown();
             }}
+            onKey={(semitones) => {
+              // not over a page or a talk
+              if (!writeOpenRef.current && !encounterKey && !mirrorOpen) hum().key(semitones);
+            }}
             onHold={onHold}
             placing={moveMode}
             onPlace={onPlace}

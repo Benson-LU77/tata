@@ -136,6 +136,8 @@ export function domeSeen(open: number, t: number): Seen {
 }
 /** at the rail, clear of the telescope */
 export const balcony = (yaw: number): Perch => skyward(yaw, 15, 23);
+/** at its door, which is always round our side */
+export const doorstep = (yaw: number): Perch => ({ x: Math.sin(yaw) * (DRUM + 1) * PX, z: Math.cos(yaw) * (DRUM + 1) * PX, up: 0 });
 /** the stairs: out of sight for a moment on the way up, and on the way down */
 export const STAIRS = 1.2;
 

@@ -8,12 +8,16 @@ import { massing, partOf } from "../lib/city/voxel";
 import type { VoxBox } from "../lib/city/voxel";
 import { PALETTE } from "../lib/city/palette";
 import { T_GRASS, T_PATH, T_PLAZA, terrainFor, type Plot, type TerrainMap } from "../lib/city/terrain";
+import {
+  PIANO_SEAT, STOOL_AT, TOY_CAT, TOY_FOOT, isToy, keyAt, notesAt, slideAt, swingAt, swingName, swingSeat, tuneBeat,
+} from "../lib/city/sprites/toys";
+import { type Hop, HOP, SINK, grounded, hopAt, hopStep } from "../lib/city/hop";
 import { nearer, strollSpot, throughGate } from "../lib/city/stroll";
 import { buildAtlas } from "../lib/city/sprites/atlas";
 import { SPRITE_WORLD_H, TEXEL, spriteHeight } from "../lib/city/sprites/data";
 import {
   type Perch, BURSTS, BURST_SIZE, BURST_STEPS, CINEMA_FRAMES, TRAM_VIEWS, TRAM_WIRE,
-  burstName, cinemaFrame, cinemaSeen, cinemaSeat, fireworkAt, tramAt, tramLine, tramSeen, tramWindow, turned,
+  burstName, cinemaFrame, cinemaSeen, cinemaSeat, fireworkAt, tramAt, tramLine, tramRoof, tramSeen, turned,
 } from "../lib/city/sprites/landmarks";
 import {
   CAROUSEL_FRAMES, GANTRY_OFF, STEAM_FRAMES, type Seen,
@@ -28,7 +32,7 @@ import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/comp
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
 import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, RISE_SEEN_MS, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
 import {
-  BALLOON_DOWN, DOME_FRAMES, METEORS, STAIRS, type Glide, balcony, balloonBetween, basket, benchSeat, cabin, domeSeen, glideAt, glideTo, meteorAt,
+  BALLOON_DOWN, DOME_FRAMES, METEORS, STAIRS, doorstep, type Glide, balcony, balloonBetween, basket, benchSeat, cabin, domeSeen, glideAt, glideTo, meteorAt,
   skyward, wheelSeen,
 } from "../lib/city/sprites/aloft";
 import { across, behind, MEET_CLOSE, meetSpot } from "../lib/city/meet";
@@ -1097,8 +1101,10 @@ export type CityWeather = "none" | "rain" | "snow" | "fog";
 type Ornament = { id: string; x: number; z: number; art?: string };
 const ornArt = (o: { id: string; art?: string }) => o.art ?? `orn_${o.id}`;
 export type PetLook = { close: Closeness; wear: PetWear; yarn: boolean; post: boolean };
-/** from your window on the tram to the next: along the car */
-const PET_WINDOW = 1.41;
+/** as much of each as shows above the roof of the tram, in drawn rows; the same
+ *  of you in the basket and the cabin */
+const ROOF_YOU = 14;
+const ROOF_PET = 9;
 const NEW_CAT: PetLook = { close: 0, wear: "collar", yarn: false, post: false };
 
 /** its yard is kept for your cat: there it can always go back */
@@ -1109,6 +1115,13 @@ const roomAtHome = (id: string, plan: CityPlan, ornaments: Ornament[] = []): Roo
 const benchesOf = (standing: Handles["trees"], ornaments: { id: string; x: number; z: number }[]) => [
   ...standing.filter((s) => s.name === "bench"),
   ...ornaments.filter((o) => o.id === "bench").map((o) => ({ ...o, name: "orn_bench" })),
+];
+
+/** wherever you can sit down or play that there may be several of, or that
+ *  comes from the depot */
+const seatsOf = (standing: Handles["trees"], ornaments: Ornament[]): { id: OutingId; name: string; x: number; z: number }[] => [
+  ...benchesOf(standing, ornaments).map((b) => ({ id: "bench" as const, name: b.name, x: b.x, z: b.z })),
+  ...ornaments.flatMap((o) => (isToy(o.id) ? [{ id: o.id, name: ornArt(o), x: o.x, z: o.z }] : [])),
 ];
 
 export function City3D({
@@ -1142,6 +1155,7 @@ export function City3D({
   placing,
   onPlace,
   onStroll,
+  onKey,
   onOutingTap,
   onNestTap,
   encounterKey,
@@ -1196,6 +1210,8 @@ export function City3D({
   onGroundTap?: (x: number, z: number) => boolean;
   /** and you did set off */
   onStroll?: () => void;
+  /** a key of the piano goes down: so many semitones above its lowest */
+  onKey?: (semitones: number) => void;
   /** a long press picked something up, or it is out of your hand again */
   onHold?: (id: string | null) => void;
   /** it was set down on an open day. Without this nothing can be picked up */
@@ -1308,6 +1324,16 @@ export function City3D({
   /** and a street you pointed at from up there */
   const thenRef = useRef<(Ground & { since: number }) | null>(null);
   const strollToRef = useRef<(at: Ground) => boolean>(() => false);
+  /** somewhere else to go, once you are down */
+  const nextRef = useRef<{ id: OutingId; bench?: Ground } | null>(null);
+  const startOutingRef = useRef<(id: OutingId, bench?: Ground) => void>(() => {});
+  /** which beat of the tune the piano is on */
+  const beatRef = useRef(-1);
+  const onKeyRef = useRef(onKey);
+  onKeyRef.current = onKey;
+  /** getting on and off things: you, and your cat */
+  const hopRef = useRef<Hop>({ ...grounded });
+  const petHopRef = useRef<Hop>({ ...grounded });
   const creatureTapRef = useRef(onCreatureTap);
   creatureTapRef.current = onCreatureTap;
   /** your first evening ends: you have seen it go up, and you walk on */
@@ -1714,7 +1740,7 @@ export function City3D({
         );
         // put away while you were there
         const gone = o.bench
-          ? !benchesOf(h.trees, ornamentsRef.current).some((b) => Math.hypot(b.x - o.bench!.x, b.z - o.bench!.z) < 0.1)
+          ? !seatsOf(h.trees, ornamentsRef.current).some((b) => b.id === o.id && Math.hypot(b.x - o.bench!.x, b.z - o.bench!.z) < 0.1)
           : o.id !== "aurora" && o.id !== "stroll" && !h.animSpots.some((s) => s.id === o.id);
         if (o.phase !== "home" && gone) o = headHome(o, pl, things, you1.block, t);
         const landed = balloonRef.current.to === 1 && glideAt(balloonRef.current, t) === 1;
@@ -1728,12 +1754,21 @@ export function City3D({
           shifts.set(you1.key, clockAt(you1, pl, t, next.outing.at));
         } else {
           outingRef.current = next.outing;
+          // the camera may have gone round to the other side since you got on
+          if (next.outing.id === "tram" && next.outing.phase === "there") next.outing.side = Math.cos(settledYawRef.current) > -0.1 ? 1 : -1;
+          if (next.outing.id === "slide" && next.outing.phase === "there" && next.outing.bench) {
+            // it lets you off at the other end
+            const on = slideAt(t - next.outing.since - HOP);
+            const foot = on.last && on.pose === "land" && turned({ x: on.across * TEXEL, z: 0.3 }, settledYawRef.current);
+            if (foot) next.outing.at = { x: next.outing.bench.x + foot.x, z: next.outing.bench.z + foot.z };
+          }
           if (next.outing.id === "rocket" && next.outing.phase === "there") flightRef.current = next.outing.since;
           you1.stand = { ...next.outing.at };
           if (alongRef.current && next.outing.id === "tram" && next.outing.phase === "there") {
+            const line = tramLine(pl.blocks[pl.blocks.length - 1]);
             panTargetRef.current = {
-              x: next.outing.at.x - centerRef.current.x,
-              z: next.outing.at.z - centerRef.current.z,
+              x: line.mid + tramAt(t) * line.reach - centerRef.current.x,
+              z: line.z - centerRef.current.z,
             };
           }
           const sky = alongRef.current && next.outing.id === "balloon" && next.outing.phase === "there" && h.animSpots.find((s) => s.id === "balloon");
@@ -1779,6 +1814,11 @@ export function City3D({
       const to = thenRef.current;
       thenRef.current = null;
       strollToRef.current(to);
+    }
+    if (nextRef.current && !(outingRef.current && airborne(outingRef.current, t))) {
+      const { id, bench } = nextRef.current;
+      nextRef.current = null;
+      startOutingRef.current(id, bench);
     }
     const poses = h.creatures.map((c) => (leaving && c === you1 ? leaving : poseAt(c, pl, t + (shifts.get(c.key) ?? 0))));
     // the opening: you are on the newest month's front street — the camera
@@ -2155,19 +2195,22 @@ export function City3D({
       worldH: number,
       mirror: number,
       amber: number,
+      /** only this many rows of it, from the top: the rest is inside something */
+      rows = Infinity,
     ) => {
       const f = h.spriteFrames[name];
       if (!f || si >= h.spriteMesh!.count) return;
       m.makeTranslation(x, y, z);
       last.set(x, y, z);
       h.spriteMesh!.setMatrixAt(si, m);
-      rect.setXYZW(si, f.x, f.y, f.w, f.h);
-      param.setXYZ(si, worldH, mirror, amber);
+      const n = Math.max(1, Math.min(f.h, Math.round(rows)));
+      rect.setXYZW(si, f.x, f.y, f.w, n);
+      param.setXYZ(si, (worldH * n) / f.h, mirror, amber);
       si += 1;
     };
     /** somebody on a drawing that has a place for them: at the right pixel, and
      *  just this side of it (or just behind) */
-    const perch = (name: string, thing: Handles["animSpots"][number], on: Perch, side: 1 | -1, mirror: number, above = 0) => {
+    const perchAt = (thing: Handles["animSpots"][number], on: Perch, side: 1 | -1, above = 0) => {
       const d0 = thing.drift?.(t);
       const s2 = Math.sin(ELEVATION);
       const c2 = Math.cos(ELEVATION);
@@ -2181,22 +2224,33 @@ export function City3D({
       const near = ((thing.seen?.(camYaw, t).foot ?? 0) * TEXEL) / s2;
       // slid along the line of sight, which moves nothing in the picture
       const d = c2 * c2 * (near - at.x * ax - at.z * az) + c2 * 0.1 * side - up * s2;
-      place(
-        name,
-        thing.x + (d0?.x ?? 0) + at.x + ax * d,
-        (up + d * s2) / c2 + thing.y + (d0?.y ?? 0),
-        thing.z + (d0?.z ?? 0) + at.z + az * d,
-        (h.spriteFrames[name]?.h ?? 0) * TEXEL,
-        mirror,
-        name.startsWith("hero_") ? 1 : 0,
-      );
+      return {
+        x: thing.x + (d0?.x ?? 0) + at.x + ax * d,
+        y: (up + d * s2) / c2 + thing.y + (d0?.y ?? 0),
+        z: thing.z + (d0?.z ?? 0) + at.z + az * d,
+      };
     };
+    const perch = (name: string, thing: Handles["animSpots"][number], on: Perch, side: 1 | -1, mirror: number, above = 0, rows = Infinity) => {
+      const at = perchAt(thing, on, side, above);
+      place(name, at.x, at.y, at.z, (h.spriteFrames[name]?.h ?? 0) * TEXEL, mirror, /^(hero|you)_/.test(name) ? 1 : 0, rows);
+    };
+    const toCamera = {
+      x: Math.sin(yawRef.current) * Math.cos(ELEVATION), y: Math.sin(ELEVATION), z: Math.cos(yawRef.current) * Math.cos(ELEVATION),
+    };
+    /** which way across the screen */
+    const leftward = (from: Ground, to: Ground) =>
+      (to.x - from.x) * Math.cos(camYaw) - (to.z - from.z) * Math.sin(camYaw) < 0 ? 1 : 0;
     // what you are carrying is drawn where your finger has it, before the roofs
     const inHand = (id?: string) => (id !== undefined && heldRef.current?.id === id ? heldRef.current.off : null);
+    const playing = !encRef.current && outingRef.current?.phase === "there" && isToy(outingRef.current.id) ? outingRef.current : null;
     // street ornaments: bought once, standing every night
     for (const orn of ornamentsRef.current) {
       const off = inHand(orn.id);
-      const art = ornArt(orn);
+      // with you on it, it is another drawing: a seat out, or the stool pulled up
+      const used = playing && playing.id === orn.id && playing.bench?.x === orn.x && playing.bench.z === orn.z;
+      const art = !used ? ornArt(orn)
+        : playing.id === "swing" ? swingName(swingAt(t - playing.since - HOP, (playing.until ?? Infinity) - t).dx)
+        : playing.id === "piano" ? "orn_piano_open" : ornArt(orn);
       // at home: awake for a while, and then not
       const at = orn.id === "nest" && !off ? petRef.current?.play : null;
       const home = at?.what === "nest" && at.since !== null ? (t - at.since > 4 ? "_z" : "_in") : "";
@@ -2204,7 +2258,7 @@ export function City3D({
     }
     for (let i = 0; i < h.creatures.length; i += 1) {
       const c = h.creatures[i];
-      const p = poses[i];
+      let p = poses[i];
       // screen-space heading relative to the settled camera yaw picks the
       // drawing: |right| wins ties so street walkers show their profile
       const rel = p.facing - camYaw;
@@ -2222,42 +2276,93 @@ export function City3D({
       const venue: Handles["animSpots"][number] | undefined = out?.phase !== "there" ? undefined
         : out.bench ? { ...out.bench, y: 0, frames: [], pick: () => 0 }
         : h.animSpots.find((s) => s.id === out.id);
+      if (c.kind === "you") hopRef.current = hopStep(hopRef.current, Boolean(out && venue && !overhead(out.id)), t);
       if (out && venue && !overhead(out.id)) {
         // sat down, or aboard: part of that picture for as long as it lasts
+        const age = t - out.since;
+        /** where you sit, and the drawing for it: `over` is how high above it a
+         *  thought hangs, `rows` how much of a drawing of all of you shows */
+        let seat: { name: string; on: Perch; side: 1 | -1; mirror: number; over: number; rows?: number; heart?: boolean } | null = null;
         if (out.id === "tram") {
-          perch("hero_window", venue, tramWindow(camYaw), 1, 0);
+          // head and shoulders out of the roof, facing the way it goes
+          const ahead = (-out.end * Math.PI) / 2 - camYaw;
+          const [ex, ez] = [Math.sin(ahead), Math.cos(ahead)];
+          const look = Math.abs(ex) >= Math.abs(ez) - 1e-6 ? "E" : ez > 0 ? "S" : "N";
+          seat = { name: `you_${look}_i`, on: tramRoof(camYaw), side: 1, mirror: look === "E" && ex < 0 ? 1 : 0, over: ROOF_YOU + 1, rows: ROOF_YOU };
         } else if (out.id === "rocket") {
-          if (venue.pick(t) >= 0) perch("hero_window", venue, porthole(camYaw), 1, 0);
+          if (venue.pick(t) >= 0) seat = { name: "hero_window", on: porthole(camYaw), side: 1, mirror: 0, over: 0 };
         } else if (out.id === "ferris" || out.id === "balloon") {
-          const on = out.id === "ferris" ? cabin(camYaw, t, out.since) : basket(camYaw);
-          perch("hero_ride", venue, on, 1, 0);
-          if (t - out.since < 2.6) perch("emote_heart", venue, on, 1, 0, 9);
-          // heard you: down as soon as it can
-          if (out.asked !== undefined && t - out.asked < 1.8) perch("emote_notice", venue, on, 1, 0, 9);
+          seat = { name: "you_S_i", on: out.id === "ferris" ? cabin(camYaw, t, out.since) : basket(camYaw), side: 1, mirror: 0, over: ROOF_YOU + 1, rows: ROOF_YOU };
         } else if (out.id === "observatory") {
-          const inside = t - out.since < STAIRS || (out.until ?? Infinity) - t < STAIRS;
-          if (!inside) perch("hero_rail_E", venue, balcony(camYaw), 1, 0);
-          const m = t - out.since > 4 ? meteorAt(t) : null;
+          // in at the door, up the stairs, and out from behind the rail
+          const left = (out.until ?? Infinity) - t;
+          const shown = Math.min(age, left) - STAIRS;
+          if (shown > 0) {
+            perch("hero_rail_E", venue, balcony(camYaw), 1, 0, 0, 16 * Math.min(1, shown / 0.3));
+          } else {
+            const door = perchAt(venue, doorstep(camYaw), 1);
+            const on = hopAt(hopRef.current, door, t, toCamera, 0);
+            if (on) place(`you_N_${Math.floor(age * 6) % 2 ? "a" : "b"}`, on.x, on.y, on.z, spriteHeight("you_N_a"), 0, 1);
+            else last.set(door.x, door.y, door.z);
+          }
+          const m = age > 4 ? meteorAt(t) : null;
+          hopRef.current.last = { x: last.x, y: last.y, z: last.z };
           if (m) perch(METEORS[m.step], venue, skyward(camYaw, m.across, m.up), 1, 0);
+        } else if (isToy(out.id)) {
+          const on = (at: { across: number; up: number }) => skyward(camYaw, at.across, at.up);
+          const since = age - HOP;
+          if (out.id === "swing") {
+            const s2 = swingAt(since, (out.until ?? Infinity) - t);
+            seat = { name: `hero_swing_${s2.pose}`, on: on(swingSeat(s2)), side: 1, mirror: 0, over: 21 };
+          } else if (out.id === "slide") {
+            const s2 = slideAt(since);
+            const step = Math.floor(since * 6) % 2 ? "a" : "b";
+            seat = {
+              name: s2.pose === "climb" ? `you_N_${step}` : s2.pose === "peek" ? "you_E_i" : s2.pose === "down" ? "hero_slide" : s2.pose === "land" ? "you_S_i" : `you_E_${step}`,
+              on: on(s2), side: 1, mirror: s2.pose === "back" ? 1 : 0, over: 25, ...(s2.pose === "peek" && { rows: 15 }),
+              heart: s2.pose === "land",
+            };
+          } else {
+            const beat = tuneBeat(since - SINK);
+            if (beat !== beatRef.current) {
+              const key = keyAt(beat);
+              if (key !== null) onKeyRef.current?.(key);
+            }
+            beatRef.current = beat;
+            perch("piano_stool", venue, on(STOOL_AT), 1, 0);
+            for (const n of notesAt(since - SINK)) perch(n.name, venue, on(n), 1, 0);
+            seat = { name: `hero_piano_${Math.max(0, beat) % 2}`, on: on(PIANO_SEAT), side: 1, mirror: 0, over: 19, heart: false };
+          }
         } else if (out.id === "bench") {
-          const on = benchSeat(camYaw);
-          perch("hero_bench", venue, on, 1, 0);
-          if (t - out.since < 2.6) perch("emote_heart", venue, on, 1, 0, 24);
+          seat = { name: "hero_bench", on: benchSeat(camYaw), side: 1, mirror: 0, over: 24 };
         } else if (out.id === "carousel") {
           // whichever horse was at the front when you got there
           const horse = nearestHorse(out.since);
           const { angle } = saddle(t, horse);
           const away = Math.sin(angle);
           const look = away > 0.75 ? "N" : away < -0.75 ? "S" : "E";
-          const on = horseBack(camYaw, t, horse);
-          perch(`hero_sit_${look}`, venue, on, 1, look === "E" && Math.cos(angle) < 0 ? 1 : 0);
-          if (t - out.since < 2.6) perch("emote_heart", venue, on, 1, 0, 17);
+          seat = { name: `you_${look}_i`, on: horseBack(camYaw, t, horse), side: 1, mirror: look === "E" && Math.cos(angle) < 0 ? 1 : 0, over: 17, rows: 15 };
         } else {
-          const side = Math.cos(camYaw) > -0.1 ? 1 : -1;
           // eyes on the screen: from its corners that is your back, like the rest
           const back = Math.abs(sx) > 0.9 ? "E" : sz > 0 ? "S" : "N";
-          perch(`hero_sit_${back}`, venue, cinemaSeat(camYaw), side, back === "E" ? mirror : 0);
-          if (t - out.since < 2.6) perch("emote_heart", venue, cinemaSeat(camYaw), side, 0, 17);
+          seat = { name: `you_${back}_i`, on: cinemaSeat(camYaw), side: Math.cos(camYaw) > -0.1 ? 1 : -1, mirror: back === "E" ? mirror : 0, over: 17, rows: 15 };
+        }
+        if (seat) {
+          const to = perchAt(venue, seat.on, seat.side);
+          const up = hopAt(hopRef.current, to, t, toCamera);
+          if (up) {
+            place("you_E_a", up.x, up.y, up.z, spriteHeight("you_E_a"), leftward(hopRef.current.from!, to), 1);
+            hopRef.current.last = up;
+          } else {
+            // feet first, and then down into it
+            const sunk = Math.min(1, (t - hopRef.current.since - HOP) / SINK);
+            const rows = seat.rows && seat.rows + (h.spriteFrames[seat.name].h - seat.rows) * (1 - sunk);
+            place(seat.name, to.x, to.y, to.z, (h.spriteFrames[seat.name]?.h ?? 0) * TEXEL, seat.mirror, 1, rows);
+            hopRef.current.last = to;
+            // heard you: down as soon as it can
+            if (out.asked !== undefined && t - out.asked < 1.8) perch("emote_notice", venue, seat.on, 1, 0, seat.over);
+            else if (seat.heart ?? (out.id !== "rocket" && age > HOP + SINK && age < 3.2)) perch("emote_heart", venue, seat.on, seat.side, 0, seat.over);
+          }
         }
         continue;
       }
@@ -2280,7 +2385,16 @@ export function City3D({
           if ((c.seed >>> 3) % 100 >= fr) continue;
         }
       }
-      const frame = walkFrame(c.kind, p.moving, p.phase);
+      let frame = walkFrame(c.kind, p.moving, p.phase);
+      if (c.kind === "you") {
+        // off again: down to wherever you are walking by now
+        const down = hopAt(hopRef.current, p, t, toCamera);
+        if (down) {
+          p = { ...p, ...down };
+          frame = "a";
+        }
+        hopRef.current.last = { x: p.x, y: p.y, z: p.z };
+      }
       // wardrobe variety: each resident keeps one of twelve looks for life
       const look2 = c.kind === "person" ? `npc${c.seed % CITIZENS.length}` : c.kind;
       // two people talking are the scene: no tower may stand in front of them
@@ -2321,6 +2435,12 @@ export function City3D({
       if (em && em.key === c.key && now < em.until) {
         place(em.icon, p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight(em.icon), 0, front);
       }
+      // it is not here yet
+      if (c.kind === "you" && out?.phase === "wait" && t - out.since > 0.5) {
+        // clear of the tallest hat there is
+        const dots = `emote_wait_${1 + (Math.floor((t - out.since) * 2) % 3)}`;
+        place(dots, p.x, p.y + SPRITE_WORLD_H.you + 0.45, p.z, spriteHeight(dots), 0, 0);
+      }
       if (enc && enc.phase === "walk" && c.key === enc.key && !(em && em.key === c.key && now < em.until)) {
         place("emote_notice", p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight("emote_notice"), 0, front);
       }
@@ -2339,25 +2459,37 @@ export function City3D({
         x: on.x + Math.cos(camYaw) * right * TEXEL, z: on.z - Math.sin(camYaw) * right * TEXEL, up: on.up + up,
       });
       const flick = (t + 1.3) % 3.7 < 0.35;
+      const seated = Boolean(mine && seat && (mine.id === "tram" || mine.id === "cinema" || mine.bench));
+      petHopRef.current = hopStep(petHopRef.current, seated, t);
+      const hop = petHopRef.current;
+      /** in the air on the way to a seat, and once there, sat in it */
+      const settle = (name: string, on: Perch, side: 1 | -1, mirror: number, rows?: number) => {
+        const to = perchAt(seat!, on, side);
+        const up = hopAt(hop, to, t, toCamera);
+        if (up) place("pet_E_a", up.x, up.y, up.z, tall("pet_E_a"), leftward(hop.from!, to), 0);
+        else place(name, to.x, to.y, to.z, tall(name), mirror, 0, rows);
+        hop.last = { x: last.x, y: last.y, z: last.z };
+        petHeadRef.current = { x: last.x, y: last.y + Math.min(tall(name), (rows ?? Infinity) * TEXEL), z: last.z };
+      };
       if (mine && seat && mine.id === "tram") {
-        const w = tramWindow(camYaw);
-        const end = w.z === 0;
-        perch("pet_window", seat, { x: w.x + (end ? 0 : PET_WINDOW), z: w.z + (end ? 0.5 : 0), up: w.up }, 1, 0);
-        head("pet_window");
+        settle(petted ? "pet_S_shut" : flick ? "pet_S_f" : "pet_S_i", tramRoof(camYaw, true), 1, 0, ROOF_PET);
       } else if (mine && seat && mine.id === "cinema") {
         const side = Math.cos(camYaw) > -0.1 ? 1 : -1;
         const rel = mine.facing - camYaw;
         const back = Math.abs(Math.sin(rel)) > 0.9 ? "E" : Math.cos(rel) > 0 ? "S" : "N";
         const name = `pet_${back}_${petted && back === "S" ? "shut" : flick && back !== "N" ? "f" : "i"}`;
-        perch(name, seat, beside(cinemaSeat(camYaw), 14, -8), side, back === "E" && Math.sin(rel) < 0 ? 1 : 0);
-        head(name);
+        settle(name, beside(cinemaSeat(camYaw), 14, -8), side, back === "E" && Math.sin(rel) < 0 ? 1 : 0);
+      } else if (mine && seat && isToy(mine.id)) {
+        // on the ground beside it, looking on
+        const { across, up } = TOY_CAT[mine.id];
+        const look = mine.id === "swing" ? "E" : "S";
+        settle(petted ? "pet_S_shut" : `pet_${look}_${flick ? "f" : "i"}`, skyward(camYaw, across, up), 1, 0);
       } else if (mine?.bench && seat) {
         const wide = ornamentsRef.current.some((o) => o.id === "bench" && Math.hypot(o.x - seat.x, o.z - seat.z) < 0.1);
         // family: up on your lap, and asleep before you know it
         const lap = care.close === 3 && t - mine.since > 3;
         const name = lap ? "pet_curl" : petted ? "pet_S_shut" : flick ? "pet_S_f" : "pet_S_i";
-        perch(name, seat, beside(skyward(camYaw, 0, 0), lap ? 1 : 7, lap ? 0 : wide ? 7 : 5), 1, 0);
-        head(name);
+        settle(name, beside(skyward(camYaw, 0, 0), lap ? 1 : 7, lap ? 0 : wide ? 7 : 5), 1, 0);
       } else if (cat.play?.what === "nest" && cat.play.since !== null && nest) {
         // where its ears are drawn: at the rim of the box, or in the doorway
         petHeadRef.current = { x: nest.x, y: ornArt(nest) === "orn_pethouse" ? spriteHeight("orn_pethouse") * (13 / 30) : spriteHeight("orn_petbox") * 0.95, z: nest.z };
@@ -2373,8 +2505,12 @@ export function City3D({
           : petted ? "pet_S_shut"
           : cat.moving ? `pet_${dir}_${walkFrame("cat", true, petPhase(cat))}`
           : `pet_${dir}_${flick && dir !== "N" ? "f" : "i"}`;
-        place(name, cat.at.x, 0, cat.at.z, tall(name), at || petted ? 0 : side && Math.sin(rel) < 0 ? 1 : 0, 0);
-        head(name);
+        const down = hopAt(hop, { x: cat.at.x, y: 0, z: cat.at.z }, t, toCamera);
+        const by = down ?? { x: cat.at.x, y: 0, z: cat.at.z };
+        const shown = down ? `pet_${dir}_a` : name;
+        place(shown, by.x, by.y, by.z, tall(shown), at || petted ? 0 : side && Math.sin(rel) < 0 ? 1 : 0, 0);
+        hop.last = by;
+        head(shown);
       }
       const em = stateRef.current.emote;
       const over = petHeadRef.current as { x: number; y: number; z: number } | null;
@@ -4319,7 +4455,7 @@ export function City3D({
     if (!h || !canvas || !under) return null;
     const { py } = under;
     for (const sp of h.animSpots) if (sp.id && under.onSpot(sp)) return { id: sp.id };
-    for (const b of benchesOf(h.trees, ornamentsRef.current)) if (under.onSmall(b.name, b)) return { id: "bench", bench: { x: b.x, z: b.z } };
+    for (const b of seatsOf(h.trees, ornamentsRef.current)) if (under.onSmall(b.name, b)) return { id: b.id, bench: { x: b.x, z: b.z } };
     if (h.ground && h.groundMat!.uniforms.uAurora.value > 0 && !building) {
       // open sky, where the curtains hang: nothing of the island under here
       const g = groundPoint(clientX, clientY);
@@ -4437,14 +4573,19 @@ export function City3D({
     const from = whereYouAre(you, t);
     const seat = cinemaSeat(settledYawRef.current);
     const yaw = settledYawRef.current;
+    const near = Math.cos(yaw) > -0.1 ? 1 : -1; // the side of a tram line you are seen on
+    // round to the side of it you get on at
+    const foot = isToy(id) ? turned({ x: TOY_FOOT[id].across * TEXEL, z: TOY_FOOT[id].near }, yaw) : null;
     const goal = !spot
       ? { x: from.x - Math.sin(yaw) * 9, z: from.z - Math.cos(yaw) * 9 } // up the screen: that is where it hangs
       : id === "cinema" ? { x: spot.x + seat.x, z: spot.z + 1.6 }
       : id === "carousel" ? { x: spot.x + Math.sin(yaw) * 1.4, z: spot.z + Math.cos(yaw) * 1.4 }
       : id === "rocket" ? { x: spot.x + Math.sin(yaw) * 1.1, z: spot.z + Math.cos(yaw) * 1.1 }
       : id === "ferris" || id === "balloon" ? { x: spot.x + Math.sin(yaw) * 1.3, z: spot.z + Math.cos(yaw) * 1.3 }
+      : id === "tram" ? { x: spot.x, z: spot.z + near }
       : id === "observatory" ? { x: spot.x - 0.4, z: spot.z + 1.7 }
       : id === "bench" ? { x: spot.x, z: spot.z - 0.7 } // from the pavement
+      : foot ? { x: spot.x + foot.x, z: spot.z + foot.z }
       : { x: spot.x, z: spot.z };
     const things = [...h.trees, ...h.animSpots, ...ornamentsRef.current];
     const o: Outing = { ...setOut(id, pl, things, from, goal, t), ...(bench && { bench }) };
@@ -4471,6 +4612,8 @@ export function City3D({
     }
     loopRef.current?.();
   }, [whereYouAre]);
+
+  startOutingRef.current = startOuting;
 
   /** what you would walk round */
   const inTheWay = () => {
@@ -4744,6 +4887,7 @@ export function City3D({
         if (up) {
           calledRef.current = creature;
           thenRef.current = null;
+          nextRef.current = null;
           outingRef.current = letDown(out!, t);
         }
         onCreatureTap(creature, up);
@@ -4773,7 +4917,10 @@ export function City3D({
       }
       if (venue && up) {
         thenRef.current = null;
-        outingRef.current = letDown(out, t); // one thing at a time: down first
+        calledRef.current = null;
+        // one thing at a time: down first, and then on to that
+        nextRef.current = onOutingTap?.(venue.id) ? venue : null;
+        outingRef.current = letDown(out, t);
         return;
       }
       if (venue && onOutingTap?.(venue.id)) {
@@ -4793,6 +4940,7 @@ export function City3D({
         const day = g !== null && stateRef.current.plan.blocks.some((b) => g.x >= b.x && g.x < b.x + BLOCK_SPAN_X && g.z >= b.z && g.z < b.z + BLOCK_SPAN_Z);
         if (up) {
           calledRef.current = null; // never mind
+          nextRef.current = null;
           // down first, and then over there
           const to = g && !day && onGroundTap(g.x, g.z) ? standAt(g) : null;
           thenRef.current = to && { ...to, since: t };

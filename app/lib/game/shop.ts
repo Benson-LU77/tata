@@ -64,15 +64,15 @@ export const CATALOG: ShopItem[] = [
   { id: "phonebooth", name: "Phone booth", line: "You can make a call here.", cost: 55, kind: "decor", daily: true },
   { id: "vending", name: "Drinks machine", line: "Cold drinks at any hour.", cost: 55, kind: "decor", daily: true },
   { id: "busstop", name: "Bus stop", line: "With a seat for the wait.", cost: 40, kind: "decor", daily: true },
-  { id: "swing", name: "Swings", line: "A swing set with two seats.", cost: 65, kind: "decor", daily: true },
-  { id: "slide", name: "Slide", line: "A slide from a small park.", cost: 65, kind: "decor", daily: true },
+  { id: "swing", name: "Swings", line: "Tap it to have a swing.", cost: 65, kind: "decor", daily: true },
+  { id: "slide", name: "Slide", line: "Tap it to climb up and slide down.", cost: 65, kind: "decor", daily: true },
   { id: "snowman", name: "Snowman", line: "He wears a hat and never melts.", cost: 35, kind: "decor", daily: true },
   { id: "tent", name: "Tent", line: "A camping tent with a small fire.", cost: 60, kind: "decor", daily: true },
   { id: "bookbox", name: "Street library", line: "Take a book, leave a book.", cost: 45, kind: "decor", daily: true },
   { id: "well", name: "Well", line: "With a roof and a bucket.", cost: 55, kind: "decor", daily: true },
   { id: "foodcart", name: "Food cart", line: "A street stall with an awning.", cost: 80, kind: "decor", daily: true },
   { id: "streetclock", name: "Street clock", line: "A tall clock by the road.", cost: 50, kind: "decor", daily: true },
-  { id: "piano", name: "Piano", line: "Out on the street, for anyone to play.", cost: 80, kind: "decor", daily: true },
+  { id: "piano", name: "Piano", line: "Tap it to sit down and play.", cost: 80, kind: "decor", daily: true },
 ];
 
 export const DAILY_STOCK = 3;
