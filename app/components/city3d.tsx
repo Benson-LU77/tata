@@ -16,8 +16,8 @@ import { nearer, strollSpot, throughGate } from "../lib/city/stroll";
 import { buildAtlas } from "../lib/city/sprites/atlas";
 import { SPRITE_WORLD_H, TEXEL, spriteHeight } from "../lib/city/sprites/data";
 import {
-  type Perch, BURSTS, BURST_SIZE, BURST_STEPS, CINEMA_FRAMES, TRAM_VIEWS, TRAM_WIRE,
-  burstName, cinemaFrame, cinemaSeen, cinemaSeat, fireworkAt, tramAt, tramLine, tramRoof, tramSeen, turned,
+  type Perch, BURSTS, BURST_SIZE, BURST_STEPS, TRAM_VIEWS, TRAM_WIRE,
+  burstName, fireworkAt, tramAt, tramLine, tramRoof, tramSeen, turned,
 } from "../lib/city/sprites/landmarks";
 import {
   CAROUSEL_FRAMES, GANTRY_OFF, STEAM_FRAMES, type Seen,
@@ -44,7 +44,11 @@ import type { ChaseState } from "../lib/city/chase";
 import { type Closeness, type Pet, petPhase, petStep, toysNear } from "../lib/city/pet";
 import { capeOf, homeGround, isHome, plotOf, RAIL_STEP, yardAt } from "../lib/city/yard";
 import { beforeHouse, homeLawn, homeOf, inDoorway, within } from "../lib/city/home";
-import { type HouseState, chimney, houseSeen, smokeSeen } from "../lib/city/sprites/cottage";
+import { type HouseState, chimney, drawHouse, smokeSeen } from "../lib/city/sprites/cottage";
+import { cinemaCat, cinemaFrame, cinemaSeat, drawCinema } from "../lib/city/sprites/cinema";
+import { type NestArt, NEST_SIZE, NEST_WAY, drawNest } from "../lib/city/sprites/nest";
+import { type View, SHEET, onSheet } from "../lib/city/sprites/round";
+import { screenSpot, screenView, screenWay } from "../lib/city/pictures";
 import { composePet, type PetWear } from "../lib/city/sprites/pet";
 import { PET_KEY } from "../lib/game/cat";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
@@ -942,6 +946,9 @@ void main() {
 
 const PART_CODE = { wall: 0, street: 1, trim: 2, tank: 3, lantern: 4, panel: 5, cornice: 6, pool: 7, house: 8 } as const;
 
+type RoundId = "house" | "cinema" | "nest";
+type Round = { mesh: THREE.InstancedMesh; tex: THREE.DataTexture; drawn: string; view: View };
+
 type Handles = {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -982,12 +989,18 @@ type Handles = {
     /** things with sides of their own: the drawing to use, seen from here, and
      *  how far below its middle (drawn pixels) that drawing's last row lies */
     seen?: (yaw: number, t: number) => Seen;
+    /** worked out in the round, on a sheet of its own; `way`: where its front is */
+    round?: RoundId;
+    way?: number;
   }[];
   spriteMesh: THREE.InstancedMesh | null;
   spriteMat: THREE.ShaderMaterial | null;
   spriteFrames: Record<string, { x: number; y: number; w: number; h: number }>;
   spriteRect: THREE.InstancedBufferAttribute | null;
   spriteParam: THREE.InstancedBufferAttribute | null;
+  /** what stays put while the city turns, each on a sheet of its own, and what
+   *  is drawn on that by now */
+  rounds: Record<RoundId, Round> | null;
   ground: THREE.Mesh | null;
   groundMat: THREE.ShaderMaterial | null;
   creatures: Creature[];
@@ -1341,6 +1354,8 @@ export function City3D({
   /** getting on and off things: you, and your cat */
   /** your front door, and whether you are in */
   const houseRef = useRef<HouseState>("shut");
+  /** your cat's drawings as it is dressed, for when it is in its bed */
+  const petArtRef = useRef<{ rows: Record<string, string[]>; worn: string }>({ rows: {}, worn: "" });
   const hopRef = useRef<Hop>({ ...grounded });
   const petHopRef = useRef<Hop>({ ...grounded });
   const creatureTapRef = useRef(onCreatureTap);
@@ -1710,6 +1725,8 @@ export function City3D({
     const d = spot.drift?.(t);
     // some are drawn in layers, one over the other: the highest counts
     const top = Math.max(...h.animSpots.filter((s) => (s.goods ?? s.id) === id && s.x === spot.x && s.z === spot.z).map((s) => {
+      const round = s.round && h.rounds?.[s.round].view;
+      if (round) return ((round.h - round.foot) * TEXEL) / Math.cos(ELEVATION);
       const seen = s.seen?.(settledYawRef.current, t);
       return tall(seen?.name ?? s.frames[0]) + (((seen?.lift ?? 0) - (seen?.foot ?? 0)) * TEXEL) / Math.cos(ELEVATION);
     }));
@@ -2239,8 +2256,10 @@ export function City3D({
       // the drawing was picked for the angle the camera last rested at, but it
       // faces wherever the camera is now: your place on it goes round too
       const yaw = yawRef.current;
-      const foot = thing.seen?.(camYaw, t).foot ?? 0;
-      const at = turned({ x: on.x * drawn, z: on.z * drawn }, yaw - camYaw);
+      const round = thing.round && h.rounds?.[thing.round];
+      const foot = round ? round.view.foot : thing.seen?.(camYaw, t).foot ?? 0;
+      // what is worked out in the round has not moved: only you see it otherwise
+      const at = turned({ x: on.x * drawn, z: on.z * drawn }, round ? thing.way ?? 0 : yaw - camYaw);
       const ax = Math.sin(yaw);
       const az = Math.cos(yaw);
       const up = shownUp(on.up + above, foot, drawn) * TEXEL;
@@ -2260,17 +2279,54 @@ export function City3D({
     const toCamera = {
       x: Math.sin(yawRef.current) * Math.cos(ELEVATION), y: Math.sin(ELEVATION), z: Math.cos(yawRef.current) * Math.cos(ELEVATION),
     };
-    /** drawn in front of your house, when that is where they are */
+    /** drawn in front of your house or the cat's, when that is where they are */
+    const bed = nest && heldRef.current?.id !== "nest" ? { x: nest.x, z: nest.z, way: NEST_WAY, ...NEST_SIZE[ornArt(nest) as NestArt] } : null;
     const clear = <T extends { x: number; y: number; z: number }>(p: T): T => {
-      const k = house ? beforeHouse(house, p, yawRef.current, ELEVATION) : 0;
+      const k = Math.max(
+        house ? beforeHouse(house, p, yawRef.current, ELEVATION) : 0,
+        bed ? beforeHouse(bed, p, yawRef.current, ELEVATION) : 0,
+      );
       return k > 0 ? { ...p, x: p.x + toCamera.x * k, y: p.y + toCamera.y * k, z: p.z + toCamera.z * k } : p;
     };
+    /** on the side of the film where the chairs are, not behind it */
+    const inFront = (thing: Handles["animSpots"][number]) => Math.cos(yawRef.current - (thing.way ?? 0)) > -0.1;
     /** which way across the screen */
     const leftward = (from: Ground, to: Ground) =>
       (to.x - from.x) * Math.cos(camYaw) - (to.z - from.z) * Math.sin(camYaw) < 0 ? 1 : 0;
     // what you are carrying is drawn where your finger has it, before the roofs
     const inHand = (id?: string) => (id !== undefined && heldRef.current?.id === id ? heldRef.current.off : null);
     const playing = !encRef.current && outingRef.current?.phase === "there" && isToy(outingRef.current.id) ? outingRef.current : null;
+    /** turned with the ground it stands on, a frame at a time */
+    const stand = (id: RoundId, at: Ground & { y: number }, what: string, draw: (into: Uint8Array, yaw: number) => View, front = 0) => {
+      const own = h.rounds?.[id];
+      if (!own) return;
+      const yaw = yawRef.current;
+      const wanted = `${yaw} ${what}`;
+      if (own.drawn !== wanted) {
+        own.view = draw(own.tex.image.data as Uint8Array, yaw);
+        own.tex.needsUpdate = true;
+        own.drawn = wanted;
+      }
+      const { w: wide, h: high, foot } = own.view;
+      const near = (foot * TEXEL) / Math.sin(ELEVATION);
+      own.mesh.visible = true;
+      own.mesh.setMatrixAt(0, m.makeTranslation(at.x + Math.sin(yaw) * near, at.y, at.z + Math.cos(yaw) * near));
+      own.mesh.instanceMatrix.needsUpdate = true;
+      const [r, q] = [own.mesh.geometry.getAttribute("aRect"), own.mesh.geometry.getAttribute("aParam")];
+      r.setXYZW(0, 0, 0, wide, high);
+      q.setXYZ(0, high * TEXEL, 0, front);
+      r.needsUpdate = q.needsUpdate = true;
+    };
+    for (const own of Object.values(h.rounds ?? {})) own.mesh.visible = false;
+    const mineAt = h.animSpots.find((s) => s.id === "house");
+    if (mineAt) stand("house", mineAt, houseRef.current, (into, yaw) => drawHouse(into, yaw, houseRef.current));
+    const film = h.animSpots.find((s) => s.id === "cinema");
+    if (film) {
+      const off = inHand("cinema");
+      const n = cinemaFrame(t);
+      stand("cinema", { x: film.x + (off?.x ?? 0), y: film.y + (off?.y ?? 0), z: film.z + (off?.z ?? 0) }, `${n} ${film.way}`,
+        (into, yaw) => drawCinema(into, yaw - (film.way ?? 0), n), off ? 2 : 0);
+    }
     // street ornaments: bought once, standing every night
     for (const orn of ornamentsRef.current) {
       const off = inHand(orn.id);
@@ -2284,8 +2340,15 @@ export function City3D({
         : playing.id === "piano" ? "orn_piano_open" : ornArt(orn);
       // at home: awake for a while, and then not
       const at = orn.id === "nest" && !off ? petRef.current?.play : null;
-      const home = at?.what === "nest" && at.since !== null ? (t - at.since > 4 ? "_z" : "_in") : "";
-      place(art + home, orn.x + (off?.x ?? 0), off?.y ?? 0, orn.z + (off?.z ?? 0), spriteHeight(art), 0, off ? 2 : 0);
+      if (orn.id === "nest") {
+        const asleep = at?.what === "nest" && at.since !== null && t - at.since > 4;
+        const cat = at?.what !== "nest" || at.since === null ? null
+          : !asleep ? "pet_S_i" : art === "orn_petbox" ? "pet_curl" : "pet_S_shut";
+        stand("nest", { x: orn.x + (off?.x ?? 0), y: off?.y ?? 0, z: orn.z + (off?.z ?? 0) }, `${art} ${cat} ${petArtRef.current.worn}`,
+          (into, yaw) => drawNest(into, yaw, art as NestArt, cat && petArtRef.current.rows[cat]), off ? 2 : 0);
+        continue;
+      }
+      place(art, orn.x + (off?.x ?? 0), off?.y ?? 0, orn.z + (off?.z ?? 0), spriteHeight(art), 0, off ? 2 : 0);
     }
     for (let i = 0; i < h.creatures.length; i += 1) {
       const c = h.creatures[i];
@@ -2392,8 +2455,9 @@ export function City3D({
           seat = { name, on: horseBack(camYaw, t, horse), side: behind ? -1 : 1, mirror: turnedRound, over: 24 };
         } else {
           // eyes on the screen: from its corners that is your back, like the rest
-          const back = Math.abs(sx) > 0.9 ? "E" : sz > 0 ? "S" : "N";
-          seat = { name: `you_${back}_i`, on: cinemaSeat(camYaw), side: Math.cos(camYaw) > -0.1 ? 1 : -1, mirror: back === "E" ? mirror : 0, over: 17, rows: 15 };
+          const gaze = (venue.way ?? 0) + Math.PI - camYaw;
+          const back = Math.abs(Math.sin(gaze)) > 0.9 ? "E" : Math.cos(gaze) > 0 ? "S" : "N";
+          seat = { name: `you_${back}_i`, on: cinemaSeat, side: inFront(venue) ? 1 : -1, mirror: back === "E" && Math.sin(gaze) < 0 ? 1 : 0, over: 17, rows: 15 };
         }
         if (seat) {
           const to = perchAt(venue, seat.on, seat.side);
@@ -2524,11 +2588,10 @@ export function City3D({
       if (mine && seat && mine.id === "tram") {
         settle(petted ? "pet_S_shut" : flick ? "pet_S_f" : "pet_S_i", tramRoof(camYaw, true), 1, 0, ROOF_PET);
       } else if (mine && seat && mine.id === "cinema") {
-        const side = Math.cos(camYaw) > -0.1 ? 1 : -1;
-        const rel = mine.facing - camYaw;
+        const rel = (seat.way ?? 0) + Math.PI - camYaw;
         const back = Math.abs(Math.sin(rel)) > 0.9 ? "E" : Math.cos(rel) > 0 ? "S" : "N";
         const name = `pet_${back}_${petted && back === "S" ? "shut" : flick && back !== "N" ? "f" : "i"}`;
-        settle(name, beside(cinemaSeat(camYaw), 14, -8), side, back === "E" && Math.sin(rel) < 0 ? 1 : 0);
+        settle(name, cinemaCat, inFront(seat) ? 1 : -1, back === "E" && Math.sin(rel) < 0 ? 1 : 0);
       } else if (mine && seat && isToy(mine.id)) {
         // on the ground beside it, looking on
         const { across, up } = TOY_CAT[mine.id];
@@ -2542,7 +2605,7 @@ export function City3D({
         settle(name, beside(skyward(camYaw, 0, 0), lap ? 1 : 7, lap ? 0 : wide ? 7 : 5), 1, 0);
       } else if (cat.play?.what === "nest" && cat.play.since !== null && nest) {
         // where its ears are drawn: at the rim of the box, or in the doorway
-        petHeadRef.current = { x: nest.x, y: ornArt(nest) === "orn_pethouse" ? spriteHeight("orn_pethouse") * (13 / 30) : spriteHeight("orn_petbox") * 0.95, z: nest.z };
+        petHeadRef.current = { x: nest.x, y: ornArt(nest) !== "orn_pethouse" ? 1.2 : Math.cos(yawRef.current - NEST_WAY) > 0.3 ? 0.5 : 1.9, z: nest.z };
       } else {
         const rel = cat.facing - camYaw;
         const side = Math.abs(Math.sin(rel)) >= Math.abs(Math.cos(rel)) - 1e-6;
@@ -2585,7 +2648,10 @@ export function City3D({
       const dx = off && over ? nest.x + off.x - over.x : 0;
       const dz = off && over ? nest.z + off.z - over.z : 0;
       const put = (name: string, at: Ground, mirror = 0) =>
-        place(name, at.x + dx, off?.y ?? 0, at.z + dz, spriteHeight(name), mirror, off ? 2 : 0);
+{
+        const p = clear({ x: at.x + dx, y: off?.y ?? 0, z: at.z + dz });
+        place(name, p.x, p.y, p.z, spriteHeight(name), mirror, off ? 2 : 0);
+      };
       for (const what of ["yarn", "post"] as const) {
         if (!care[what]) continue;
         // it rolls when it is batted
@@ -2636,7 +2702,7 @@ export function City3D({
     // fixed-point animations: water, boats, lanterns, the hourly bell
     for (const sp of h.animSpots) {
       const fi = sp.pick(t);
-      if (fi < 0) continue;
+      if (fi < 0 || sp.round) continue;
       const own = sp.drift?.(t);
       const off = inHand(sp.goods ?? sp.id);
       const d = off ? { x: off.x + (own?.x ?? 0), y: off.y + (own?.y ?? 0), z: off.z + (own?.z ?? 0) } : own;
@@ -2656,7 +2722,7 @@ export function City3D({
       }
       place(sp.frames[fi] ?? sp.frames[0], sp.x + (d?.x ?? 0), sp.y + (d?.y ?? 0), sp.z + (d?.z ?? 0), spriteHeight(sp.frames[0]), 0, front);
     }
-    const mineAt = h.animSpots.find((s) => s.id === "house");
+    // the chimney goes round with the house: so does its smoke
     if (mineAt) perch(smokeSeen(t, houseRef.current === "home"), mineAt, chimney, 1, 0);
     for (; si < h.spriteMesh.count; si += 1) rect.setXYZW(si, 0, 0, 0, 0);
     h.spriteMesh.instanceMatrix.needsUpdate = true;
@@ -3375,6 +3441,7 @@ export function City3D({
       spriteFrames: {},
       spriteRect: null,
       spriteParam: null,
+      rounds: null,
       ground: null,
       groundMat: new THREE.ShaderMaterial({
         uniforms: {
@@ -3431,6 +3498,34 @@ export function City3D({
         transparent: false,
         side: THREE.DoubleSide,
       });
+    }
+
+    // the same kind of drawing, but redrawn as the city turns
+    {
+      const round = (): Round => {
+        const tex = new THREE.DataTexture(new Uint8Array(SHEET * SHEET * 4), SHEET, SHEET, THREE.RGBAFormat, THREE.UnsignedByteType);
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.NearestFilter;
+        const g = new THREE.PlaneGeometry(1, 1);
+        g.translate(0, 0.5, 0);
+        g.setAttribute("aRect", new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
+        g.setAttribute("aParam", new THREE.InstancedBufferAttribute(new Float32Array(3), 3));
+        const mat = new THREE.ShaderMaterial({
+          // all but the sheet is shared with everybody else
+          uniforms: { ...hRef.current!.spriteMat!.uniforms, uTex: { value: tex }, uAtlas: { value: SHEET } },
+          vertexShader: SPRITE_VERT,
+          fragmentShader: SPRITE_FRAG,
+          blending: THREE.NoBlending,
+          transparent: false,
+          side: THREE.DoubleSide,
+        });
+        const mesh = new THREE.InstancedMesh(g, mat, 1);
+        mesh.frustumCulled = false;
+        mesh.visible = false;
+        scene.add(mesh);
+        return { mesh, tex, drawn: "", view: { w: 1, h: 1, foot: 0 } };
+      };
+      hRef.current.rounds = { house: round(), cinema: round(), nest: round() };
     }
 
     // weather particles — one mesh, repurposed for rain or snow
@@ -3888,24 +3983,22 @@ export function City3D({
       const free = freeOf(bi);
       // the emptiest corner: farthest from the buildings already there
       const lots = plan.lots.filter((l) => Math.abs(l.x - blk.x) < 9 * CELL && Math.abs(l.z - blk.z) < 8 * CELL);
-      let best = -1;
-      let bd = -1;
-      free.forEach((c, i) => {
-        if (claimed({ x: c.cx, z: c.cz }, id)) return;
-        // the newer ones keep clear of the big things already standing, too
-        const others: Ground[] = roomy
-          ? [
-              ...lots,
-              ...spots.filter((s) => s.y === 0 && s.id !== "tram" && s.id !== "observatory").map((s) => homes.get(s.goods ?? s.id ?? "") ?? s),
-              ...(plan.tonight ? [plan.tonight] : []),
-            ]
-          : lots;
-        const d = others.reduce((lo, l) => Math.min(lo, Math.hypot(l.x - c.cx, l.z - c.cz)), 99);
-        if (d > bd) { bd = d; best = i; }
-      });
-      if (best < 0) return { x: blk.x + meadowX * CELL, z: blk.z - CELL * 1.2 };
-      const cell = free.splice(best, 1)[0];
-      return { x: cell.cx, z: cell.cz };
+      // the newer ones keep clear of the big things already standing, too
+      const others: Ground[] = roomy
+        ? [
+            ...lots,
+            ...spots.filter((s) => s.y === 0 && s.id !== "tram" && s.id !== "observatory").map((s) => homes.get(s.goods ?? s.id ?? "") ?? s),
+            ...(plan.tonight ? [plan.tonight] : []),
+          ]
+        : lots;
+      const room = (c: Ground) => others.reduce((lo, l) => Math.min(lo, Math.hypot(l.x - c.x, l.z - c.z)), 99);
+      const open = free.map((c, i) => ({ x: c.cx, z: c.cz, i })).filter((c) => !claimed(c, id));
+      // and a film wants nothing in front of it
+      const best = id === "cinema" ? screenSpot(plan.lots, open, room)
+        : open.reduce<(typeof open)[number] | null>((a, c) => (a && room(a) >= room(c) ? a : c), null);
+      if (!best) return { x: blk.x + meadowX * CELL, z: blk.z - CELL * 1.2 };
+      free.splice(best.i, 1);
+      return { x: best.x, z: best.z };
     };
     if (decor.ferris && plan.blocks.length > 0) {
       const at = standOn("ferris", plan.blocks.length - 1, 4.75);
@@ -3926,7 +4019,7 @@ export function City3D({
     }
     if (decor.cinema && plan.blocks.length > 0) {
       const at = standOn("cinema", Math.min(1, plan.blocks.length - 1), 5.6, true);
-      spots.push({ id: "cinema", x: at.x, y: 0, z: at.z, frames: CINEMA_FRAMES, pick: cinemaFrame, seen: cinemaSeen });
+      spots.push({ id: "cinema", x: at.x, y: 0, z: at.z, frames: [], pick: cinemaFrame, round: "cinema", way: screenWay(plan.lots, at) });
     }
     if (decor.carousel && plan.blocks.length > 0) {
       const at = standOn("carousel", plan.blocks.length - 1, 3.4, true);
@@ -4050,7 +4143,7 @@ export function City3D({
 
     // your own house, from the first evening: it turns with the city
     const house = hasPet ? homeOf(plan.blocks) : null;
-    if (house) spots.push({ id: "house", x: house.x, y: 0, z: house.z, frames: ["cottage_1_shut"], pick: () => 0, seen: (yaw) => houseSeen(yaw, houseRef.current) });
+    if (house) spots.push({ id: "house", x: house.x, y: 0, z: house.z, frames: [], pick: () => 0, round: "house" });
 
     // the island itself: a terrain-mapped plane with an organic coastline
     {
@@ -4228,7 +4321,9 @@ export function City3D({
   useEffect(() => {
     const h = hRef.current;
     if (!h || !h.spriteMat) return;
-    const atlas = buildAtlas({ ...composeYou(look), ...outingFrames(composeYou(look)), ...composeCitizens(), ...composePet(pet.wear, pet.close) });
+    const cat = composePet(pet.wear, pet.close);
+    petArtRef.current = { rows: cat, worn: `${pet.wear} ${pet.close}` };
+    const atlas = buildAtlas({ ...composeYou(look), ...outingFrames(composeYou(look)), ...composeCitizens(), ...cat });
     const tex = new THREE.DataTexture(atlas.data, atlas.size, atlas.size, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
@@ -4482,6 +4577,15 @@ export function City3D({
       const d = sp.drift?.(t);
       const at = { x: sp.x + (d?.x ?? 0), z: sp.z + (d?.z ?? 0) };
       const y = sp.y + (d?.y ?? 0);
+      const reach = [0, -2, 2];
+      const round = sp.round && h.rounds?.[sp.round];
+      if (round) {
+        const { view, tex } = round;
+        const out = (view.foot * TEXEL) / Math.sin(ELEVATION);
+        const q = from(at.x + Math.sin(yaw) * out, y, at.z + Math.cos(yaw) * out);
+        return !hidden(at) && reach.some((a) => reach.some((b) =>
+          onSheet(tex.image.data as Uint8Array, view, Math.floor(q.right + view.w / 2) + a, Math.floor(view.h - q.up) + b))) ? at : null;
+      }
       const v = sp.seen?.(yaw, t);
       if (!v && sp.id === "fireworks") {
         // sparks are mostly gaps: anywhere in the flower will do
@@ -4493,7 +4597,6 @@ export function City3D({
       if (hidden(at)) return null;
       const name = v?.name ?? sp.frames[fi] ?? sp.frames[0];
       const f = h.spriteFrames[name];
-      const reach = [0, -2, 2];
       return f && reach.some((a) => reach.some((b) => inked(name, Math.floor(q.right + f.w / 2) + a, Math.floor(f.h - q.up) + b, v?.mirror ?? 0))) ? at : null;
     };
     /** something low and small: a finger may land a little above it */
@@ -4633,14 +4736,17 @@ export function City3D({
     const { plan: pl } = stateRef.current;
     const t = lastDrawRef.current / 1000;
     const from = whereYouAre(you, t);
-    const seat = cinemaSeat(settledYawRef.current);
     const yaw = settledYawRef.current;
     const near = Math.cos(yaw) > -0.1 ? 1 : -1; // the side of a tram line you are seen on
     // round to the side of it you get on at
     const foot = isToy(id) ? turned({ x: TOY_FOOT[id].across * TEXEL, z: TOY_FOOT[id].near }, yaw) : null;
+    // behind your chair, whichever way the screen faces
+    const way = h.animSpots.find((s) => s.id === "cinema")?.way ?? 0;
+    const aisle = turned({ x: cinemaSeat.x, z: cinemaSeat.z + 0.65 }, way);
+    if (id === "cinema" && spot) yawTargetRef.current = screenView(pl.lots, spot, way, yawTargetRef.current);
     const goal = !spot
       ? { x: from.x - Math.sin(yaw) * 9, z: from.z - Math.cos(yaw) * 9 } // up the screen: that is where it hangs
-      : id === "cinema" ? { x: spot.x + seat.x, z: spot.z + 1.6 }
+      : id === "cinema" ? { x: spot.x + aisle.x, z: spot.z + aisle.z }
       : id === "carousel" ? { x: spot.x + Math.sin(yaw) * 1.4, z: spot.z + Math.cos(yaw) * 1.4 }
       : id === "rocket" ? { x: spot.x + Math.sin(yaw) * 1.1, z: spot.z + Math.cos(yaw) * 1.1 }
       : id === "ferris" || id === "balloon" ? { x: spot.x + Math.sin(yaw) * 1.3, z: spot.z + Math.cos(yaw) * 1.3 }

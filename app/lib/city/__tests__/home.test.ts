@@ -8,7 +8,9 @@ import { HOME_SECONDS, aboard, goOn, headHome, indoors, setOut, wayTo, type Outi
 import { petStep, type Pet } from "../pet";
 import { CELL, planCity } from "../plan";
 import { BLOCK_SPAN_Z, roadFrom } from "../residents";
-import { COTTAGE_PX, chimney, houseSeen, smokeSeen } from "../sprites/cottage";
+import { COTTAGE_PX, type HouseState, chimney, drawHouse, smokeSeen } from "../sprites/cottage";
+import { inkAt } from "../sprites/ink";
+import { SHEET } from "../sprites/round";
 import { SPRITES } from "../sprites/data";
 import { strollSpot } from "../stroll";
 import { TERRAIN_RES, T_CAPE, T_GRASS, T_PATH, T_PLAZA, T_WATER, terrainFor } from "../terrain";
@@ -149,16 +151,40 @@ describe("being in", () => {
 });
 
 describe("how it looks", () => {
-  it("has a drawing for every way the city turns, and every state", () => {
-    for (let i = -8; i < 16; i += 1) for (const state of ["shut", "open", "home"] as const) {
-      const v = houseSeen((i * Math.PI) / 4, state);
-      expect(SPRITES[v.name], v.name).toBeDefined();
-      expect(v.foot).toBeGreaterThan(5);
+  const sheet = (yaw: number, state: HouseState) => {
+    const data = new Uint8Array(SHEET * SHEET * 4);
+    const view = drawHouse(data, yaw, state);
+    const ink = (x: number, y: number) => (data[(y * SHEET + x) * 4 + 3] === 255 ? -1 : data[(y * SHEET + x) * 4 + 3] >> 3);
+    return { ...view, all: Array.from({ length: view.h }, (_, y) => Array.from({ length: view.w }, (_x, x) => ink(x, y))) };
+  };
+  it("stays put while the city turns: a little turn changes a little", () => {
+    const off = (a: number[][], b: number[][]) => {
+      let n = 0;
+      let of = 0;
+      for (let y = 0; y < Math.max(a.length, b.length); y += 1) for (let x = 0; x < a[0].length; x += 1) {
+        const [p, q] = [a[y]?.[x] ?? -1, b[y]?.[x] ?? -1];
+        if (p >= 0 || q >= 0) of += 1;
+        if ((p >= 0) !== (q >= 0)) n += 1; // its shape, whatever the ink
+      }
+      return n / of;
+    };
+    let was = sheet(0, "shut").all;
+    for (let d = 1; d <= 360; d += 1) {
+      const now = sheet((d * Math.PI) / 180, "shut").all;
+      expect(off(was, now), `${d}`).toBeLessThan(0.06);
+      was = now;
     }
-    for (const rows of Object.values(COTTAGE_PX)) for (const r of rows) expect(r).toMatch(/^[0-9a-j.]+$/);
+    // and half way to the next rest it is neither the one nor the other
+    const half = sheet(Math.PI / 8, "shut").all;
+    for (const rest of [0, Math.PI / 4]) expect(off(half, sheet(rest, "shut").all)).toBeGreaterThan(0.08);
   });
-  it("has light in the windows whichever side you see", () => {
-    for (let i = 0; i < 8; i += 1) expect(COTTAGE_PX[`cottage_${i}_shut`].join("")).toMatch(/f/);
+  it("fits its sheet from anywhere, and has light in a window from every corner", () => {
+    for (let d = 0; d < 360; d += 5) for (const state of ["shut", "open", "home"] as const) {
+      const { all } = sheet((d * Math.PI) / 180, state);
+      expect(Math.max(...all[0], ...all.map((r) => Math.max(r[0], r[r.length - 1])))).toBe(-1);
+      expect(all.flat().some((c) => c === inkAt("f"))).toBe(true);
+      expect(all.flat().every((c) => c < 20)).toBe(true);
+    }
   });
   it("smokes all the time, and more when you are in", () => {
     const ink = (home: boolean) => Array.from({ length: 16 }, (_, k) => COTTAGE_PX[smokeSeen(k / 5, home)].join("").replace(/\./g, "").length);

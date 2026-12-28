@@ -9,12 +9,10 @@ describe("sprite sheet integrity", () => {
   it("every sprite uses only legal pixels and uniform row widths", () => {
     for (const [name, rows] of Object.entries({ ...SPRITES, ...ORNAMENTS_PX, ...composeCitizens() })) {
       const width = rows[0]?.length ?? 0;
-      // amber is yours: of all that stands in the city, only your house has it
-      const legal = name.startsWith("cottage_") ? `${LEGAL_INK}abcdefghij` : LEGAL_INK;
       for (const row of rows) {
         expect(row.length, name).toBe(width);
         // a row at a time: one expect to a pixel took longer than the test may
-        expect([...row].filter((ch) => !legal.includes(ch)), name).toEqual([]);
+        expect([...row].filter((ch) => !LEGAL_INK.includes(ch)), name).toEqual([]);
       }
     }
   });

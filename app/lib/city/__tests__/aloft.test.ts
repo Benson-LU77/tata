@@ -12,7 +12,7 @@ import { BLOCK_SPAN_X, BLOCK_SPAN_Z } from "../residents";
 import {
   BALLOON_DOWN, DOME_FRAMES, METEORS, WHEEL_TURN, balcony, balloonBetween, basket, benchSeat, cabin, domeSeen, glideAt, glideTo, meteorAt, wheelBoards, wheelSeen, type Glide,
 } from "../sprites/aloft";
-import { cinemaSeat, turned } from "../sprites/landmarks";
+import { turned } from "../sprites/landmarks";
 import { composeYou, DEFAULT_LOOK } from "../sprites/compose";
 import { SPRITES } from "../sprites/data";
 
@@ -83,7 +83,7 @@ describe("places with a view", () => {
     const across = (p: { x: number; z: number }, yaw: number) => p.x * Math.cos(yaw) - p.z * Math.sin(yaw);
     const nearer = (p: { x: number; z: number }, yaw: number) => p.x * Math.sin(yaw) + p.z * Math.cos(yaw);
     for (let rested = 0; rested < 7; rested += Math.PI / 4) {
-      for (const on of [balcony(rested), basket(rested), benchSeat(rested), cabin(rested, 412, 400), cinemaSeat(rested)]) {
+      for (const on of [balcony(rested), basket(rested), benchSeat(rested), cabin(rested, 412, 400)]) {
         for (let by = -3.2; by < 3.2; by += 0.2) {
           const now = turned(on, by);
           expect(across(now, rested + by)).toBeCloseTo(across(on, rested), 9);

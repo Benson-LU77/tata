@@ -24,11 +24,11 @@ export const within = (home: Ground, p: Ground, room: number): boolean =>
   Math.abs(p.x - home.x) < WALLS.w / 2 + room && Math.abs(p.z - home.z) < WALLS.d / 2 + room;
 
 /** does the straight way from a to b go through the house, `room` included? */
-export function through(home: Ground, a: Ground, b: Ground, room: number): boolean {
+export function through(home: Ground, a: Ground, b: Ground, room: number, hw = WALLS.w / 2, hd = WALLS.d / 2): boolean {
   let [from, to] = [0, 1];
   for (const [p, d, mid, half] of [
-    [a.x, b.x - a.x, home.x, WALLS.w / 2 + room],
-    [a.z, b.z - a.z, home.z, WALLS.d / 2 + room],
+    [a.x, b.x - a.x, home.x, hw + room],
+    [a.z, b.z - a.z, home.z, hd + room],
   ]) {
     if (Math.abs(d) < 1e-9) {
       if (Math.abs(p - mid) >= half) return false;
@@ -90,16 +90,28 @@ export function homeLawn(blocks: Ground[]) {
   };
 }
 
+/** something with walls: yours, or the cat's. `way`: where its front is */
+export type Walled = Ground & { hw?: number; hd?: number; way?: number };
+
 /** somebody near the walls on the side that shows is in front of the house,
  *  though its drawing stands as near as its nearest corner. How far towards
  *  the camera to set them; it moves nothing in the picture */
-export function beforeHouse(home: Ground, p: Ground, yaw: number, elevation: number): number {
+export function beforeHouse(home: Walled, p: Ground, from: number, elevation: number): number {
+  const { hw = WALLS.w / 2, hd = WALLS.d / 2, way = 0 } = home;
+  const yaw = from - way;
   const [s, c] = [Math.sin(yaw), Math.cos(yaw)];
-  const nearest = Math.abs(s) * (WALLS.w / 2) + Math.abs(c) * (WALLS.d / 2) + 0.5;
-  const toward = (p.x - home.x) * s + (p.z - home.z) * c;
-  const across = (p.x - home.x) * c - (p.z - home.z) * s;
+  const [dx, dz] = [p.x - home.x, p.z - home.z];
+  // where they are as its front faces
+  const [x, z] = [dx * Math.cos(way) - dz * Math.sin(way), dx * Math.sin(way) + dz * Math.cos(way)];
+  const nearest = Math.abs(s) * hw + Math.abs(c) * hd + 0.5;
+  const toward = x * s + z * c;
+  const across = x * c - z * s;
   if (toward > nearest || toward < -4 || Math.abs(across) > 4) return 0;
-  if (through(home, p, { x: p.x + s * 9, z: p.z + c * 9 }, 0)) return 0; // behind it
+  if (through({ x: 0, z: 0 }, { x, z }, { x: x + s * 9, z: z + c * 9 }, 0, hw, hd)) return 0; // behind it
+  // beside it: behind, if they are further off than the corner on that side
+  const beside = Math.sign(across);
+  if (Math.abs(across) >= Math.abs(c) * hw + Math.abs(s) * hd &&
+    toward < beside * (hw * s * Math.sign(c) - hd * c * Math.sign(s))) return 0;
   // who is nearer stays nearer
   return (nearest - toward) * Math.cos(elevation) + 0.06 + (toward + 4) * 0.03;
 }

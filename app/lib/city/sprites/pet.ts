@@ -55,15 +55,6 @@ const over = (rows: string[], patches: Patch[], inside = false): string[] => {
   return out.map((r) => r.join(""));
 };
 
-/** set into a drawing: only what falls in the opening shows */
-const within = (rows: string[], art: string[], at: { x: number; y: number }, open: { x0: number; x1: number; y0: number; y1: number }) =>
-  rows.map((row, y) =>
-    [...row].map((ch, x) => {
-      const ink = art[y - at.y]?.[x - at.x];
-      return ink && ink !== "." && x >= open.x0 && x < open.x1 && y >= open.y0 && y < open.y1 ? ink : ch;
-    }).join(""),
-  );
-
 /** eyes shut: a lid where the upper pixel was, a lash below */
 const SHUT: Patch[] = [[5, 2, "555555555"], [6, 2, "5115555115"]];
 
@@ -93,13 +84,5 @@ export function composePet(wear: PetWear = "collar", close = 1): Record<string, 
   out.pet_curl = over(pale(PET_THINGS_PX.pet_curl), worn.curl);
   // against a lit window it is the dark cat that shows
   out.pet_window = over(PET_THINGS_PX.pet_window, worn.window);
-  const box = PET_THINGS_PX.orn_petbox;
-  const boxed = { x0: 0, x1: 28, y0: 0, y1: 10 };
-  out.orn_petbox_in = within(box, out.pet_S_i, { x: 7, y: 0 }, boxed);
-  out.orn_petbox_z = within(box, out.pet_curl, { x: 5, y: 2 }, boxed);
-  const house = PET_THINGS_PX.orn_pethouse;
-  const door = { x0: 10, x1: 22, y0: 17, y1: 28 };
-  out.orn_pethouse_in = within(house, out.pet_S_i, { x: 9, y: 17 }, door);
-  out.orn_pethouse_z = within(house, out.pet_S_shut, { x: 9, y: 17 }, door);
   return out;
 }
