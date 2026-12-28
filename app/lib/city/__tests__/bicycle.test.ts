@@ -167,6 +167,18 @@ describe("you on it", () => {
     expect(SPRITES.orn_bicycle.length).toBeLessThan(looks[0].you_E_i.length * 0.65);
   });
 
+  it("all of you goes into it, not only your feet, and never by more than a dot", () => {
+    const frames = outingFrames(looks[0]);
+    for (const dir of ["E", "SE", "NE", "S", "N"] as const) {
+      const tops = Array.from({ length: RIDE_FRAMES[dir] }, (_, i) =>
+        frames[`ride_${dir}_${i}`].findIndex((r) => /[a-j]/.test(r)));
+      expect(Math.max(...tops) - Math.min(...tops), dir).toBe(1);
+      // down once for each foot
+      const dips = tops.filter((y, i) => y > tops[(i + tops.length - 1) % tops.length]).length;
+      expect(dips, dir).toBe(2);
+    }
+  });
+
   it("from behind, more of you shows than of the wheel", () => {
     const rows = outingFrames(looks[0])[rideFrame("NE", 0)];
     const back = rows.slice(12, 19).join("");

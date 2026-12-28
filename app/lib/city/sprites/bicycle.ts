@@ -5,7 +5,6 @@
  * the shader leaves both alone.
  */
 import { inkOf, put, text } from "./toys";
-import { Sheet } from "./turning";
 
 /** across, towards you, away, and the two ways a street slants */
 export type Dir = "E" | "S" | "N" | "SE" | "NE";
@@ -34,58 +33,103 @@ export const rideFoot = (dir: Dir) => (dir === "SE" || dir === "NE" ? SLANT_FOOT
 const amber = (rows: string[]) => rows.map((r) => r.replace(/[0-9]/g, (c) => "abcdefghij"[Number(c)]));
 
 const W = 25;
-const HUB = 7;
-const WHEEL = 4.9;
 /** rows of you above the bend of your legs, and how high that is */
 const BODY = 19;
 const HIP = 7;
 
+/** a wheel seen from a slant, coming down the street; going up it is the other
+ *  way round */
+const RIM = [
+  "..99....",
+  ".9..9...",
+  "9....9..",
+  "9.....9.",
+  "9.....9.",
+  "9......9",
+  "9......9",
+  ".5.....5",
+  ".5.....5",
+  "..5....5",
+  "...5..5.",
+  "....55..",
+];
+/** mudguards, over the back wheel and over the front one */
+const GUARD = ["..666...", ".6...6..", "6......."];
+const BASKET_DOWN = [
+  "...99..",
+  ".99339.",
+  "9333339",
+  "5993399",
+  "4549948",
+  "5455884",
+  ".45484.",
+];
+const BASKET_UP = [
+  "..999...",
+  "99333999",
+  "59993339",
+  "45459995",
+  "54545484",
+];
+
+type Dot = (x: number, y: number, ink: string) => void;
+const draw = (h: number, paint: (dot: Dot) => void): string[][] => {
+  const g = sheet(W, h);
+  paint((x, y, ink) => { if (g[y]?.[x] !== undefined && ink !== ".") g[y][x] = ink; });
+  return g;
+};
+const line = (dot: Dot, [x0, y0]: number[], [x1, y1]: number[], ink: string) => {
+  const n = Math.max(1, Math.abs(x1 - x0), Math.abs(y1 - y0));
+  for (let k = 0; k <= n; k += 1) dot(Math.round(x0 + ((x1 - x0) * k) / n), Math.round(y0 + ((y1 - y0) * k) / n), ink);
+};
+/** with a dark line round it, so it stands clear of whatever is behind */
+const lined = (g: string[][]) => g.map((r, y) => r.map((ch, x) =>
+  (ch === "." && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, k]) => !".0".includes(g[y + k]?.[x + i] ?? ".")) ? "0" : ch)).join(""));
+
 /** the parts of it along a slanted street, with its wheels turned so far */
-function parts(dir: "SE" | "NE", h: number, ground: number, roll: number) {
-  const c = Math.SQRT1_2;
-  const [ax, an, ox, on] = dir === "SE" ? [c, c, -c, c] : [c, -c, c, c];
-  /** so far ahead, so far out to the side nearest us, and so high */
-  const at = (ahead: number, out: number, z: number): [number, number, number] => [ahead * ax + out * ox, ahead * an + out * on, z];
-  const part = (draw: (s: Sheet) => void) => {
-    const s = new Sheet(W, h, ground);
-    draw(s);
-    const any = (x: number, y: number) => (s.ink[y]?.[x] ?? ".") !== ".";
-    // a line round it
-    return s.ink.map((r, y) => r.map((ch, x) => (ch === "." && (any(x + 1, y) || any(x - 1, y) || any(x, y + 1) || any(x, y - 1)) ? "0" : ch)).join(""));
-  };
-  const quarter = Math.PI / 2;
-  const axle = WHEEL + 0.6;
-  const wheel = (hub: number) => part((s) => {
-    for (let r = 0; r <= WHEEL; r += 0.25) {
-      for (let k = 0; k < 160; k += 1) {
-        const a = (k / 160) * Math.PI * 2;
-        const off = (((a + roll) % quarter) + quarter) % quarter;
-        const z = Math.sin(a) * r;
-        const ink = r > WHEEL - 0.85 ? (z > 2 ? "9" : z < -3 ? "4" : "5") : r < 0.8 ? "7" : Math.min(off, quarter - off) * r < 0.5 ? "5" : "0";
-        s.put(...at(hub + Math.cos(a) * r, 0, z + axle), ink);
-      }
+function parts(up: boolean, h: number, ground: number, roll: number) {
+  /** where on the sheet: so far ahead of the middle, and so high */
+  const at = (ahead: number, z: number) => [12 + ahead * Math.SQRT1_2, ground + (up ? -1 : 1) * ahead * 0.41 - z];
+  const flip = (rows: string[]) => (up ? rows.map((r) => [...r].reverse().join("")) : rows);
+  const stamp = (dot: Dot, rows: string[], x: number, y: number) => rows.forEach((r, j) => [...r].forEach((c, i) => dot(x + i, y + j, c)));
+  const wheel = (hub: number, guard: boolean) => lined(draw(h, (dot) => {
+    const [x, y] = at(hub, 5.5).map(Math.round);
+    const rim = flip(RIM);
+    rim.forEach((r, j) => {
+      const [a, b] = [r.search(/[59]/), r.length - 1 - [...r].reverse().join("").search(/[59]/)];
+      for (let i = a; i <= b; i += 1) dot(x - 4 + i, y - 6 + j, "2"); // the street, through it
+    });
+    // two spokes right across, and no more than that: they have to be seen to turn
+    for (const a of [roll, roll + Math.PI / 2]) {
+      const [i, k] = [Math.cos(a) * 3, (up ? -1 : 1) * Math.cos(a) * 1.8 - Math.sin(a) * 4.4];
+      line(dot, [x - 0.5 - i, y - 0.5 - k], [x - 0.5 + i, y - 0.5 + k], "4");
     }
-  });
-  const frame = part((s) => {
-    const tube = (a: [number, number], b: [number, number], ink: string) => s.rod(at(a[0], 0, a[1]), at(b[0], 0, b[1]), ink);
-    tube([-HUB, axle], [-0.5, 4.5], "6");
-    tube([-HUB, axle], [-2.8, 9.5], "6");
-    tube([-3, 10.5], [-0.5, 4.5], "6");
-    tube([-2.8, 9.5], [4.4, 9.8], "7");
-    tube([-0.5, 4.5], [4.4, 9.8], "6");
-    tube([-4.6, 11.4], [-1.6, 11.4], "7");
-  });
-  const fork = part((s) => s.rod(at(HUB, 0, axle), at(4.2, 0, 12.6), "7"));
-  const bars = part((s) => s.rod(at(3.6, -3.2, 12.8), at(3.6, 3.2, 12.8), "6"));
-  const basket = part((s) => {
-    for (let a = 5.6; a <= 8.8; a += 0.4)
-      for (let o = -2; o <= 2; o += 0.4)
-        for (let z = 9.2; z <= 12; z += 0.4) {
-          const rim = z > 11.3;
-          s.put(...at(a, o, z), rim ? "9" : Math.floor(z) % 2 === 0 && Math.abs(Math.floor(a - o)) % 2 === 0 ? "4" : "5");
-        }
-  });
-  return { at, rear: wheel(-HUB), front: wheel(HUB), frame, fork, bars, basket };
+    stamp(dot, rim, x - 4, y - 6);
+    for (const i of [-1, 0]) dot(x + i, y - 1, "7");
+    if (guard) stamp(dot, flip(GUARD), x - 4, y - 7);
+  }));
+  const frame = lined(draw(h, (dot) => {
+    line(dot, at(-7, 5.5), at(-0.5, 4.2), "6");
+    line(dot, at(-7, 5.5), at(-3, 9.5), "6");
+    line(dot, at(-3, 10.5), at(-0.5, 4.2), "6");
+    line(dot, at(-0.5, 4.2), at(4.6, 9), "6");
+    line(dot, at(-3, 9.6), at(4.6, 10), "7");
+  }));
+  const fork = lined(draw(h, (dot) => line(dot, at(7, 5.5), at(4.4, 12.5), "7")));
+  // all of it on the way down; going up, the end that shows beside you
+  const bars = lined(draw(h, (dot) => {
+    if (up) stamp(dot, ["77....", "..777.", ".....4"], 15, 11);
+    else stamp(dot, ["......4", "....77.", "..77...", "77.....", "4......"], 11, 12);
+  }));
+  const basket = lined(draw(h, (dot) => {
+    if (up) return stamp(dot, BASKET_UP, 16, 7);
+    stamp(dot, BASKET_DOWN, 14, 15);
+    // a lamp under it, for the way down
+    stamp(dot, ["77", "79"], 17, 22);
+  }));
+  /** the light at the back */
+  const tail = lined(draw(h, (dot) => { const [x, y] = at(-9.4, 9.4).map(Math.round); stamp(dot, ["7", "9"], x, y); }));
+  return { at, rear: wheel(-7, true), front: wheel(7, false), frame, fork, bars, basket, tail };
 }
 
 const sheet = (w: number, h: number) => Array.from({ length: h }, () => Array<string>(w).fill("."));
@@ -93,18 +137,9 @@ const sheet = (w: number, h: number) => Array.from({ length: h }, () => Array<st
 const SIDE = 15;
 /** from the side it is all thin lines, so those are set down one by one */
 export function sideOf(roll: number): { wheels: string[]; frame: string[]; front: string[] } {
-  const layer = (draw: (dot: (x: number, y: number, ink: string) => void) => void) => {
-    const g = sheet(W, SIDE);
-    draw((x, y, ink) => { if (g[y]?.[x] !== undefined) g[y][x] = ink; });
-    return g;
-  };
-  const line = (dot: (x: number, y: number, ink: string) => void, [x0, y0]: number[], [x1, y1]: number[], ink: string) => {
-    const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
-    for (let k = 0; k <= n; k += 1) dot(Math.round(x0 + ((x1 - x0) * k) / n), Math.round(y0 + ((y1 - y0) * k) / n), ink);
-  };
   const [rear, fore, axle] = [5, 19, 9];
   const quarter = Math.PI / 2;
-  const wheels = layer((dot) => {
+  const wheels = draw(SIDE, (dot) => {
     for (const hub of [rear, fore])
       for (let y = -5; y <= 5; y += 1)
         for (let x = -5; x <= 5; x += 1) {
@@ -115,7 +150,7 @@ export function sideOf(roll: number): { wheels: string[]; frame: string[]; front
           dot(hub + x, axle + y, d > 4.4 ? "0" : d > 3.5 ? (y < 1 ? "9" : "5") : d < 0.5 ? "7" : spoke ? "4" : "0");
         }
   });
-  const frame = layer((dot) => {
+  const frame = draw(SIDE, (dot) => {
     line(dot, [rear, axle], [11, 10], "6");
     line(dot, [rear, axle], [9, 4], "6");
     line(dot, [9, 3], [11, 10], "6");
@@ -123,13 +158,11 @@ export function sideOf(roll: number): { wheels: string[]; frame: string[]; front
     line(dot, [10, 5], [17, 4], "7");
     line(dot, [7, 2], [11, 2], "7");
   });
-  const front = layer((dot) => {
+  const front = draw(SIDE, (dot) => {
     line(dot, [17, 2], [fore, axle], "7");
     line(dot, [15, 1], [18, 1], "7");
     ["99999", "95959", "09990"].forEach((r, y) => [...r].forEach((c, x) => dot(19 + x, 2 + y, c)));
   });
-  const lined = (g: string[][]) => g.map((r, y) => r.map((ch, x) =>
-    (ch === "." && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, k]) => !".0".includes(g[y + k]?.[x + i] ?? ".")) ? "0" : ch)).join(""));
   return { wheels: text(wheels), frame: lined(frame), front: lined(front) };
 }
 
@@ -148,6 +181,8 @@ export function ridePoses(you: Record<string, string[]>): Record<string, string[
   const leg = (ink: string, shoe: string) => amber([`0${ink}${ink}${ink}0.`, `0${ink}${ink}${ink}0.`, `0${shoe}${shoe}${shoe}${shoe}0`, ".0000."]);
   const [near, far] = [leg(L, S), leg("3", "3")];
 
+  /** you go down a dot with each push, and come up again between */
+  const dip = (i: number, n: number) => (((i * 2) / n) % 1 < 0.5 ? 0 : 1);
   const rolled = (i: number) => ((i % 3) / 3) * (Math.PI / 2);
   for (let i = 0; i < RIDE_FRAMES.E; i += 1) {
     const g = sheet(W, RIDE_ROWS);
@@ -159,7 +194,7 @@ export function ridePoses(you: Record<string, string[]>): Record<string, string[
     put(g, wheels, 0, top);
     put(g, frame, 0, top);
     foot(near, turn);
-    put(g, amber(you.you_E_i.slice(0, BODY)), 2, 0);
+    put(g, amber(you.you_E_i.slice(0, BODY)), 2, dip(i, RIDE_FRAMES.E));
     // an arm to the handlebar
     put(g, amber(["0000..", `0${L}${L}${L}00`, "000066", "...000"]), 11, 13);
     put(g, front, 0, top);
@@ -172,31 +207,31 @@ export function ridePoses(you: Record<string, string[]>): Record<string, string[
     const h = BODY + HIP + 1 + SLANT_FOOT + (back ? -1 : 1);
     const ground = h - 1 - SLANT_FOOT;
     for (let i = 0; i < RIDE_FRAMES[dir]; i += 1) {
-      const p = parts(dir, h, ground, rolled(i));
+      const p = parts(back, h, ground, rolled(i));
       const g = sheet(W, h);
       const lay = (...all: string[][]) => all.forEach((rows) => put(g, rows, 0, 0));
       const turn = (i / RIDE_FRAMES[dir]) * Math.PI * 2;
       const foot = (rows: string[], a: number, side: number) => {
-        const s = new Sheet(W, h, ground);
-        s.put(...p.at(0.2 + 1.9 * Math.cos(a), side, 3.6 - 1.3 * Math.sin(a)), "1");
-        const y = s.ink.findIndex((r) => r.includes("1"));
-        put(g, rows, s.ink[y].indexOf("1") - 3, y - 2);
+        const [x, y] = p.at(0.2 + 1.9 * Math.cos(a), 3.4 - 1.3 * Math.sin(a)).map(Math.round);
+        put(g, rows, x - 3 + (back ? side : -side), y - 2);
       };
-      if (back) lay(p.basket, p.front, p.fork, p.bars);
+      if (back) lay(p.front, p.basket, p.bars);
       else lay(p.rear);
-      foot(far, turn + Math.PI, -1.5);
+      foot(far, turn + Math.PI, -1);
       lay(p.frame);
-      put(g, amber(you[back ? "you_N_i" : "you_S_i"].slice(0, BODY)), 3, 0);
-      foot(near, turn, 1.5);
-      if (back) lay(p.rear);
-      else lay(p.front, p.fork, p.bars, p.basket);
+      put(g, amber(you[back ? "you_N_i" : "you_S_i"].slice(0, BODY)), back ? 4 : 2, dip(i, RIDE_FRAMES[dir]));
+      // an arm to the bars
+      if (back) put(g, amber(["00..", `${L}${L}0.`, `${L}${L}${L}0`, `.0${L}6`]), 14, 12);
+      foot(near, turn, 1);
+      if (back) lay(p.rear, p.tail);
+      else lay(p.front, p.fork, p.basket, p.bars);
       out[`ride_${dir}_${i}`] = text(g);
     }
   }
 
   // towards you, and away: one wheel, the bars, and a foot on either side
   const tread = (i: number, rows: number) => Array.from({ length: rows }, (_, y) =>
-    y === 0 || y === rows - 1 ? ".000." : `0${(y + i) % 4 < 2 ? "595" : "353"}0`);
+    y === rows - 1 ? ".000." : `0${["595", "454", "555", "353"][(y + i) % 4]}0`);
   const pedal = (left: boolean) => {
     const rows = [`0${L}${L}0`, `0${L}${L}0`, `0${S}${S}0`, "0000"];
     return amber(left ? rows : rows.map((r) => [...r].reverse().join("")));
@@ -210,18 +245,27 @@ export function ridePoses(you: Record<string, string[]>): Record<string, string[
       put(g, pedal(false), mid + 2, 19 - up);
     };
     const s = sheet(wide, RIDE_ROWS);
-    put(s, amber(you.you_S_i.slice(0, BODY)), 0, 0);
+    put(s, amber(you.you_S_i.slice(0, BODY)), 0, dip(i, 4));
     feet(s);
-    put(s, tread(i, 9), mid - 2, RIDE_ROWS - 9);
-    put(s, ["077777770", "000000000"], mid - 4, 14);
-    put(s, ["0999990", "0545450", "0555550", ".00000."], mid - 3, 15);
+    put(s, tread(i, 7), mid - 2, RIDE_ROWS - 7);
+    put(s, [".00000.", "0666660", "0600060"], mid - 3, RIDE_ROWS - 9); // the guard
+    put(s, ["0477777777740", ".00000000000."], mid - 6, 14);
+    put(s, ["099999990", "093333390", "054545450", "045454540", ".0545450.", "..00000.."], mid - 4, 15);
+    put(s, [".000.", "07790", "07970", ".000."], mid - 2, 19); // and the lamp
     out[`ride_S_${i}`] = text(s);
+    // from behind your whole back shows, down to the saddle; the bars stick
+    // out past your hands, and your knees either side of the wheel
     const n = sheet(wide, RIDE_ROWS);
-    put(n, ["07777777770"], mid - 5, 15);
-    put(n, amber(you.you_N_i.slice(0, BODY)), 0, 0);
-    feet(n);
-    put(n, tread(3 - i, 9), mid - 2, RIDE_ROWS - 9);
-    put(n, ["0777770", ".00000."], mid - 3, 18);
+    put(n, amber(you.you_N_i.slice(0, BODY + 1)), 0, dip(i, 4));
+    put(n, ["000", "477", "000"], 0, 16);
+    put(n, ["000", "774", "000"], 13, 16);
+    put(n, pedal(true), 2, 19 + up);
+    put(n, pedal(false), 10, 20 - up);
+    // the tyre, all one piece, with a mark on it that comes round
+    put(n, Array.from({ length: 6 }, (_, y) => `0${(y + 4 - i) % 4 === 0 ? "33" : "55"}0`), 6, 20);
+    put(n, [".00."], 6, 26);
+    put(n, ["0000", "0770", "0000"], 6, 20); // the light over it
+    put(n, ["066660", ".0000."], 5, 19); // and the saddle over that
     out[`ride_N_${i}`] = text(n);
   }
   return out;
