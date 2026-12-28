@@ -1315,7 +1315,7 @@ export function NotesPanel({
                     ? []
                     : [statusLabel, sealed ? "" : `${t(filling ? "notes.fill.pay" : "notes.tonight")}${Math.floor(Math.min(105, wordWatts(written)) + 28)}W`].filter(Boolean)
               ).map((piece, i) => (
-                <span key={i}>{(i ? " · " : "") + piece}</span>
+                <span key={i}>{i > 0 && <i className="hint-dot"> · </i>}{piece}</span>
               ))}
             </span>
             {/* in the shell there is exactly one place pages can live, so the

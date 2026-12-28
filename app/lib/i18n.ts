@@ -314,7 +314,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "notes.floor.post": " words to the next floor",
     "notes.tonight": "tonight +",
     "notes.fill": "Filling in",
-    "notes.fill.pay": "this page +",
+    "notes.fill.pay": "page +",
     "hud.nights": " nights",
     "notes.status.saving": "saving",
     "notes.status.saved": "saved",

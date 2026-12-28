@@ -4143,6 +4143,7 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
   text-overflow: ellipsis;
   white-space: pre;
 }
+.notebook .notes-tools .hint-dot { font-style: normal; }
 @media (max-width: 900px) {
   .notebook .book-page-left { padding: 10px 16px 4px; gap: 2px; }
   .notebook .book-page-left .notes-editor-bar {
@@ -4379,9 +4380,25 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
   .notebook .book-page-left { padding: 12px 16px 0; gap: 8px; border: 0; }
   .notebook .book-page-left .notes-tools { margin-left: 0; gap: 0; }
   .notebook .notes-tools .page-gear { margin-right: 2px; }
-  .notebook .notes-tools button { width: 24px; margin: 2px; }
-  .notebook .notes-tools button::after { inset: -7px -2px; }
-  .notebook .notes-tools .tools-hint { margin-left: 4px; margin-right: 0; }
+  /* big enough for a finger, and the drawing twice over */
+  .notebook .notes-tools button { width: 34px; height: 34px; margin: 2px; }
+  .notebook .notes-tools button::after { inset: -5px -2px; }
+  .notebook .notes-tools button .depot-thumb { width: 24px !important; height: 24px !important; image-rendering: pixelated; }
+  /* two short lines beside them, so neither pushes the other out: whether it
+     is saved, and under that what tonight is worth, always in the same place */
+  .notebook .notes-tools .tools-hint {
+    flex-flow: column nowrap;
+    justify-content: flex-end;
+    align-items: flex-end;
+    height: 34px;
+    margin-left: 4px;
+    margin-right: 0;
+    line-height: 17px;
+  }
+  .notebook .notes-tools .tools-hint.past { justify-content: center; }
+  .notebook .notes-tools .hint-dot { display: none; }
+  /* one more key in the row, or a narrower phone: they stand closer */
+  .notebook .notes-tools:has(.page-gear) button { width: 28px; }
   /* clear of the gear, where there is one */
   .notebook .notes-tools .tools-hint:has(+ .page-gear) { margin-left: 0; margin-right: 8px; }
   .notebook .notes-editor-bar .bar-side { overflow: hidden; }
@@ -4391,6 +4408,15 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
   .book-close { top: -8px; right: 0; width: 44px; height: 44px; font-size: 0; }
   .kb-open .notebook .book-page-left { padding: 8px 16px 0; gap: 6px; }
   .kb-open .notebook .book-page-right { padding: 4px 16px 12px; }
+}
+@media (max-width: 390px) {
+  .notebook .notes-tools button { width: 32px; }
+  .notebook .notes-tools:has(.page-gear) button { width: 26px; }
+  .notebook .notes-tools .tools-hint { margin-left: 2px; }
+}
+@media (max-width: 374px) {
+  .notebook .notes-tools button { width: 29px; }
+  .notebook .notes-tools:has(.page-gear) button { margin: 2px 1px; }
 }
 /* no room for half a hint */
 @media (max-width: 340px) {
