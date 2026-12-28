@@ -783,7 +783,7 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "shop.waterpump.name": "手壓幫浦",
     "shop.waterpump.line": "壓一壓，水就出來。",
     "shop.bicycle.name": "腳踏車",
-    "shop.bicycle.line": "有籃子的腳踏車。",
+    "shop.bicycle.line": "點一下就騎去繞一圈。",
     "shop.milkbox.name": "牛奶箱",
     "shop.milkbox.line": "裝著三瓶牛奶。",
     "shop.umbrellastand.name": "雨傘架",

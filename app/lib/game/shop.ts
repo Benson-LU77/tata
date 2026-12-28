@@ -53,7 +53,7 @@ export const CATALOG: ShopItem[] = [
   { id: "telescope", name: "Telescope", line: "For looking at the stars.", cost: 60, kind: "decor", daily: true },
   { id: "stonelantern", name: "Stone lantern", line: "A small lantern made of stone.", cost: 45, kind: "decor", daily: true },
   { id: "waterpump", name: "Hand pump", line: "Push the handle and water comes out.", cost: 40, kind: "decor", daily: true },
-  { id: "bicycle", name: "Bicycle", line: "A bicycle with a basket.", cost: 45, kind: "decor", daily: true },
+  { id: "bicycle", name: "Bicycle", line: "Tap it to go for a ride.", cost: 45, kind: "decor", daily: true },
   { id: "milkbox", name: "Milk box", line: "Three bottles of milk.", cost: 25, kind: "decor", daily: true },
   { id: "umbrellastand", name: "Umbrella stand", line: "Take one when it rains.", cost: 30, kind: "decor", daily: true },
   { id: "newsbox", name: "Newspaper box", line: "It sells the daily paper.", cost: 40, kind: "decor", daily: true },

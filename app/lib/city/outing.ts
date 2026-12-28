@@ -13,13 +13,15 @@ import { FLIGHT, RIDE_SECONDS, TOUCHDOWN, flightFrom, riderPoses } from "./sprit
 import { BALLOON_DOWN, WHEEL_TURN, wheelBoards } from "./sprites/aloft";
 import { SPRITES } from "./sprites/data";
 import { throughGate } from "./stroll";
+import { type Ride, mount, rideOn } from "./bicycle";
+import { ridePoses } from "./sprites/bicycle";
 import { HOP } from "./hop";
 import { GOING_IN, goingIn, homeOf } from "./home";
 import { SLIDE_SECONDS, type Toy, toyPoses } from "./sprites/toys";
 
 export type Spot = { x: number; z: number };
 export type OutingId = "cinema" | "tram" | "fireworks" | "carousel" | "rocket" | "aurora"
-  | "ferris" | "balloon" | "observatory" | "bench" | "stroll" | "house" | Toy;
+  | "ferris" | "balloon" | "observatory" | "bench" | "stroll" | "house" | "bicycle" | Toy;
 export type Outing = {
   id: OutingId;
   /** wait: on the platform; there: sat down, aboard, or looking up */
@@ -43,6 +45,8 @@ export type Outing = {
   asked?: number;
   /** which bench: there are many. Or where the thing from the depot stands */
   bench?: Spot;
+  /** once you are on the bicycle */
+  ride?: Ride;
 };
 export type OutingPose = Spot & { y: number; facing: number; moving: boolean; phase: number };
 
@@ -66,23 +70,24 @@ export const BALLOON_SECONDS = BALLOON_DOWN * 2 + 26;
 const STAY: Record<OutingId, number> = {
   cinema: FILM_SECONDS, carousel: RIDE_SECONDS, rocket: FLIGHT, aurora: GAZE_SECONDS, fireworks: Infinity, tram: Infinity,
   ferris: WHEEL_TURN * 2, balloon: BALLOON_SECONDS, observatory: STARS_SECONDS, bench: BENCH_SECONDS,
-  stroll: STROLL_SECONDS, house: HOME_SECONDS, swing: SWING_SECONDS, slide: HOP + SLIDE_SECONDS, piano: PIANO_SECONDS,
+  stroll: STROLL_SECONDS, house: HOME_SECONDS, bicycle: Infinity, swing: SWING_SECONDS, slide: HOP + SLIDE_SECONDS, piano: PIANO_SECONDS,
 };
 /** things you look up at from wherever you are */
 export const overhead = (id: OutingId) => id === "fireworks" || id === "aurora";
 /** up there is no getting off, until it is down again; nor off a tram between
- *  its two stops */
+ *  its two stops, nor off the bicycle until it is back where it stands */
 export const airborne = (o: Outing, t: number) =>
   o.phase === "there" &&
   (o.id === "rocket" ? t - o.since < TOUCHDOWN
     : o.id === "tram" ? Math.abs(tramAt(t)) < 1 - 1e-6
+    : o.id === "bicycle" ? (o.ride?.parked ?? null) === null
     : (o.id === "ferris" || o.id === "balloon") && t < (o.until ?? Infinity));
 /** asked to get off up there: the wheel lets you out next time round, the
  *  balloon starts down at once. The tram goes on to its stop, and the rocket
- *  goes where it goes */
+ *  goes where it goes. The bicycle is taken home first */
 export function letDown(o: Outing, t: number): Outing {
   if (o.id === "rocket" || !airborne(o, t)) return o;
-  if (o.id === "tram") return { ...o, asked: t };
+  if (o.id === "tram" || o.id === "bicycle") return { ...o, asked: t };
   const soonest = o.id === "ferris" ? o.since + Math.max(1, Math.ceil((t - o.since) / WHEEL_TURN)) * WHEEL_TURN : t + BALLOON_DOWN;
   return { ...o, asked: t, until: Math.min(o.until ?? Infinity, soonest) };
 }
@@ -343,6 +348,12 @@ export function goOn(
     const n = { ...o, at: goingIn(house, age), facing: Math.PI };
     return { outing: n, pose: { ...n.at, y: 0, facing: n.facing, moving: age < GOING_IN, phase: phaseToGo(n.at.z - house.sill.z) }, done: false };
   }
+  if (o.id === "bicycle") {
+    const way = (a: Spot, b: Spot) => wayTo(plan, things.filter((s) => dist(s, o.bench ?? o.at) > 0.1), a, b);
+    const { outing, moving, over: off } = rideOn(o.ride ? o : mount(o, plan, way), way, t, dt);
+    if (off) return still(headHome(outing, plan, things, home, t));
+    return { outing, pose: { ...outing.at, y: 0, facing: outing.facing, moving, phase: 0 }, done: false };
+  }
   const over = t > (o.until ?? o.since + STAY[o.id]) || (o.id === "fireworks" && !fireworksOn(t));
   return still(over ? headHome(o, plan, things, home, t) : o);
 }
@@ -369,7 +380,7 @@ export function outingFrames(you: Record<string, string[]>): Record<string, stri
     // the head comes down between the shoulders by a row
     out[`you_up_${dir}`] = [...rows.slice(0, 11), ...rows.slice(12)];
   }
-  return { ...out, ...toyPoses(you), ...riderPoses(you) };
+  return { ...out, ...toyPoses(you), ...riderPoses(you), ...ridePoses(you) };
 }
 
 /** does the drawing have anything at this pixel, counted from its top left */

@@ -26,6 +26,8 @@ import {
 import {
   type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, indoors, letDown, headHome, inked, outingFrames, overhead, setOff, setOut, wayTo, YARD_SECONDS,
 } from "../lib/city/outing";
+import { MOUNT, rideTo } from "../lib/city/bicycle";
+import { RIDE_ROWS, SADDLE, rideFrame } from "../lib/city/sprites/bicycle";
 import { type Ground, type Room, cellMap, cellUnder, nearestCell, openCells, tether } from "../lib/city/moving";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
@@ -1125,6 +1127,7 @@ const benchesOf = (standing: Handles["trees"], ornaments: { id: string; x: numbe
  *  comes from the depot */
 const seatsOf = (standing: Handles["trees"], ornaments: Ornament[]): { id: OutingId; name: string; x: number; z: number }[] => [
   ...benchesOf(standing, ornaments).map((b) => ({ id: "bench" as const, name: b.name, x: b.x, z: b.z })),
+  ...ornaments.filter((o) => o.id === "bicycle").map((o) => ({ id: "bicycle" as const, name: ornArt(o), x: o.x, z: o.z })),
   ...ornaments.flatMap((o) => (isToy(o.id) ? [{ id: o.id, name: ornArt(o), x: o.x, z: o.z }] : [])),
 ];
 
@@ -1777,6 +1780,9 @@ export function City3D({
               z: line.z - centerRef.current.z,
             };
           }
+          if (alongRef.current && next.outing.ride && next.outing.phase === "there") {
+            panTargetRef.current = { x: next.outing.at.x - centerRef.current.x, z: next.outing.at.z - centerRef.current.z };
+          }
           const sky = alongRef.current && next.outing.id === "balloon" && next.outing.phase === "there" && h.animSpots.find((s) => s.id === "balloon");
           if (sky) {
             // half way up to it: the balloon and the roofs under it both show
@@ -2160,13 +2166,15 @@ export function City3D({
     const nest = ornamentsRef.current.find((o) => o.id === "nest") ?? null;
     const yard = nest && yardAt(nest, pl.blocks);
     const petted = stateRef.current.emote?.key === PET_KEY;
-    const mine = youAt >= 0 && outingRef.current?.phase === "there" && outingRef.current.id !== "stroll" ? outingRef.current : null;
+    /** out for a walk as ever, or a ride: it comes after you */
+    const about = outingRef.current?.id === "stroll" || outingRef.current?.id === "bicycle";
+    const mine = youAt >= 0 && outingRef.current?.phase === "there" && !about ? outingRef.current : null;
     if (youAt < 0) {
       petRef.current = null;
     } else {
       const yp = poses[youAt];
       // sent somewhere on the street you are as much out for a walk as ever
-      const standing = h.creatures[youAt].stand !== undefined && outingRef.current?.id !== "stroll";
+      const standing = h.creatures[youAt].stand !== undefined && !about;
       const staged = overtureStopRef.current !== null || overtureHoldRef.current || wonderRef.current;
       const other = encRef.current && encRef.current.phase !== "leave" ? encRef.current.target : null;
       const things = [...h.trees, ...h.animSpots.filter((o) => o.y < 1), ...ornamentsRef.current];
@@ -2266,6 +2274,9 @@ export function City3D({
     // street ornaments: bought once, standing every night
     for (const orn of ornamentsRef.current) {
       const off = inHand(orn.id);
+      // you are out on it
+      const rider = encRef.current ? null : outingRef.current;
+      if (orn.id === "bicycle" && rider?.id === "bicycle" && rider.phase === "there" && t - rider.since >= HOP) continue;
       // with you on it, it is another drawing: a seat out, or the stool pulled up
       const used = playing && playing.id === orn.id && playing.bench?.x === orn.x && playing.bench.z === orn.z;
       const art = !used ? ornArt(orn)
@@ -2352,6 +2363,22 @@ export function City3D({
             perch("piano_stool", venue, on(STOOL_AT), 1, 0);
             for (const n of notesAt(since - SINK)) perch(n.name, venue, on(n), 1, 0);
             seat = { name: `hero_piano_${Math.max(0, beat) % 2}`, on: on(PIANO_SEAT), side: 1, mirror: 0, over: 19, heart: false };
+          }
+        } else if (out.id === "bicycle") {
+          const here = { ...venue, ...(age < MOUNT ? out.bench : out.at) };
+          const saddle = perchAt(here, skyward(camYaw, 0, SADDLE), 1);
+          if (age < HOP) {
+            const up = hopAt(hopRef.current, saddle, t, toCamera) ?? saddle;
+            place("you_E_a", up.x, up.y, up.z, spriteHeight("you_E_a"), leftward(hopRef.current.from ?? saddle, saddle), 1);
+            hopRef.current.last = up;
+          } else {
+            const name = rideFrame(dir, out.ride?.rode ?? 0);
+            const by = clear({ x: here.x, y: 0, z: here.z });
+            place(name, by.x, by.y, by.z, h.spriteFrames[name].h * TEXEL, dir === "E" ? mirror : 0, 0);
+            hopRef.current.last = saddle;
+            const over = skyward(camYaw, 0, RIDE_ROWS + 1);
+            if (out.asked !== undefined && t - out.asked < 1.8) perch("emote_notice", here, over, 1, 0);
+            else if (age > MOUNT && age < 3.2) perch("emote_heart", here, over, 1, 0);
           }
         } else if (out.id === "bench") {
           seat = { name: "hero_bench", on: benchSeat(camYaw), side: 1, mirror: 0, over: 24 };
@@ -2539,7 +2566,7 @@ export function City3D({
     // the ring where you are going: it closes in on the spot, and is there
     // until you are
     const goal = outingRef.current?.id === "stroll" && outingRef.current.phase === "walk" ? outingRef.current : null;
-    const ring = goal?.path[goal.path.length - 1] ?? thenRef.current;
+    const ring = goal?.path[goal.path.length - 1] ?? outingRef.current?.ride?.goal ?? thenRef.current;
     const since = goal?.since ?? thenRef.current?.since ?? t;
     (h.groundMat!.uniforms.uGoal.value as THREE.Vector3).set(
       ring?.x ?? 0, ring?.z ?? 0, ring ? 0.5 + 0.55 * Math.max(0, 1 - Math.floor((t - since) * 12) / 4) : 0,
@@ -4484,7 +4511,10 @@ export function City3D({
     if (!h || !canvas || !under) return null;
     const { py } = under;
     for (const sp of h.animSpots) if (sp.id && under.onSpot(sp)) return { id: sp.id };
-    for (const b of seatsOf(h.trees, ornamentsRef.current)) if (under.onSmall(b.name, b)) return { id: b.id, bench: { x: b.x, z: b.z } };
+    // out on the bicycle: it is wherever you are
+    const out = outingRef.current?.ride && outingRef.current.phase === "there" ? outingRef.current : null;
+    if (out && under.onSmall("ride_E_0", out.at)) return { id: out.id, bench: out.bench };
+    for (const b of seatsOf(h.trees, ornamentsRef.current)) if (!(out && b.id === out.id) && under.onSmall(b.name, b)) return { id: b.id, bench: { x: b.x, z: b.z } };
     if (h.ground && h.groundMat!.uniforms.uAurora.value > 0 && !building) {
       // open sky, where the curtains hang: nothing of the island under here
       const g = groundPoint(clientX, clientY);
@@ -4613,6 +4643,7 @@ export function City3D({
       : id === "ferris" || id === "balloon" ? { x: spot.x + Math.sin(yaw) * 1.3, z: spot.z + Math.cos(yaw) * 1.3 }
       : id === "tram" ? { x: spot.x, z: spot.z + near }
       : id === "observatory" ? { x: spot.x - 0.4, z: spot.z + 1.7 }
+      : id === "bicycle" ? { x: spot.x + Math.sin(yaw) * 0.9, z: spot.z + Math.cos(yaw) * 0.9 }
       : id === "bench" ? { x: spot.x, z: spot.z - 0.7 } // from the pavement
       : id === "house" ? homeOf(pl.blocks)?.step ?? spot
       : foot ? { x: spot.x + foot.x, z: spot.z + foot.z }
@@ -4973,6 +5004,16 @@ export function City3D({
           nextRef.current = null;
           // down first, and then over there
           const to = g && !day && onGroundTap(g.x, g.z) ? standAt(g) : null;
+          if (to && !to.yard && out?.ride) {
+            // or there on it, and back
+            const h = hRef.current!;
+            const things = [...h.trees, ...h.animSpots.filter((o) => o.y < 1), ...ornamentsRef.current.filter((o) => o.id !== "bicycle")];
+            thenRef.current = null;
+            outingRef.current = rideTo(out, to, (a, b) => wayTo(stateRef.current.plan, things, a, b));
+            onStroll?.();
+            loop();
+            return;
+          }
           thenRef.current = to && { ...to, since: t };
           if (to) onStroll?.();
           outingRef.current = letDown(out, t);
