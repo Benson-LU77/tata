@@ -56,6 +56,30 @@ export function sentenceUnder(text: string, at: number): Range | null {
   return upTo(on(here), at) ?? null;
 }
 
+/** the word a finger is on; a pause or a mark belongs to the word before it */
+function wordUnder(text: string, at: number, within: Range): Range | null {
+  const words = [...new Intl.Segmenter("zh-Hant", { granularity: "word" }).segment(text.slice(within.from, within.to))]
+    .filter((w) => w.isWordLike)
+    .map((w) => ({ from: within.from + w.index, to: within.from + w.index + w.segment.length }))
+    // the name inside a stamp is not a word on the page
+    .filter((r) => !(text.slice(0, r.from).endsWith("::") && text.startsWith("::", r.to)));
+  return upTo(words, at) ?? null;
+}
+
+/** what one more tap marks: the sentence; then the word in it that was
+ *  touched; then everything from there to the next word touched. The same
+ *  word again gives the sentence back */
+export function markUnder(text: string, at: number, now: Range | null): Range | null {
+  const whole = sentenceUnder(text, at);
+  if (!whole || !now || now.from < whole.from || now.to > whole.to) return whole;
+  const word = wordUnder(text, at, whole);
+  if (!word) return whole;
+  if (now.from === whole.from && now.to === whole.to) return word;
+  if (word.from === now.from && word.to === now.to) return whole;
+  if (word.from >= now.from && word.to <= now.to) return word;
+  return { from: Math.min(now.from, word.from), to: Math.max(now.to, word.to) };
+}
+
 /** the sentence the caret stands in or has just finished. On a line without
  *  words it is the last one above, or failing that the first below */
 export function sentenceAt(text: string, at: number): string {

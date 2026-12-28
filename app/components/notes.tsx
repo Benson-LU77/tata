@@ -286,6 +286,13 @@ export function NotesPanel({
     if (!open) return;
     const hold = (e: TouchEvent) => {
       if (!e.cancelable) return;
+      // the ends of a selection are being pulled, on a page nothing covers
+      if (
+        e.touches.length < 2 &&
+        !document.documentElement.classList.contains("kb-open") &&
+        !(window.getSelection()?.isCollapsed ?? true)
+      )
+        return;
       for (let el = e.target as Element | null; el && e.touches.length < 2; el = el.parentElement) {
         const s = getComputedStyle(el);
         if (/auto|scroll/.test(s.overflowY) && el.scrollHeight > el.clientHeight) return;
@@ -777,10 +784,10 @@ export function NotesPanel({
   /** taps on words that cannot be changed: each makes the line that says so blink */
   const [tapped, setTapped] = useState<{ file: string | null; n: number }>({ file: null, n: 0 });
   const nudge = tapped.file === activeFile ? tapped.n : 0;
-  /** the past day a sentence is marked on, waiting for the flag */
-  const [marked, setMarked] = useState<string | null>(null);
+  /** what is marked on a past day, waiting for the flag */
+  const [marked, setMarked] = useState<{ file: string | null; kind: "sentence" | "words" } | null>(null);
   const pressed = useRef<{ x: number; y: number; at: number } | null>(null);
-  const picked = past && marked !== null && marked === activeFile;
+  const picked = past && marked !== null && marked.file === activeFile ? marked.kind : null;
   const pressTool = (tool: "list" | "todo" | "heading") => {
     editorRef.current?.toggle(tool);
     introduce(tool);
@@ -801,7 +808,6 @@ export function NotesPanel({
     say(`${t("notes.tip.pin")}${words}`);
     if (past) {
       editorRef.current?.unpick();
-      setMarked(null);
     }
   };
 
@@ -1292,12 +1298,12 @@ export function NotesPanel({
             {/* on a past day: that it is one, or what a marked sentence is for. Otherwise,
                 once there is a word, what tonight is worth */}
             <span
-              key={picked ? "picked" : past ? `past${nudge}` : "hint"}
+              key={picked ?? (past ? `past${nudge}` : "hint")}
               className={"tools-hint" + (past ? " past" + (nudge && !picked ? " nudged" : "") : "")}
             >
               {/* in whole pieces: the last one is left out where the row is too short for it */}
               {(past
-                ? [t(picked ? "notes.past.picked" : "notes.past")]
+                ? [t(picked === "sentence" ? "notes.past.sentence" : picked ? "notes.past.picked" : "notes.past")]
                 : photo.busy
                   ? [t("photo.busy")]
                   : written <= 0
@@ -1365,17 +1371,14 @@ export function NotesPanel({
               pressed.current = { x: e.clientX, y: e.clientY, at: e.timeStamp };
             }}
             onClick={(e) => {
-              if (!past || e.detail > 1 || e.metaKey || e.ctrlKey) return;
+              if (!past || e.metaKey || e.ctrlKey) return;
               // words drawn over or held down on are a selection of the
               // reader's own; only a plain tap marks a sentence
               const from = pressed.current;
               if (from && (Math.hypot(e.clientX - from.x, e.clientY - from.y) > 8 || e.timeStamp - from.at > 450)) return;
               if ((e.target as Element).closest("button, a, .cm-photo")) return;
-              if (editorRef.current?.pick(e.clientX, e.clientY)) {
-                setMarked(activeFile);
-                return;
-              }
-              setMarked(null);
+              // two quick taps are the usual way to a word
+              if (editorRef.current?.pick(e.clientX, e.clientY, e.detail === 2)) return;
               setTapped((was) => ({ file: activeFile, n: was.file === activeFile ? was.n + 1 : 1 }));
             }}
           >
@@ -1425,6 +1428,7 @@ export function NotesPanel({
             }
             onOpenPhoto={() => setViewing(store.getSnapshot().file)}
             onBlur={() => void store.flush()}
+            onMark={(kind) => setMarked(past && kind ? { file: activeFile, kind } : null)}
             onReady={(api) => {
               editorRef.current = api;
             }}

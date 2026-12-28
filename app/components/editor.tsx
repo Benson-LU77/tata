@@ -18,7 +18,7 @@ import type { CompletionContext, Completion } from "@codemirror/autocomplete";
 import { markdown, markdownLanguage, markdownKeymap } from "@codemirror/lang-markdown";
 import { stampRows, stampMenu } from "../lib/city/sprites/stamps";
 import { tags } from "@lezer/highlight";
-import { sentenceAt, sentenceUnder } from "../lib/notes/sentence";
+import { markUnder, sentenceAt, sentenceUnder } from "../lib/notes/sentence";
 
 /** marks a doc swap that came from opening another page — it is not
  *  an edit, and reporting it as one marked fresh pages dirty and armed
@@ -30,7 +30,7 @@ export type EditorApi = {
   getSelection: () => string;
   /** a page that cannot be written has no caret: a tap marks the sentence it
    *  lands on. False, and nothing marked, where there is none */
-  pick: (x: number, y: number) => boolean;
+  pick: (x: number, y: number, word?: boolean) => boolean;
   /** let go of what was marked */
   unpick: () => void;
   /** the sentence the caret stands in, or the one just finished */
@@ -663,6 +663,7 @@ export function MarkdownEditor({
   pages = [],
   onChange,
   onBlur,
+  onMark,
   onReady,
   onOpenPage,
   lang,
@@ -698,6 +699,8 @@ export function MarkdownEditor({
   onOpenPage?: (name: string) => void;
   onChange: (next: string) => void;
   onBlur: () => void;
+  /** what is marked now: a whole sentence by a tap, some words, or nothing */
+  onMark?: (kind: "sentence" | "words" | null) => void;
   onReady: (api: EditorApi) => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -708,7 +711,7 @@ export function MarkdownEditor({
   const templatesRef = useRef(templates ?? []);
   const openTagRef = useRef(onOpenTag);
   const openPhotoRef = useRef(onOpenPhoto);
-  const callbacksRef = useRef({ onChange, onBlur, onReady });
+  const callbacksRef = useRef({ onChange, onBlur, onReady, onMark });
 
   useEffect(() => {
     pagesRef.current = pages;
@@ -717,11 +720,15 @@ export function MarkdownEditor({
     templatesRef.current = templates ?? [];
     openTagRef.current = onOpenTag;
     openPhotoRef.current = onOpenPhoto;
-    callbacksRef.current = { onChange, onBlur, onReady };
-  }, [pages, onChange, onBlur, onReady, onOpenPage, lang, templates, onOpenTag, onOpenPhoto]);
+    callbacksRef.current = { onChange, onBlur, onReady, onMark };
+  }, [pages, onChange, onBlur, onReady, onMark, onOpenPage, lang, templates, onOpenTag, onOpenPhoto]);
 
   useEffect(() => {
     if (!hostRef.current) return;
+
+    /** what the last taps marked. Kept here because the browser drops its own
+        selection on the way to every tap */
+    let mark: { from: number; to: number; whole: boolean } | null = null;
 
     const view = new EditorView({
       parent: hostRef.current,
@@ -790,6 +797,14 @@ export function MarkdownEditor({
             ) {
               callbacksRef.current.onChange(update.state.doc.toString());
             }
+            if (update.docChanged) mark = null;
+            if (update.selectionSet || update.docChanged) {
+              const { from, to, empty } = update.state.selection.main;
+              const own = mark && mark.from === from && mark.to === to;
+              // drawn over or held down on: the reader's own choice from here
+              if (!empty && !own) mark = null;
+              callbacksRef.current.onMark?.(empty ? null : own && mark?.whole ? "sentence" : "words");
+            }
             if (update.focusChanged && !update.view.hasFocus) {
               callbacksRef.current.onBlur();
             }
@@ -805,7 +820,7 @@ export function MarkdownEditor({
         const { from, to } = view.state.selection.main;
         return view.state.sliceDoc(from, to);
       },
-      pick: (x, y) => {
+      pick: (x, y, word) => {
         const hit = view.posAndSideAtCoords({ x, y }, false);
         // the paper below the last line answers with that line: the finger
         // has to be on the row itself, or as near as a finger gets
@@ -815,11 +830,17 @@ export function MarkdownEditor({
         // (an empty row has none, and must not lend out the row below)
         const line = view.state.doc.lineAt(hit.pos);
         const at = Math.min(line.to, hit.pos + (hit.assoc > 0 ? 1 : 0));
-        const found = on && line.text.trim() ? sentenceUnder(view.state.doc.toString(), at) : null;
+        const text = view.state.doc.toString();
+        const whole = on && line.text.trim() ? sentenceUnder(text, at) : null;
+        const found = whole && markUnder(text, at, word ? whole : mark);
+        mark = found && { ...found, whole: found.from === whole?.from && found.to === whole.to };
         view.dispatch({ selection: found ? { anchor: found.from, head: found.to } : { anchor: 0 } });
         return Boolean(found);
       },
-      unpick: () => view.dispatch({ selection: { anchor: view.state.selection.main.head } }),
+      unpick: () => {
+        mark = null;
+        view.dispatch({ selection: { anchor: view.state.selection.main.head } });
+      },
       sentence: () => sentenceAt(view.state.doc.toString(), view.state.selection.main.head),
       focus: () => view.focus(),
       cursorToEnd: () => {
