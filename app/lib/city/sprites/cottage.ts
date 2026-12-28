@@ -6,6 +6,7 @@
  */
 
 import type { Perch } from "./landmarks";
+import { inkAt } from "./ink";
 import type { Seen } from "./turning";
 
 /** drawn pixels to a world unit; TEXEL, which lives where these are gathered */
@@ -25,14 +26,13 @@ const STACK = { x: -0.87, z: -0.1, side: 0.42, top: H + RISE + 0.42 };
 
 type V = [number, number, number];
 const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const minus = (a: V, b: V): V => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const times = (a: V, k: number): V => [a[0] * k, a[1] * k, a[2] * k];
 const plus = (a: V, b: V): V => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const crossed = (a: V, b: V): V => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
-/** how much a face is turned to the light, which comes from the upper left:
- *  0 full on, 1 a little away, 2 in shade */
-type Lit = 0 | 1 | 2;
+/** the light stays where it is while the city turns, as it does on the towers:
+ *  0 the walls to the south and north, 1 the ones in shade */
+type Lit = 0 | 1;
 /** what is at `s` along a face and `k` up it. Besides inks: U and L are the
  *  upper and lower panes, D the door, W its window, K its knob */
 type Paint = (s: number, k: number, lit: Lit) => string | null;
@@ -54,8 +54,8 @@ const door = (s: number, k: number): string | null => {
   return Math.abs(i - DOOR.w * 0.8) < 0.05 && Math.abs(k - DOOR.h * 0.45) < 0.05 ? "K" : "D";
 };
 /** boards, with a seam between them */
-const PLAIN = ["6", "6", "5"];
-const SEAM = ["9", "9", "8"];
+const PLAIN = ["6", "5"];
+const SEAM = ["9", "8"];
 const boards = (...on: ((s: number, k: number) => string | null)[]): Paint => (s, k, lit) => {
   for (const f of on) {
     const ink = f(s, k);
@@ -64,7 +64,7 @@ const boards = (...on: ((s: number, k: number) => string | null)[]): Paint => (s
   return (k % 0.33 < 0.082 ? SEAM : PLAIN)[lit];
 };
 const tiles: Paint = (s, k, lit) =>
-  k < 0.1 || s < 0.1 || s > W + 2 * EAVE - 0.12 ? "5" : k % 0.24 < 0.075 ? "2" : ["4", "4", "3"][lit];
+  k < 0.1 || s < 0.1 || s > W + 2 * EAVE - 0.12 ? "5" : k % 0.24 < 0.075 ? "2" : ["4", "3"][lit];
 
 /** the peak of the end walls */
 const peak = (s: number) => RISE * (1 - Math.abs(s - D / 2) / (D / 2));
@@ -106,21 +106,24 @@ const FACES: Face[] = [
   { o: [X + EAVE, low - 0.02, Z + EAVE], a: [0, 0, -D - 2 * EAVE], b: [0, H + RISE - low + 0.12, 0], paint: barge },
   { o: [-X - EAVE, low - 0.02, -Z - EAVE], a: [0, 0, D + 2 * EAVE], b: [0, H + RISE - low + 0.12, 0], paint: barge },
   ...box(STACK.x, H + 0.4, STACK.z - 0.21, STACK.side, STACK.top - H - 0.4, STACK.side,
-    (_s, k, lit) => (k > STACK.top - H - 0.53 ? ["9", "9", "5"] : ["8", "8", "3"])[lit],
+    (_s, k, lit) => (k > STACK.top - H - 0.53 ? ["9", "5"] : ["8", "3"])[lit],
     (s, k) => (s > 0.1 && s < STACK.side - 0.1 && k > 0.1 && k < STACK.side - 0.1 ? "1" : "6")),
   // the step in front of the door
-  ...box(DOOR_X - DOOR.w / 2 - 0.12, 0, Z, DOOR.w + 0.24, 0.12, 0.42, (_s, _k, lit) => ["9", "9", "8"][lit], () => "6"),
+  ...box(DOOR_X - DOOR.w / 2 - 0.12, 0, Z, DOOR.w + 0.24, 0.12, 0.42, (_s, _k, lit) => ["9", "8"][lit], () => "6"),
 ];
 
 const WIDE = 84;
 const TALL = 104;
+/** rows above the ground line, at the middle of the house */
 const GROUND = 74;
-/** the house from `yaw`, trimmed evenly about its middle */
-function drawn(yaw: number): { rows: string[]; foot: number } {
+const EMPTY = 46; // "."
+/** the house from any side at all, a character code to a pixel. `foot`: how
+ *  many rows of it are below the ground line */
+function drawn(yaw: number): { ink: Uint8Array; foot: number } {
   const right: V = [Math.cos(yaw), 0, -Math.sin(yaw)];
   const up: V = [-SE * Math.sin(yaw), CE, -SE * Math.cos(yaw)];
   const eye: V = [CE * Math.sin(yaw), SE, CE * Math.cos(yaw)];
-  const ink = Array.from({ length: TALL }, () => new Array<string>(WIDE).fill("."));
+  const ink = new Uint8Array(WIDE * TALL).fill(EMPTY);
   const near = new Float32Array(WIDE * TALL).fill(-Infinity);
   for (const { o, a, b, paint } of FACES) {
     const [la, lb] = [Math.sqrt(dot(a, a)), Math.sqrt(dot(b, b))];
@@ -128,31 +131,46 @@ function drawn(yaw: number): { rows: string[]; foot: number } {
     const n = crossed(A, B);
     const facing = dot(n, eye);
     if (facing < 1e-3) continue; // its back
-    const side = dot(n, right);
-    const lit: Lit = side > 0.3 ? 2 : side < -0.3 ? 0 : 1;
+    const lit: Lit = Math.abs(n[0]) > 0.5 || (n[1] > 0.1 && n[2] < -0.1) ? 1 : 0;
     const corners = [o, plus(o, a), plus(o, b), plus(plus(o, a), b)];
     const across = corners.map((p) => dot(p, right) * PX + WIDE / 2);
     const down = corners.map((p) => GROUND - dot(p, up) * PX);
-    for (let y = Math.max(0, Math.floor(Math.min(...down))); y <= Math.min(TALL - 1, Math.max(...down)); y += 1) {
-      for (let x = Math.max(0, Math.floor(Math.min(...across))); x <= Math.min(WIDE - 1, Math.max(...across)); x += 1) {
-        const p = plus(times(right, (x + 0.5 - WIDE / 2) / PX), times(up, (GROUND - y - 0.5) / PX));
-        const t = dot(n, minus(o, p)) / facing;
-        const at = minus(plus(p, times(eye, t)), o);
-        const [s, k] = [dot(at, A), dot(at, B)];
-        if (s < -1e-6 || k < -1e-6 || s > la || k > lb || t <= near[y * WIDE + x]) continue;
+    // where a pixel falls on the face, and how near: all of them go up evenly
+    // from one pixel to the next
+    const [tx, ty] = [-dot(n, right) / facing, -dot(n, up) / facing];
+    const t0 = dot(n, o) / facing;
+    const [ae, be] = [dot(A, eye), dot(B, eye)];
+    const [sx, sy, s0] = [dot(A, right) + tx * ae, dot(A, up) + ty * ae, t0 * ae - dot(A, o)];
+    const [kx, ky, k0] = [dot(B, right) + tx * be, dot(B, up) + ty * be, t0 * be - dot(B, o)];
+    const [y1, x1] = [Math.min(TALL - 1, Math.max(...down)), Math.min(WIDE - 1, Math.max(...across))];
+    for (let y = Math.max(0, Math.floor(Math.min(...down))); y <= y1; y += 1) {
+      const v = (GROUND - y - 0.5) / PX;
+      for (let x = Math.max(0, Math.floor(Math.min(...across))); x <= x1; x += 1) {
+        const u = (x + 0.5 - WIDE / 2) / PX;
+        const s = s0 + sx * u + sy * v;
+        const k = k0 + kx * u + ky * v;
+        if (s < -1e-6 || k < -1e-6 || s > la || k > lb) continue;
+        const t = t0 + tx * u + ty * v;
+        const at = y * WIDE + x;
+        if (t <= near[at]) continue;
         const c = paint(s, k, lit);
         if (!c) continue;
-        ink[y][x] = c;
-        near[y * WIDE + x] = t;
+        ink[at] = c.charCodeAt(0);
+        near[at] = t;
       }
     }
   }
-  const edged = ink.map((row, y) => row.map((c, x) =>
-    c === "." && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, j]) => (ink[y + j]?.[x + i] ?? ".") !== ".") ? "0" : c));
-  const rows = edged.map((r) => r.join(""));
-  const [top, end] = [rows.findIndex((r) => /[^.]/.test(r)), rows.findLastIndex((r) => /[^.]/.test(r))];
-  const cut = Math.min(...rows.map((r) => Math.min(...[r.search(/[^.]/), [...r].reverse().join("").search(/[^.]/)].map((i) => (i < 0 ? WIDE : i)))));
-  return { rows: rows.slice(top, end + 1).map((r) => r.slice(cut, WIDE - cut)), foot: end + 1 - GROUND };
+  // an edge all round, and the last row there is
+  let last = 0;
+  const bare = ink.slice();
+  for (let y = 1; y < TALL - 1; y += 1) {
+    for (let x = 1; x < WIDE - 1; x += 1) {
+      const at = y * WIDE + x;
+      if (bare[at] === EMPTY && (bare[at - 1] !== EMPTY || bare[at + 1] !== EMPTY || bare[at - WIDE] !== EMPTY || bare[at + WIDE] !== EMPTY)) ink[at] = 48;
+      if (ink[at] !== EMPTY) last = y;
+    }
+  }
+  return { ink, foot: last + 1 - GROUND };
 }
 
 /** shut: nobody in, a lamp left on; open: somebody in the doorway; home: you
@@ -163,12 +181,37 @@ const LIGHTS: Record<HouseState, Record<string, string>> = {
   open: { U: "f", L: "e", D: "f", W: "g", K: "f" },
   home: { U: "g", L: "f", D: "d", W: "g", K: "7" },
 };
-const views = Array.from({ length: 8 }, (_, i) => drawn((i * Math.PI) / 4));
-const nameOf = (eighth: number, state: HouseState) => `cottage_${eighth}_${state}`;
+/** everything that turns by eighths can be drawn beforehand. This is a building,
+ *  and has to stay put while the city turns under your finger: it is drawn
+ *  afresh for wherever you are looking from */
+export const HOUSE_SHEET = 128;
+export type HouseView = { w: number; h: number; foot: number };
+export function drawHouse(into: Uint8Array, yaw: number, state: HouseState): HouseView {
+  const { ink, foot } = drawn(yaw);
+  const lights = LIGHTS[state];
+  into.fill(255);
+  for (let y = 0; y < GROUND + foot; y += 1) {
+    for (let x = 0; x < WIDE; x += 1) {
+      const c = ink[y * WIDE + x];
+      if (c === EMPTY) continue;
+      const ch = String.fromCharCode(c);
+      into[(y * HOUSE_SHEET + x) * 4 + 3] = inkAt(lights[ch] ?? ch) * 8 + 4;
+    }
+  }
+  return { w: WIDE, h: GROUND + foot, foot };
+}
+
+/** its outline from each of the eight sides the city comes to rest on, for a
+ *  finger to find */
+const views = Array.from({ length: 8 }, (_, i) => {
+  const { ink, foot } = drawn((i * Math.PI) / 4);
+  return { foot, rows: Array.from({ length: GROUND + foot }, (_r, y) =>
+    String.fromCharCode(...ink.subarray(y * WIDE, (y + 1) * WIDE)).replace(/[ULDWK]/g, (c) => LIGHTS.shut[c])) };
+});
 const eighthOf = (yaw: number) => ((Math.round(yaw / (Math.PI / 4)) % 8) + 8) % 8;
-export const houseSeen = (yaw: number, state: HouseState): Seen => {
+export const houseSeen = (yaw: number): Seen => {
   const i = eighthOf(yaw);
-  return { name: nameOf(i, state), mirror: 0, foot: views[i].foot };
+  return { name: `cottage_${i}`, mirror: 0, foot: views[i].foot };
 };
 
 /* ---------- the smoke ---------- */
@@ -204,8 +247,7 @@ function smoke(beat: number, home: boolean): string[] {
 export const smokeSeen = (t: number, home: boolean): string => `smoke_${home ? "b" : "a"}_${Math.floor(t * SMOKE_FPS) % BEATS}`;
 
 export const COTTAGE_PX: Record<string, string[]> = {
-  ...Object.fromEntries((Object.keys(LIGHTS) as HouseState[]).flatMap((state) =>
-    views.map((v, i) => [nameOf(i, state), v.rows.map((r) => r.replace(/[ULDWK]/g, (c) => LIGHTS[state][c]))]))),
+  ...Object.fromEntries(views.map((v, i) => [`cottage_${i}`, v.rows])),
   ...Object.fromEntries([false, true].flatMap((home) =>
     Array.from({ length: BEATS }, (_, b) => [`smoke_${home ? "b" : "a"}_${b}`, smoke(b, home)]))),
 };

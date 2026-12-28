@@ -42,7 +42,7 @@ import type { ChaseState } from "../lib/city/chase";
 import { type Closeness, type Pet, petPhase, petStep, toysNear } from "../lib/city/pet";
 import { capeOf, homeGround, isHome, plotOf, RAIL_STEP, yardAt } from "../lib/city/yard";
 import { beforeHouse, homeLawn, homeOf, inDoorway, within } from "../lib/city/home";
-import { type HouseState, chimney, houseSeen, smokeSeen } from "../lib/city/sprites/cottage";
+import { type HouseState, type HouseView, HOUSE_SHEET, chimney, drawHouse, houseSeen, smokeSeen } from "../lib/city/sprites/cottage";
 import { composePet, type PetWear } from "../lib/city/sprites/pet";
 import { PET_KEY } from "../lib/game/cat";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
@@ -986,6 +986,8 @@ type Handles = {
   spriteFrames: Record<string, { x: number; y: number; w: number; h: number }>;
   spriteRect: THREE.InstancedBufferAttribute | null;
   spriteParam: THREE.InstancedBufferAttribute | null;
+  /** your house, on a sheet of its own, and what is drawn on that by now */
+  house: { mesh: THREE.InstancedMesh; tex: THREE.DataTexture; yaw: number; state: HouseState | null; view: HouseView } | null;
   ground: THREE.Mesh | null;
   groundMat: THREE.ShaderMaterial | null;
   creatures: Creature[];
@@ -2606,7 +2608,7 @@ export function City3D({
     // fixed-point animations: water, boats, lanterns, the hourly bell
     for (const sp of h.animSpots) {
       const fi = sp.pick(t);
-      if (fi < 0) continue;
+      if (fi < 0 || sp.id === "house") continue;
       const own = sp.drift?.(t);
       const off = inHand(sp.goods ?? sp.id);
       const d = off ? { x: off.x + (own?.x ?? 0), y: off.y + (own?.y ?? 0), z: off.z + (own?.z ?? 0) } : own;
@@ -2627,7 +2629,28 @@ export function City3D({
       place(sp.frames[fi] ?? sp.frames[0], sp.x + (d?.x ?? 0), sp.y + (d?.y ?? 0), sp.z + (d?.z ?? 0), spriteHeight(sp.frames[0]), 0, front);
     }
     const mineAt = h.animSpots.find((s) => s.id === "house");
-    if (mineAt) perch(smokeSeen(t, houseRef.current === "home"), mineAt, chimney, 1, 0);
+    if (h.house) h.house.mesh.visible = mineAt !== undefined;
+    if (mineAt && h.house) {
+      // turned with the ground it stands on, a frame at a time
+      const own = h.house;
+      const yaw = yawRef.current;
+      if (own.yaw !== yaw || own.state !== houseRef.current) {
+        own.view = drawHouse(own.tex.image.data as Uint8Array, yaw, houseRef.current);
+        own.tex.needsUpdate = true;
+        own.yaw = yaw;
+        own.state = houseRef.current;
+      }
+      const { w: wide, h: high, foot } = own.view;
+      const near = (foot * TEXEL) / Math.sin(ELEVATION);
+      own.mesh.setMatrixAt(0, m.makeTranslation(mineAt.x + Math.sin(yaw) * near, 0, mineAt.z + Math.cos(yaw) * near));
+      own.mesh.instanceMatrix.needsUpdate = true;
+      const [r, q] = [own.mesh.geometry.getAttribute("aRect"), own.mesh.geometry.getAttribute("aParam")];
+      r.setXYZW(0, 0, 0, wide, high);
+      q.setXYZ(0, high * TEXEL, 0, 0);
+      r.needsUpdate = q.needsUpdate = true;
+      // the chimney goes round with it: `perch` is for what faces the camera
+      perch(smokeSeen(t, houseRef.current === "home"), mineAt, { ...chimney, ...turned(chimney, camYaw - yaw) }, 1, 0);
+    }
     for (; si < h.spriteMesh.count; si += 1) rect.setXYZW(si, 0, 0, 0, 0);
     h.spriteMesh.instanceMatrix.needsUpdate = true;
     rect.needsUpdate = true;
@@ -3345,6 +3368,7 @@ export function City3D({
       spriteFrames: {},
       spriteRect: null,
       spriteParam: null,
+      house: null,
       ground: null,
       groundMat: new THREE.ShaderMaterial({
         uniforms: {
@@ -3401,6 +3425,31 @@ export function City3D({
         transparent: false,
         side: THREE.DoubleSide,
       });
+    }
+
+    // your house: the same kind of drawing, but redrawn as the city turns
+    {
+      const tex = new THREE.DataTexture(new Uint8Array(HOUSE_SHEET * HOUSE_SHEET * 4), HOUSE_SHEET, HOUSE_SHEET, THREE.RGBAFormat, THREE.UnsignedByteType);
+      tex.magFilter = THREE.NearestFilter;
+      tex.minFilter = THREE.NearestFilter;
+      const g = new THREE.PlaneGeometry(1, 1);
+      g.translate(0, 0.5, 0);
+      g.setAttribute("aRect", new THREE.InstancedBufferAttribute(new Float32Array(4), 4));
+      g.setAttribute("aParam", new THREE.InstancedBufferAttribute(new Float32Array(3), 3));
+      const mat = new THREE.ShaderMaterial({
+        // all but the sheet is shared with everybody else
+        uniforms: { ...hRef.current.spriteMat!.uniforms, uTex: { value: tex }, uAtlas: { value: HOUSE_SHEET } },
+        vertexShader: SPRITE_VERT,
+        fragmentShader: SPRITE_FRAG,
+        blending: THREE.NoBlending,
+        transparent: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.InstancedMesh(g, mat, 1);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      scene.add(mesh);
+      hRef.current.house = { mesh, tex, yaw: NaN, state: null, view: { w: 1, h: 1, foot: 0 } };
     }
 
     // weather particles — one mesh, repurposed for rain or snow
@@ -4020,7 +4069,7 @@ export function City3D({
 
     // your own house, from the first evening: it turns with the city
     const house = hasPet ? homeOf(plan.blocks) : null;
-    if (house) spots.push({ id: "house", x: house.x, y: 0, z: house.z, frames: ["cottage_1_shut"], pick: () => 0, seen: (yaw) => houseSeen(yaw, houseRef.current) });
+    if (house) spots.push({ id: "house", x: house.x, y: 0, z: house.z, frames: ["cottage_1"], pick: () => 0, seen: houseSeen });
 
     // the island itself: a terrain-mapped plane with an organic coastline
     {
