@@ -12,6 +12,7 @@
  * falls from the upper left.
  */
 
+import { PET_THINGS_PX } from "./petthings";
 import { FIGURE_H } from "./parts";
 
 import { LANDMARKS_PX } from "./landmarks";
@@ -2612,7 +2613,7 @@ const MOVING_PX: Record<string, string[]> = {
     ".............0000000000.............",
   ],
 };
-for (const [k, v] of Object.entries({ ...MOVING_PX, ...LANDMARKS_PX, ...TURNING_PX, ...ALOFT_PX })) SPRITES[k] = v;
+for (const [k, v] of Object.entries({ ...MOVING_PX, ...LANDMARKS_PX, ...TURNING_PX, ...ALOFT_PX, ...PET_THINGS_PX })) SPRITES[k] = v;
 
 /**
  * World units one drawn pixel spans. Everything in the cast shares it, so at

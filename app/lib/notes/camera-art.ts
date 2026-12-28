@@ -8,8 +8,9 @@
  * Greys throughout. Amber is you, and what you are about to press.
  */
 
-import { AMBER_INK, INK } from "../city/sprites/ink";
+import { ALL_INK, AMBER_INK, INK, inkAt } from "../city/sprites/ink";
 import { SPRITES } from "../city/sprites/data";
+import { composePet, pale, type PetWear } from "../city/sprites/pet";
 import { DOTS_H, DOTS_W } from "./photo";
 
 export type Scene = "aim" | "shot" | "choose";
@@ -105,7 +106,7 @@ const disc = (c: Ctx, ink: string, x: number, y: number, r: number) => {
 };
 const rows = (c: Ctx, art: string[], ink: string[], x: number, y: number, dot = 2) =>
   art.forEach((row, j) => {
-    for (let i = 0; i < row.length; i += 1) if (row[i] !== ".") R(c, ink[Number(row[i])], x + i * dot, y + j * dot, dot, dot);
+    for (let i = 0; i < row.length; i += 1) if (row[i] !== ".") R(c, ink[inkAt(row[i])], x + i * dot, y + j * dot, dot, dot);
   });
 const plus = (c: Ctx, ink: string, x: number, y: number, r: number) => {
   R(c, ink, x, y - r, 1, 2 * r + 1);
@@ -117,7 +118,16 @@ const gleam = (c: Ctx, ink: string, x: number, y: number, r: number) => {
 
 /* ── the cat ── */
 const CAT = SPRITES.cat_S_i;
-const CAT_SHUT = CAT.map((row, y) => (y === 5 ? ".044444444440." : y === 6 ? ".041144441140." : row));
+const dressed: Partial<Record<PetWear, { open: string[]; shut: string[] }>> = {};
+/** your own, with whatever you put round its neck */
+const catIn = ({ shut, wear = "collar" }: Mood) => {
+  const cast = (dressed[wear] ??= (({ pet_S_i: open, pet_S_shut }) => ({ open, shut: pet_S_shut }))(composePet(wear)));
+  return shut ? cast.shut : cast.open;
+};
+/** what shows that it liked that */
+const fond = (c: Ctx, mood: Mood, x: number, y: number) => {
+  if (mood.heart) rows(c, SPRITES.emote_heart, INK, x, y, 1);
+};
 const TAIL = [
   "..00000......",
   ".0444440.....",
@@ -132,17 +142,27 @@ const TAIL = [
 const TAIL_IN = ["......0440...", "......0660...", ".....0660....", ".....000....."];
 const TAIL_OUT = [".......0440..", ".......0660..", "........0660.", ".........000."];
 
-export type Mood = { shut: boolean; wag: boolean };
+export type Mood = { shut: boolean; wag: boolean; wear?: PetWear; heart?: boolean };
+/** where a finger finds it, for the drawing below */
+export const catSpot = (x: number, foot: number): Spot => ({ x: x - 2, y: foot - 28, w: 32, h: 30 });
+export const catSpots = {
+  aim: catSpot(120, 37),
+  shot: (l: Layout) => catSpot(63, 195 - headroom(l.less) - CARD_H),
+  kept: (s: ReturnType<typeof keptSpots>) => catSpot(keptCat(s), s.card.y - 1),
+};
 
 export function catSits(c: Ctx, x: number, foot: number, mood: Mood, tail: boolean) {
-  if (tail) rows(c, [...TAIL, ...(mood.wag ? TAIL_OUT : TAIL_IN)], INK, x + 22, foot - 6, 1);
-  rows(c, mood.shut ? CAT_SHUT : CAT, INK, x, foot - CAT.length * 2 + 2);
+  if (tail) rows(c, pale([...TAIL, ...(mood.wag ? TAIL_OUT : TAIL_IN)]), INK, x + 22, foot - 6, 1);
+  rows(c, catIn(mood), ALL_INK, x, foot - CAT.length * 2 + 2);
+  // beside its head; over it where somebody is already talking there
+  if (tail) fond(c, mood, x + 29, foot - 26);
+  else fond(c, mood, x + 8, foot - 39);
 }
 
 /** holding on to the top of the frame */
 function catHangs(c: Ctx, x: number, edge: number, mood: Mood) {
   R(c, NIGHT, x - 2, edge - 1, 30, 1);
-  rows(c, (mood.shut ? CAT_SHUT : CAT).slice(0, 9), INK, x, edge - 18);
+  rows(c, catIn(mood).slice(0, 9), ALL_INK, x, edge - 18);
   for (const paw of [x - 1, x + 20]) {
     box(c, NIGHT, paw - 1, edge - 4, 9, 9, 2);
     box(c, PAPER, paw, edge - 3, 7, 7, 2);
@@ -506,6 +526,7 @@ export function keptSpots(l: Layout, tallYou: number, whole: boolean) {
     off: { x: 52, y: 304 - l.less, w: 93, h: 25 },
   };
 }
+const keptCat = (s: { both: boolean; card: Spot }) => (s.both ? s.card.x + 60 : s.card.x + Math.floor(s.card.w / 2) - 13);
 /** the cat's height, sitting */
 const CAT_UP = 26;
 
@@ -525,10 +546,9 @@ export function keptLive(
   s: ReturnType<typeof keptSpots>,
   o: { you: string[]; mood: Mood; down: string | null; keys: 0 | 1 | 2; heart: number | null },
 ) {
-  const { x, y, w } = s.card;
-  const cat = s.both ? x + 60 : x + Math.floor(w / 2) - 13;
+  const { x, y } = s.card;
   if (s.both) rows(c, o.you, AMBER_INK, x + 26, y + 1 - o.you.length * 2);
-  catSits(c, cat, y - 1, o.mood, false);
+  catSits(c, keptCat(s), y - 1, o.mood, false);
   if (o.heart !== null) mark(c, HEART, AMBER, Math.round(98 + o.heart), s.date.y + 2);
   if (o.keys === 2) twoKeys(c, s, o.down);
   if (o.keys === 1) key(c, s.off, o.down === "off");
@@ -542,6 +562,7 @@ export const TAB = { x: 5, plus: 14, w: 19, gap: 2, h: 15 };
 const tabAt = (i: number) =>
   i ? { x: TAB.x + TAB.plus + TAB.gap + (i - 1) * (TAB.w + TAB.gap), w: TAB.w } : { x: TAB.x, w: TAB.plus };
 /** its way out is the camera's, a little lower */
+export const bookCat = (w: number): Spot => ({ ...catSpot(w - 60, LID + 1), h: 28 });
 export const bookClose = (w: number): Spot => ({ x: w - 21, y: -3, w: 20, h: 20 });
 const LID = 6; // where the cover begins; the tabs stand out above it
 

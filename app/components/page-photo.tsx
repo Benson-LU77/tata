@@ -6,9 +6,10 @@ import type { PhotoBox } from "../lib/bridge/types";
 import { logDebug } from "../lib/debuglog";
 import { todayStamp } from "../lib/notes/doc-store";
 import { closeEyes, composeYou, type YouLook } from "../lib/city/sprites/compose";
-import { CLOSE, closeKey, keptLive, keptSpots, keptStill, layOut, snow, type Spot } from "../lib/notes/camera-art";
+import { catSpots, CLOSE, closeKey, keptLive, keptSpots, keptStill, layOut, snow, type Spot } from "../lib/notes/camera-art";
 import { keepsake, photoName, pixelated, remembered, sheet } from "../lib/notes/photo";
 import { calm, lineWidth, over, useDotRoom } from "./dot-room";
+import { PetKey, usePurr, type PetAtHand } from "./pet-key";
 
 /** what is known about the open page's photo. "none" is only ever said after
  *  looking: a photo that would not open is "unread", and nothing may be put
@@ -139,6 +140,7 @@ export function PhotoView({
   title,
   day,
   look,
+  pet,
   may,
   busy,
   onReplace,
@@ -153,6 +155,7 @@ export function PhotoView({
   /** written under it, like on the print */
   day: string;
   look: YouLook;
+  pet: PetAtHand;
   /** today's can be changed; a past day's can only be taken off, as its words
    *  can no longer be changed either; in the demo city it is only looked at */
   may: "change" | "remove" | "look";
@@ -163,6 +166,8 @@ export function PhotoView({
   onClose: () => void;
   t: (key: string) => string;
 }) {
+  const { stroke, purring } = usePurr(pet);
+  const { wear } = pet;
   const [asking, setAsking] = useState(false);
   const selfRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -207,10 +212,11 @@ export function PhotoView({
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       const beat = now % 4300;
-      const mood = { shut: !quiet && beat > 4150, wag: false };
+      const fond = purring(now);
+      const mood = { shut: fond || (!quiet && beat > 4150), wag: false, wear, heart: fond };
       const blink = !quiet && beat > 1900 && beat < 2040;
       const down = downRef.current;
-      const key = `${mood.shut},${blink},${down}`;
+      const key = `${mood.shut},${fond},${blink},${down}`;
       if (key === shown) return;
       shown = key;
       c.setTransform(1, 0, 0, 1, 0, 0);
@@ -231,7 +237,7 @@ export function PhotoView({
       c.canvas.removeEventListener("contextrestored", again);
       window.removeEventListener("webglcontextrestored", again, true);
     };
-  }, [room, l, s, you, day, keys, dots]);
+  }, [room, l, s, you, day, keys, dots, wear, purring]);
 
   const ask = (yes: boolean) => {
     askedRef.current = performance.now();
@@ -269,6 +275,7 @@ export function PhotoView({
       {s && (
         <>
           <button type="button" style={place(CLOSE)} onClick={onClose} aria-label={t("common.close")} data-key="close" />
+          <PetKey name={pet.name} style={place(catSpots.kept(s))} onStroke={stroke} />
           {!dots && (
             <p className="cam-dark" style={place(s.photo)}>
               {t("photo.bad.read")}

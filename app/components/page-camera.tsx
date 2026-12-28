@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { closeEyes, composeYou, type YouLook } from "../lib/city/sprites/compose";
 import { logDebug } from "../lib/debuglog";
 import { calm, lineWidth, over, useDotRoom } from "./dot-room";
+import { PetKey, usePurr, type PetAtHand } from "./pet-key";
 import {
   aimLive,
   aimSpots,
@@ -22,6 +23,7 @@ import {
   albumSpots,
   albumStill,
   bubble,
+  catSpots,
   CLOSE,
   closeKey,
   fitLive,
@@ -54,6 +56,7 @@ export function PageCamera({
   title,
   day,
   look,
+  pet,
   onUse,
   onClose,
   t,
@@ -62,11 +65,14 @@ export function PageCamera({
   /** what is written under the photo as it comes out */
   day: string;
   look: YouLook;
+  pet: PetAtHand;
   /** true once the photo is on the page */
   onUse: (photo: Blob) => Promise<boolean>;
   onClose: () => void;
   t: (key: string) => string;
 }) {
+  const { stroke, purring } = usePurr(pet);
+  const { wear } = pet;
   const [step, setStep] = useState<Step>({ at: "aim" });
   const [eye, setEye] = useState<Eye>("opening");
   const [facing, setFacing] = useState<"environment" | "user">("environment");
@@ -262,7 +268,8 @@ export function PageCamera({
       const beat = now % 4300;
       const since = now - flashRef.current;
       // nobody keeps their eyes open in a flash
-      const mood: Mood = { shut: !quiet && (beat > 4150 || since < 420), wag: !quiet && now % 2600 > 1900 };
+      const heart = purring(now);
+      const mood: Mood = { shut: heart || (!quiet && (beat > 4150 || since < 420)), wag: !quiet && now % 2600 > 1900, wear, heart };
       const down = downRef.current;
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.drawImage(backdrop(), 0, 0);
@@ -310,7 +317,7 @@ export function PageCamera({
     dirtyRef.current = true;
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [scene, step, room, l, you, says, tags, day, mirrored, eye, axis]);
+  }, [scene, step, room, l, you, says, tags, day, mirrored, eye, axis, wear, purring]);
 
   /* ── what the buttons do ── */
   const workingRef = useRef(false);
@@ -454,6 +461,10 @@ export function PageCamera({
       {room && l && pane && (
         <>
           <button type="button" style={place(CLOSE)} onClick={onClose} aria-label={t("common.close")} data-key="close" />
+          {/* not while it holds the frame: that is where the finger drags */}
+          {(scene !== "choose" && (scene !== "shot" || out)) && (
+            <PetKey name={pet.name} style={place(scene === "shot" ? catSpots.shot(l) : catSpots.aim)} onStroke={stroke} />
+          )}
           {movable && (
             <div
               ref={sliderRef}

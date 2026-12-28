@@ -1878,7 +1878,7 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
 .mirror-pick button[aria-pressed="true"] { position: relative; }
 .mirror-pick button:disabled { opacity: .4; cursor: default; }
 
-.mirror-tabs { display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid var(--line); }
+.mirror-tabs { display: grid; grid-template-columns: repeat(6, 1fr); border-bottom: 1px solid var(--line); }
 .mirror-tabs button {
   height: 36px;
   margin-bottom: -1px;
@@ -1914,6 +1914,28 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
 .mirror-cell small { height: 8px; font: 400 8px/1 var(--hud); color: var(--v6); }
 /* what you have on, on your way out of the door */
 .mirror-cell small.worn { width: 6px; height: 6px; margin: 1px; background: var(--amber); }
+
+/* your cat's page: the same mirror, its name and how well it knows you
+   over its head */
+.cat-figure { display: block; }
+.cat-figure.west { transform: scaleX(-1); }
+.cat-tag {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: grid;
+  gap: 8px;
+  font: 400 12px/1 var(--pixel);
+  color: var(--v6);
+  white-space: nowrap;
+}
+.cat-tag strong { font-weight: 400; color: var(--v7); }
+.cat-tag em { margin-left: 10px; font-style: normal; }
+.cat-steps { display: flex; gap: 4px; }
+.cat-steps i { width: 8px; height: 8px; box-shadow: inset 0 0 0 2px var(--v5); }
+.cat-steps i.on { background: var(--v7); box-shadow: none; }
+.cat-row { min-height: 32px; }
+.cat-grid .mirror-cell > span { display: grid; place-items: end center; height: 60px; }
 
 .mirror-bill {
   display: grid;
@@ -2546,7 +2568,9 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
 .bubble-choices button:hover { background: rgba(224, 168, 79, .12); }
 
 /* your name, taken at the mirror */
+.mirror-names { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .mirror-name {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -3702,7 +3726,7 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
    ============================================================ */
 /* the notebook's corner X — phones expect one; desktop keeps the
    tap-the-night ritual */
-.book-close { display: none; }
+.book-close, .book-cat { display: none; }
 
 @media (max-width: 900px) {
   .notebook .notes-editor { position: relative; }
@@ -4351,6 +4375,7 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
   .notebook .notes-editor-bar .bar-side { overflow: hidden; }
   .notebook .book-page-left .notes-editor-bar em { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .notebook .book-page-right { padding: 8px 16px 14px; }
+  .book-cat { display: block; position: absolute; padding: 0; border: 0; background: none; cursor: pointer; }
   .book-close { top: -8px; right: 0; width: 44px; height: 44px; font-size: 0; }
   .kb-open .notebook .book-page-left { padding: 8px 16px 0; gap: 6px; }
   .kb-open .notebook .book-page-right { padding: 4px 16px 12px; }

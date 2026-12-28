@@ -130,6 +130,10 @@ export type GameState = {
   billboard: { text: string; date: string } | null;
   /** what the residents call you — empty means "the one who writes" */
   name: string;
+  /** what you call your cat — empty means "your cat" */
+  petName: string;
+  /** what it has round its neck: "none" is a choice, empty is never asked */
+  petWear: string;
   /** short-term conversation state: cooldowns and your last replies */
   talk?: Talk;
   updatedAt: number;
@@ -149,6 +153,8 @@ export const EMPTY_STATE: GameState = {
   placedAt: {},
   billboard: null,
   name: "",
+  petName: "",
+  petWear: "",
   updatedAt: 0,
 };
 
@@ -176,6 +182,7 @@ export function demoGameState(now: number): GameState {
     bonds[`person:${i}`] = { n, met: d(n + 3), last: d(i % 3) };
   });
   bonds["cat:0"] = { n: 6, met: d(12), last: d(1) };
+  bonds["pet:0"] = { n: 34, met: d(40), last: d(0) }; // yours, and it shows
   bonds["dog:0"] = { n: 4, met: d(8), last: d(2) };
   return {
     ...EMPTY_STATE,
@@ -255,6 +262,8 @@ function mergeStates(a: GameState, b: GameState): GameState {
     placedAt: keep(newer.placedAt ?? {}, older.placedAt ?? {}, keys),
     billboard: keep(newer.billboard ?? null, older.billboard ?? null, (v) => said(v?.text)),
     name: keep(newer.name ?? "", older.name ?? "", said),
+    petName: keep(newer.petName ?? "", older.petName ?? "", said),
+    petWear: keep(newer.petWear ?? "", older.petWear ?? "", said),
     talk: mergeTalk(a.talk, b.talk),
     updatedAt: Math.max(a.updatedAt, b.updatedAt),
   };
@@ -305,6 +314,8 @@ export function decideVaultWrite(
         placedAt: remote.placedAt ?? {},
         billboard: remote.billboard ?? null,
         name: remote.name ?? "",
+        petName: remote.petName ?? "",
+        petWear: remote.petWear ?? "",
       talk: remote.talk,
         updatedAt: remote.updatedAt ?? 0,
       }),
@@ -344,6 +355,8 @@ async function loadLocalState(): Promise<GameState> {
                 placedAt: raw.placedAt ?? {},
                 billboard: raw.billboard ?? null,
                 name: raw.name ?? "",
+                petName: raw.petName ?? "",
+                petWear: raw.petWear ?? "",
                 talk: raw.talk,
                 updatedAt: raw.updatedAt ?? 0,
               }
@@ -382,6 +395,8 @@ export async function loadGameState(client?: VaultClient | null): Promise<GameSt
       placedAt: remote.placedAt ?? {},
       billboard: remote.billboard ?? null,
       name: remote.name ?? "",
+      petName: remote.petName ?? "",
+      petWear: remote.petWear ?? "",
       talk: remote.talk,
       updatedAt: remote.updatedAt ?? 0,
     });
@@ -418,6 +433,8 @@ export function cachedGameState(): GameState {
       placedAt: raw.placedAt ?? {},
       billboard: raw.billboard ?? null,
       name: raw.name ?? "",
+      petName: raw.petName ?? "",
+      petWear: raw.petWear ?? "",
       talk: raw.talk,
       updatedAt: raw.updatedAt ?? 0,
     };

@@ -10,6 +10,7 @@
  */
 
 const RAMP = 0.08;
+const PURR_PEAK = 0.26;
 
 export class Hum {
   private ctx: AudioContext | null = null;
@@ -19,6 +20,7 @@ export class Hum {
   private weatherNow = "none";
   private humOn = false;
   private chimeOn = true;
+  private purrTill = 0;
 
   private ensure(): AudioContext {
     if (this.ctx) return this.ctx;
@@ -192,6 +194,49 @@ export class Hum {
     osc.connect(g).connect(this.master!);
     osc.start(t0);
     osc.stop(t0 + 0.1);
+  }
+
+  /** world bus: your cat, one breath in and one out. A purr is noise beaten
+   *  some twenty-five times a second; it sits high enough for a phone to play */
+  purr() {
+    if (!this.chimeOn) return;
+    const ctx = this.ensure();
+    void ctx.resume();
+    const t0 = ctx.currentTime + 0.02;
+    if (t0 < this.purrTill) return; // still at it: a second hand adds nothing
+    const breaths = [
+      { at: t0, dur: 0.62, beat: 27, tone: 330 },
+      { at: t0 + 0.7, dur: 0.8, beat: 23, tone: 260 },
+    ];
+    const end = t0 + 1.5;
+    this.purrTill = end;
+    const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 1.6), ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
+    for (const { at, dur, beat, tone } of breaths) {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = tone;
+      bp.Q.value = 1.1;
+      const flutter = ctx.createGain();
+      flutter.gain.value = 0.5;
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = beat;
+      const depth = ctx.createGain();
+      depth.gain.value = 0.5;
+      lfo.connect(depth).connect(flutter.gain);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(PURR_PEAK, at + dur * 0.4);
+      g.gain.linearRampToValueAtTime(0, at + dur);
+      src.connect(bp).connect(flutter).connect(g).connect(this.master!);
+      src.start(at);
+      src.stop(at + dur + 0.05);
+      lfo.start(at);
+      lfo.stop(at + dur + 0.05);
+    }
   }
 
   /** ui bus: a purchase lands — falling third, quiet and final */

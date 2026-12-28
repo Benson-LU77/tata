@@ -25,6 +25,8 @@ import type { GameState } from "./lib/game/shop";
 import { daysBetween, greet, tierOf, nameOf, lineFor, lineId, markSaid, tierName, errandId, errandSaid, errandMark, type Tier, type Topic } from "./lib/game/bonds";
 import type { CreatureKind } from "./lib/city/residents";
 import { creaturesFor } from "./lib/city/residents";
+import { nestHome } from "./lib/city/pet";
+import { cameCloser, closenessOf, PET_KEY, petDays, petThings } from "./lib/game/cat";
 import { hash32 } from "./lib/city/layout";
 import { MirrorPanel } from "./components/mirror";
 import { SpokenLine } from "./components/spoken-line";
@@ -151,7 +153,8 @@ export default function Home() {
   const [zen, setZen] = useState(false);
   const [ceremony, setCeremony] = useState<{ file: string; n: number; from?: number } | null>(null);
   const [dexOpen, setDexOpen] = useState(false);
-  const [mirrorOpen, setMirrorOpen] = useState(false);
+  /** "cat" = from the cat's bed, straight to its page */
+  const [mirrorOpen, setMirrorOpen] = useState<boolean | "cat">(false);
   const [monthListOpen, setMonthListOpen] = useState(false);
   const [letterOpen, setLetterOpen] = useState<string | null>(null);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
@@ -248,12 +251,12 @@ export default function Home() {
   const [neighbourPick, setNeighbourPick] = useState<string | null>(null);
   const [replayOn, setReplayOn] = useState(false);
   const [replayAt, setReplayAt] = useState<Replay | null>(null);
-  const [moveToast, setMoveToast] = useState<string | null>(null);
+  const [moveToast, setMoveToast] = useState<{ words: string; name?: boolean } | null>(null);
   const moveToastTimer = useRef<number | undefined>(undefined);
   /** a second word takes the first one's place, and its own full time */
-  const moveSays = useCallback((words: string, ms: number) => {
+  const moveSays = useCallback((words: string, ms: number, name = false) => {
     window.clearTimeout(moveToastTimer.current);
-    setMoveToast(words);
+    setMoveToast({ words, name });
     moveToastTimer.current = window.setTimeout(() => setMoveToast(null), ms);
   }, []);
   const [encounterKey, setEncounterKey] = useState<string | null>(null);
@@ -621,7 +624,7 @@ export default function Home() {
       pages: metrics.length,
       nights: days.length,
       best: bestStreakOf(metrics),
-      known: Object.keys(game.bonds ?? {}).length,
+      known: Object.keys(game.bonds ?? {}).filter((key) => key !== PET_KEY).length,
       letters: (game.letters ?? []).length,
       serial: `${serial.slice(0, 4)}-${serial.slice(4)}`,
     };
@@ -836,6 +839,55 @@ export default function Home() {
     }
   }, [clearEncounterTimers, hum, replyChoices]);
 
+  const writtenDays = useMemo(() => metrics.filter((m) => m.words > 0).map((m) => m.date), [metrics]);
+  /* a day you wrote is a day the two of you had. Told apart from the days before
+     it by the last one counted, so it has to be put down, not only worked out */
+  useEffect(() => {
+    if (!looked || isDemoCity || !today || petDays(game.bonds, writtenDays, today, false) === game.bonds) return;
+    const id = window.setTimeout(() => {
+      setGame((prev) => {
+        const bonds = petDays(prev.bonds, writtenDays, today, false);
+        if (bonds === prev.bonds) return prev;
+        const next: GameState = { ...prev, bonds, updatedAt: Date.now() };
+        scheduleBondSave(next);
+        return next;
+      });
+    }, 2500); // the save itself may still be on its way in
+    return () => window.clearTimeout(id);
+  }, [looked, isDemoCity, today, writtenDays, game.bonds, scheduleBondSave]);
+
+  /* your cat: how well it knows you by tonight */
+  const catDays = useMemo(
+    () => petDays(game.bonds, writtenDays, today, false)[PET_KEY]?.n ?? 0,
+    [game.bonds, writtenDays, today],
+  );
+  const catClose = closenessOf(catDays);
+  const catName = game.petName || t("pet.you");
+  /** said of your cat, over the city. Until it has a name, the way to give it
+   *  one is offered in the same breath */
+  const catSays = useCallback(
+    (line: string, ms: number) => {
+      const said = t(line).replace("{n}", catName);
+      const unnamed = !game.petName && !demoRef.current;
+      moveSays(said[0].toUpperCase() + said.slice(1), unnamed ? ms + 2600 : ms, unnamed);
+    },
+    [t, catName, game.petName, moveSays],
+  );
+  /** a hand on your cat: it shuts its eyes, and that is a day together */
+  const strokeCat = useCallback(() => {
+    hum().purr();
+    setBubble(null);
+    setTouchPick(null);
+    setEmote({ key: PET_KEY, icon: "emote_heart", until: Date.now() + 2400 });
+    setGame((prev) => {
+      const bonds = petDays(prev.bonds, writtenDays, dateOf("", Date.now()), true);
+      if (bonds === prev.bonds) return prev;
+      const next: GameState = { ...prev, bonds, updatedAt: Date.now() };
+      scheduleBondSave(next);
+      return next;
+    });
+  }, [hum, writtenDays, scheduleBondSave]);
+
   const onCreatureTap = useCallback(
     (hit: { key: string; kind: string; seed: number; x: number; y: number }, later = false) => {
       // while the notebook is open, the street waits — no meetings can
@@ -847,6 +899,13 @@ export default function Home() {
       }
       if (encounterKey && hit.key === encounterKey) {
         advanceEncounter();
+        return;
+      }
+      if (hit.key === PET_KEY) {
+        // it is right there: no walking over, no waiting for the ground
+        if (encounterKey) return;
+        strokeCat();
+        catSays(`pet.purr.${catClose}`, 2400);
         return;
       }
       if (later) {
@@ -868,7 +927,7 @@ export default function Home() {
       setEmote({ key: hit.key, icon: "emote_wave", until: Date.now() + 2200 });
       setEncounterKey(hit.key);
     },
-    [clearEncounterTimers, hum, encounterKey, advanceEncounter],
+    [clearEncounterTimers, hum, encounterKey, advanceEncounter, strokeCat, catSays, catClose],
   );
 
   /** you arrived: the exchange — their line, your reply, then goodbye */
@@ -1063,15 +1122,16 @@ export default function Home() {
 
   /** the Mirror's one verb: put this on, paying for whatever in it is new.
    *  One step, so a look can never be worn with half of it paid for */
-  const wearLook = useCallback(
-    (look: GameState["look"], buying: { id: string; cost: number }[]): boolean => {
+  /** the mirror's one payment: what is new is paid for and all of it used */
+  const payFor = useCallback(
+    (buying: { id: string; cost: number }[], use: (prev: GameState) => Partial<GameState>): boolean => {
       if (demoRef.current) return false; // museum glass here too
       if (buying.reduce((sum, p) => sum + p.cost, 0) > earned - game.spent) return false;
       setGame((prev) => {
         const fresh = buying.filter((p) => !prev.owned.includes(p.id));
         const next: GameState = {
           ...prev,
-          look,
+          ...use(prev),
           spent: prev.spent + fresh.reduce((sum, p) => sum + p.cost, 0),
           owned: [...prev.owned, ...fresh.map((p) => p.id)],
           updatedAt: Date.now(),
@@ -1084,10 +1144,15 @@ export default function Home() {
     },
     [earned, game.spent, hum],
   );
+  const wearLook = useCallback(
+    (look: GameState["look"], buying: { id: string; cost: number }[]) => payFor(buying, () => ({ look })),
+    [payFor],
+  );
 
   /* the neighbours you know, for the Registry */
   const knownResidents = useMemo(() => {
     return Object.entries(game.bonds ?? {})
+      .filter(([key]) => key !== PET_KEY) // that one lives with you
       .map(([key, bond]) => {
         const kind = key.split(":")[0] as CreatureKind;
         const seed = hash32(key);
@@ -1120,12 +1185,15 @@ export default function Home() {
     if (prev === null || level <= prev || metrics.length === 0) return;
     hum().levelUp();
     const show = window.setTimeout(() => setLevelToast(true), 10);
-    const hide = window.setTimeout(() => setLevelToast(false), 5200);
-    return () => {
-      window.clearTimeout(show);
-      window.clearTimeout(hide);
-    };
+    return () => window.clearTimeout(show);
   }, [level, hum, metrics.length]);
+  // its own clock: a page landing while it is up used to cancel the hiding,
+  // and whatever waits for a quiet screen then waited for good
+  useEffect(() => {
+    if (!levelToast) return;
+    const id = window.setTimeout(() => setLevelToast(false), 5200);
+    return () => window.clearTimeout(id);
+  }, [levelToast]);
 
   /* public works resolve on real time; completion stamps once and the
      caretaker's letter arrives — in tata.json, never in the vault */
@@ -1444,6 +1512,31 @@ export default function Home() {
     questDoneSeenRef.current = now;
     if (was === false && now === true) setQuestDue(true);
   }, [quest]);
+  /* the day your cat comes closer it is said once, when the page and the
+     panels are put away and nobody else is talking */
+  const catHad = game.bonds?.[PET_KEY]?.n;
+  const catHadRef = useRef(catHad);
+  const [catCloser, setCatCloser] = useState<number | null>(null);
+  useEffect(() => {
+    const now = isDemoCity ? null : cameCloser(catHadRef.current, catHad);
+    catHadRef.current = catHad;
+    if (now !== null) setCatCloser(now);
+  }, [catHad, isDemoCity]);
+  const catWaits =
+    writeOpen || mirrorOpen !== false || shopOpen || dexOpen || settingsOpen || searchOpen || replayOn || Boolean(encounterKey || bubble || moveMode) ||
+    questDue || questToast || foundToast || worksToast || levelToast || moveToast !== null || !introDone;
+  useEffect(() => {
+    if (catCloser === null || catWaits) return;
+    const rising = ceremony?.from !== undefined ? ceremony.n + RISE_SEEN_MS - Date.now() : 0;
+    const id = window.setTimeout(() => {
+      setCatCloser(null);
+      hum().purr();
+      setEmote({ key: PET_KEY, icon: "emote_heart", until: Date.now() + 3600 });
+      catSays(`pet.closer.${catCloser}`, 4200);
+    }, Math.max(900, rising));
+    return () => window.clearTimeout(id);
+  }, [catCloser, catWaits, ceremony, hum, catSays]);
+
   // after the building has gone up and the camera steps back, and never on
   // top of another notice
   useEffect(() => {
@@ -1890,11 +1983,23 @@ export default function Home() {
     return out;
   }, [game.placedAt, game.stashed, cityPlan.blocks, metrics]);
 
+  /* what your cat has */
+  const { wear: catWear, yarn: catYarn, post: catPost, house: catHouse } = petThings(game);
+  const cat = useMemo(
+    () => ({ close: catClose, wear: catWear, yarn: catYarn, post: catPost }),
+    [catClose, catWear, catYarn, catPost],
+  );
+
+  const petAtHand = useMemo(() => ({ name: catName, wear: catWear, onStroke: strokeCat }), [catName, catWear, strokeCat]);
+
   /* the street ornaments standing tonight: owned, not stashed, at their
      chosen cell or a deterministic kerb spot near a hashed island */
   const ornaments = useMemo(() => {
-    const out: { id: string; x: number; z: number }[] = [];
+    const out: { id: string; x: number; z: number; art?: string }[] = [];
     if (cityPlan.blocks.length === 0) return out;
+    // your cat's bed is there from the first evening, on the month you live in
+    const nest = placements.nest ?? nestHome(cityPlan.blocks);
+    out.push({ id: "nest", ...nest, art: catHouse ? "orn_pethouse" : "orn_petbox" });
     // everyone's own stretch of kerb, kept even while the thing stands
     // elsewhere: moving one must not set the rest sliding along
     const homes: { x: number; z: number }[] = [];
@@ -1928,7 +2033,7 @@ export default function Home() {
       out.push({ id: item.id, ...(forced ?? spot) });
     }
     return out;
-  }, [game.owned, game.stashed, placements, cityPlan.blocks, isDemoCity]);
+  }, [game.owned, game.stashed, placements, cityPlan.blocks, isDemoCity, catHouse]);
 
   /* the daily shelf's clock — ticks only while the depot is open */
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -1991,7 +2096,7 @@ export default function Home() {
   }, [cityPlan.blocks, metrics, hum, t, moveSays]);
 
   const thingName = (id: string) =>
-    commissionDef(id)
+    id === "nest" ? t("pet.nest") : commissionDef(id)
       ? t("comm." + id + ".name")
       : lang === "en"
         ? (CATALOG.find((c) => c.id === id)?.name ?? id)
@@ -2362,6 +2467,13 @@ export default function Home() {
               hum().click();
               return true;
             }}
+            onNestTap={() => {
+              if (writeOpenRef.current || encounterKey || bubble || moveMode) return false;
+              setTouchPick(null);
+              hum().click();
+              setMirrorOpen("cat");
+              return true;
+            }}
             encounterKey={encounterKey}
             encounterApproach={tourApproach}
             overture={demoParam || isDemoCity}
@@ -2369,6 +2481,7 @@ export default function Home() {
             overtureFocus={!demoRoam}
             wonder={tourWonder}
             ornaments={replayMonth ? NOTHING_BOUGHT.ornaments : ornaments}
+            pet={cat}
             onEncounterMeet={onEncounterMeet}
             look={game.look}
             emote={emote}
@@ -2438,8 +2551,20 @@ export default function Home() {
           </div>
         )}
         {moveToast && (
-          <div className="levelup-toast" role="status">
-            {moveToast}
+          <div className={"levelup-toast" + (moveToast.name ? " sw-toast" : "")} role="status">
+            {moveToast.name ? <span>{moveToast.words}</span> : moveToast.words}
+            {moveToast.name && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoveToast(null);
+                  hum().click();
+                  setMirrorOpen("cat");
+                }}
+              >
+                {t("pet.name")}
+              </button>
+            )}
           </div>
         )}
         {touchPick && !writeOpen && (
@@ -3029,6 +3154,7 @@ export default function Home() {
         onPutAway={onPutAway}
         requestArchive={requestArchive}
         look={game.look}
+        pet={petAtHand}
         words={wordsByFile}
         open={writeOpen}
         onClose={closeWrite}
@@ -3060,7 +3186,10 @@ export default function Home() {
         <div
           className="sheet-veil"
           aria-hidden="true"
-          onClick={() => {
+          // the tap that opened a panel ends on this: only one that began here shuts it
+          onPointerDown={(e) => (e.currentTarget.dataset.down = "1")}
+          onClick={(e) => {
+            if (!e.currentTarget.dataset.down) return;
             setDexOpen(false);
             setShopOpen(false);
             setMirrorOpen(false);
@@ -3231,12 +3360,28 @@ export default function Home() {
       </aside>
 
       <MirrorPanel
-        open={mirrorOpen}
+        open={mirrorOpen !== false}
         look={game.look}
         owned={game.owned}
         watts={earned - game.spent}
         onClose={() => setMirrorOpen(false)}
         onWear={wearLook}
+        cat={{ name: game.petName ?? "", days: catDays, close: catClose, wear: catWear, house: catHouse }}
+        toCat={mirrorOpen === "cat"}
+        onCat={(set, buying) =>
+          payFor(buying, (prev) => ({
+            petWear: set.wear,
+            stashed: [...(prev.stashed ?? []).filter((id) => id !== "cat.house"), ...(set.house ? [] : ["cat.house"])],
+          }))
+        }
+        onCatName={(petName) => {
+          if (demoRef.current) return;
+          setGame((prev) => {
+            const next: GameState = { ...prev, petName, updatedAt: Date.now() };
+            void saveGameState(next, clientRef.current);
+            return next;
+          });
+        }}
         name={game.name ?? ""}
         onName={(next) => {
           if (demoRef.current) return;

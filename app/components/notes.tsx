@@ -32,6 +32,7 @@ import { saidAloud } from "../lib/notes/sentence";
 import { useTextSize } from "../lib/notes/text-size";
 import { PageTurn } from "./page-turn";
 import { BookArt } from "./book-art";
+import { STREET_CAT, type PetAtHand } from "./pet-key";
 import { DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { PageCamera } from "./page-camera";
 import { PhotoView, usePagePhoto } from "./page-photo";
@@ -119,6 +120,7 @@ export function NotesPanel({
   onPutAway,
   requestArchive,
   look = DEFAULT_LOOK,
+  pet = STREET_CAT,
   words,
   leads,
   t,
@@ -161,6 +163,8 @@ export function NotesPanel({
   requestArchive?: number;
   /** what you are wearing: you stand on the photo as it comes out */
   look?: YouLook;
+  /** your cat: it sits on the book, the camera and the photo */
+  pet?: PetAtHand;
   /** words per page, by vault path */
   words?: ReadonlyMap<string, number>;
   /** the opening words of each page, by vault path */
@@ -1090,6 +1094,7 @@ export function NotesPanel({
         <div className={"notes-editor size-" + textSize}>
           {notebookSkin && (
             <BookArt
+              pet={pet}
               tabs={Math.min(5, 1 + (tabs ?? recent ?? []).length)}
               current={1 + (tabs ? tabs.findIndex((tab) => tab.current) : (recent ?? []).indexOf(activeFile ?? "")) || -1}
             />
@@ -1443,6 +1448,7 @@ export function NotesPanel({
           title={t("photo.add")}
           day={prettyName(activeFile ?? `${todayStamp()} Today.md`, lang).replace(/ · .*$/, "")}
           look={look}
+          pet={pet}
           onUse={(taken) => photo.put(store.claim(), taken)}
           onClose={closeCamera}
           t={t}
@@ -1454,6 +1460,7 @@ export function NotesPanel({
           title={photoTitle}
           day={prettyName(activeFile, lang).replace(/ · .*$/, "")}
           look={look}
+          pet={pet}
           may={lockAll ? "look" : sealed ? "remove" : "change"}
           busy={photo.busy}
           onReplace={pickPhoto}

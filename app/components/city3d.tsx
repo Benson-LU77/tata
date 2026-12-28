@@ -34,6 +34,9 @@ import { across, behind, MEET_CLOSE, meetSpot } from "../lib/city/meet";
 import { chaseStep, idleChase } from "../lib/city/chase";
 import { HALVE_BELOW, baseGrain, grainFor } from "../lib/city/grain";
 import type { ChaseState } from "../lib/city/chase";
+import { type Closeness, type Pet, petPhase, petStep, toyBy, toysNear } from "../lib/city/pet";
+import { composePet, type PetWear } from "../lib/city/sprites/pet";
+import { PET_KEY } from "../lib/game/cat";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
 import type { Creature, CreatureExtras } from "../lib/city/residents";
 import { CELL } from "../lib/city/plan";
@@ -1052,6 +1055,14 @@ export type CityDecor = {
 export type CityWeather = "none" | "rain" | "snow" | "fog";
 
 /** every bench there is: the city's own, and the one from the depot */
+/** something small on the street; `art` when it is not drawn by its own name */
+type Ornament = { id: string; x: number; z: number; art?: string };
+const ornArt = (o: { id: string; art?: string }) => o.art ?? `orn_${o.id}`;
+export type PetLook = { close: Closeness; wear: PetWear; yarn: boolean; post: boolean };
+/** from your window on the tram to the next: along the car */
+const PET_WINDOW = 1.41;
+const NEW_CAT: PetLook = { close: 0, wear: "collar", yarn: false, post: false };
+
 const benchesOf = (standing: Handles["trees"], ornaments: { id: string; x: number; z: number }[]) => [
   ...standing.filter((s) => s.name === "bench"),
   ...ornaments.filter((o) => o.id === "bench").map((o) => ({ ...o, name: "orn_bench" })),
@@ -1088,6 +1099,7 @@ export function City3D({
   placing,
   onPlace,
   onOutingTap,
+  onNestTap,
   encounterKey,
   encounterApproach,
   overture,
@@ -1095,6 +1107,7 @@ export function City3D({
   overtureFocus,
   wonder,
   ornaments,
+  pet = NEW_CAT,
   onEncounterMeet,
   look,
   emote,
@@ -1147,6 +1160,8 @@ export function City3D({
   onPlace?: (at: { x: number; z: number } | null) => void;
   /** something you can go to was tapped: true if you may set out for it */
   onOutingTap?: (id: OutingId) => boolean;
+  /** the cat's bed was touched; true = that was all of it */
+  onNestTap?: () => boolean;
   /** resident to walk to and meet (encounter); null ends the meeting */
   encounterKey: string | null;
   /** the OTHER walker crosses the street to you (the demo's guide) */
@@ -1158,7 +1173,9 @@ export function City3D({
   overtureFocus?: boolean;
   wonder?: boolean;
   /** street ornaments standing in the city: sprite id + world spot */
-  ornaments?: { id: string; x: number; z: number }[];
+  ornaments?: Ornament[];
+  /** your cat: how well it knows you, what it wears, and what stands by its box */
+  pet?: PetLook;
   /** you arrived — the exchange may begin */
   onEncounterMeet: (hit: { key: string; kind: string; seed: number }) => void;
   /** your figure, composed into the atlas at runtime */
@@ -1204,7 +1221,13 @@ export function City3D({
   const knownFilesRef = useRef<Set<string> | null>(null);
   const growLastRef = useRef(0);
   const buildingsDirtyRef = useRef(true);
-  const ornamentsRef = useRef<{ id: string; x: number; z: number }[]>([]);
+  /** your cat, wherever it has got to, and where its head was last drawn */
+  const petRef = useRef<Pet | null>(null);
+  const petPrevTRef = useRef(0);
+  const petHeadRef = useRef<{ x: number; y: number; z: number } | null>(null);
+  const petLookRef = useRef(pet);
+  petLookRef.current = pet;
+  const ornamentsRef = useRef<Ornament[]>([]);
   ornamentsRef.current = ornaments ?? [];
   const weatherSeedsRef = useRef<Float32Array | null>(null);
   /** where the camera is looking, on the ground — weather falls around it */
@@ -1265,6 +1288,15 @@ export function City3D({
     const h = hRef.current;
     const canvas = canvasRef.current;
     if (!h || !canvas) return null;
+    const onScreen = (v: THREE.Vector3) => {
+      v.project(h.camera);
+      if (v.z > 1) return null;
+      return { x: (v.x * 0.5 + 0.5) * canvas.clientWidth, y: (-v.y * 0.5 + 0.5) * canvas.clientHeight };
+    };
+    if (key === PET_KEY) {
+      const at = petHeadRef.current;
+      return at && onScreen(new THREE.Vector3(at.x, at.y + 0.15, at.z));
+    }
     const c = h.creatures.find((cc) => cc.key === key);
     if (!c) return null;
     // where they are drawn, not where the bare schedule has them: whoever has
@@ -1272,12 +1304,7 @@ export function City3D({
     const p = poseAt(c, stateRef.current.plan, now / 1000 + (shiftRef.current.get(key) ?? 0));
     const off = offsetRef.current.get(key);
     const kindH = SPRITE_WORLD_H[c.kind === "bird" ? "ship" : c.kind] ?? 1;
-    const v = new THREE.Vector3(p.x + (off?.x ?? 0), p.y + kindH + 0.15, p.z + (off?.z ?? 0)).project(h.camera);
-    if (v.z > 1) return null;
-    return {
-      x: (v.x * 0.5 + 0.5) * canvas.clientWidth,
-      y: (-v.y * 0.5 + 0.5) * canvas.clientHeight,
-    };
+    return onScreen(new THREE.Vector3(p.x + (off?.x ?? 0), p.y + kindH + 0.15, p.z + (off?.z ?? 0)));
   }, []);
 
 
@@ -1588,7 +1615,7 @@ export function City3D({
     const near = <P extends { x: number; z: number }>(all: P[]) =>
       all.reduce<P | null>((a, b) => (a && Math.hypot(a.x - from.x, a.z - from.z) <= Math.hypot(b.x - from.x, b.z - from.z) ? a : b), null);
     const orn = ornamentsRef.current.find((o) => o.id === id);
-    if (orn) return { x: orn.x, y: tall(`orn_${id}`), z: orn.z };
+    if (orn) return { x: orn.x, y: tall(ornArt(orn)), z: orn.z };
     const tree = id === "trees" && near(h.trees.filter((s) => s.name.startsWith("tree_")));
     if (tree) return { x: tree.x, y: tall(tree.name), z: tree.z };
     const spot = near(h.animSpots.filter((s) => (s.goods ?? s.id) === id));
@@ -2019,8 +2046,43 @@ export function City3D({
       }
     }
 
+    // your cat, after everybody knows where they are
+    const youAt = h.creatures.findIndex((c) => c.kind === "you");
+    const care = petLookRef.current;
+    const nest = ornamentsRef.current.find((o) => o.id === "nest") ?? null;
+    const petted = stateRef.current.emote?.key === PET_KEY;
+    const mine = youAt >= 0 && outingRef.current?.phase === "there" ? outingRef.current : null;
+    if (youAt < 0) {
+      petRef.current = null;
+    } else {
+      const yp = poses[youAt];
+      const standing = h.creatures[youAt].stand !== undefined;
+      const staged = overtureStopRef.current !== null || overtureHoldRef.current || wonderRef.current;
+      const other = encRef.current && encRef.current.phase !== "leave" ? encRef.current.target : null;
+      const things = [...h.trees, ...h.animSpots.filter((o) => o.y < 1), ...ornamentsRef.current];
+      petRef.current = petStep(petRef.current, {
+        you: yp, yaw: camYaw, t, dt: Math.max(0, Math.min(0.1, t - petPrevTRef.current)),
+        close: care.close,
+        abreast: !standing && !encRef.current && !staged,
+        held: petted,
+        // the first evening, and whenever you look up at something: so does it
+        look: mine ? (overhead(mine.id) ? yp.facing : camYaw + Math.PI) : standing && !yp.moving ? yp.facing : null,
+        front: standing && !outingRef.current && !setOffRef.current,
+        toys: standing || encRef.current || staged || heldRef.current?.id === "nest" ? [] : toysNear(yp, nest, care),
+        cost: (q) => {
+          let c = other && Math.hypot(other.x - q.x, other.z - q.z) < 1.3 ? 20 : 0;
+          if ([...pl.lots, ...(pl.tonight ? [{ ...pl.tonight, half: 1.2 }] : [])].some((l) => Math.abs(l.x - q.x) < l.half + 0.5 && Math.abs(l.z - q.z) < l.half + 0.5)) c += 50;
+          if (things.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 0.9)) c += 6;
+          const off = Math.min(...pl.blocks.map((b) => Math.max(b.x - q.x, q.x - b.x - BLOCK_SPAN_X, b.z - q.z, q.z - b.z - BLOCK_SPAN_Z)));
+          return c + (off > SHORE ? 20 : 0);
+        },
+      });
+    }
+    petPrevTRef.current = t;
+
     // pass 2: one pixel-snapped quad per creature (+ umbrella overlays)
     let si = 0;
+    const last = new THREE.Vector3();
     const place = (
       name: string,
       x: number,
@@ -2033,6 +2095,7 @@ export function City3D({
       const f = h.spriteFrames[name];
       if (!f || si >= h.spriteMesh!.count) return;
       m.makeTranslation(x, y, z);
+      last.set(x, y, z);
       h.spriteMesh!.setMatrixAt(si, m);
       rect.setXYZW(si, f.x, f.y, f.w, f.h);
       param.setXYZ(si, worldH, mirror, amber);
@@ -2069,7 +2132,11 @@ export function City3D({
     // street ornaments: bought once, standing every night
     for (const orn of ornamentsRef.current) {
       const off = inHand(orn.id);
-      place(`orn_${orn.id}`, orn.x + (off?.x ?? 0), off?.y ?? 0, orn.z + (off?.z ?? 0), spriteHeight(`orn_${orn.id}`), 0, off ? 2 : 0);
+      const art = ornArt(orn);
+      // at home: awake for a while, and then not
+      const at = orn.id === "nest" && !off ? petRef.current?.play : null;
+      const home = at?.what === "nest" && at.since !== null ? (t - at.since > 4 ? "_z" : "_in") : "";
+      place(art + home, orn.x + (off?.x ?? 0), off?.y ?? 0, orn.z + (off?.z ?? 0), spriteHeight(art), 0, off ? 2 : 0);
     }
     for (let i = 0; i < h.creatures.length; i += 1) {
       const c = h.creatures[i];
@@ -2196,6 +2263,66 @@ export function City3D({
       const q = stateRef.current.quest;
       if (q && !q.done && q.key === c.key && !(enc && enc.key === c.key)) {
         place("emote_question", p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight("emote_question"), 0, 0);
+      }
+    }
+    const cat = petRef.current;
+    petHeadRef.current = null;
+    if (cat) {
+      const tall = (name: string) => (h.spriteFrames[name]?.h ?? 0) * TEXEL;
+      const head = (name: string) => { petHeadRef.current = { x: last.x, y: last.y + tall(name), z: last.z }; };
+      const seat = mine?.bench ? { ...mine.bench, y: 0, frames: [], pick: () => 0 } : mine && h.animSpots.find((s) => s.id === mine.id);
+      const beside = (on: Perch, right: number, up: number): Perch => ({
+        x: on.x + Math.cos(camYaw) * right * TEXEL, z: on.z - Math.sin(camYaw) * right * TEXEL, up: on.up + up,
+      });
+      const flick = (t + 1.3) % 3.7 < 0.35;
+      if (mine && seat && mine.id === "tram") {
+        const w = tramWindow(camYaw);
+        const end = w.z === 0;
+        perch("pet_window", seat, { x: w.x + (end ? 0 : PET_WINDOW), z: w.z + (end ? 0.5 : 0), up: w.up }, 1, 0);
+        head("pet_window");
+      } else if (mine && seat && mine.id === "cinema") {
+        const side = Math.cos(camYaw) > -0.1 ? 1 : -1;
+        const rel = mine.facing - camYaw;
+        const back = Math.abs(Math.sin(rel)) > 0.9 ? "E" : Math.cos(rel) > 0 ? "S" : "N";
+        const name = `pet_${back}_${petted && back === "S" ? "shut" : flick && back !== "N" ? "f" : "i"}`;
+        perch(name, seat, beside(cinemaSeat(camYaw), 14, -8), side, back === "E" && Math.sin(rel) < 0 ? 1 : 0);
+        head(name);
+      } else if (mine?.bench && seat) {
+        const wide = ornamentsRef.current.some((o) => o.id === "bench" && Math.hypot(o.x - seat.x, o.z - seat.z) < 0.1);
+        // family: up on your lap, and asleep before you know it
+        const lap = care.close === 3 && t - mine.since > 3;
+        const name = lap ? "pet_curl" : petted ? "pet_S_shut" : flick ? "pet_S_f" : "pet_S_i";
+        perch(name, seat, beside(skyward(camYaw, 0, 0), lap ? 1 : 7, lap ? 0 : wide ? 7 : 5), 1, 0);
+        head(name);
+      } else if (cat.play?.what === "nest" && cat.play.since !== null && nest) {
+        // where its ears are drawn: at the rim of the box, or in the doorway
+        petHeadRef.current = { x: nest.x, y: ornArt(nest) === "orn_pethouse" ? spriteHeight("orn_pethouse") * (13 / 30) : spriteHeight("orn_petbox") * 0.95, z: nest.z };
+      } else {
+        const rel = cat.facing - camYaw;
+        const side = Math.abs(Math.sin(rel)) >= Math.abs(Math.cos(rel)) - 1e-6;
+        const dir = side ? "E" : Math.cos(rel) > 0 ? "S" : "N";
+        const at = cat.play && cat.play.since !== null ? cat.play.what : null;
+        const beat = Math.floor(t * 3) % 4;
+        const name = at === "post" ? (beat % 2 ? "pet_N_claw" : "pet_N_i")
+          : at === "yarn" ? (beat === 1 ? "pet_E_bat" : "pet_E_i")
+          : petted ? "pet_S_shut"
+          : cat.moving ? `pet_${dir}_${walkFrame("cat", true, petPhase(cat))}`
+          : `pet_${dir}_${flick && dir !== "N" ? "f" : "i"}`;
+        place(name, cat.at.x, 0, cat.at.z, tall(name), at || petted ? 0 : side && Math.sin(rel) < 0 ? 1 : 0, 0);
+        head(name);
+      }
+      const em = stateRef.current.emote;
+      const over = petHeadRef.current as { x: number; y: number; z: number } | null;
+      if (em && petted && over) place(em.icon, over.x, over.y + 0.1, over.z, spriteHeight(em.icon), 0, 0);
+    }
+    if (nest) {
+      const off = inHand("nest");
+      for (const what of ["yarn", "post"] as const) {
+        if (!care[what]) continue;
+        const by = toyBy(nest, what);
+        // it rolls when it is batted
+        const roll = what === "yarn" && cat?.play?.what === "yarn" && cat.play.since !== null && Math.floor(t * 3) % 4 === 2 ? 2 * TEXEL : 0;
+        place(`pet_${what}`, by.x + (off?.x ?? 0) + roll * Math.cos(camYaw), off?.y ?? 0, by.z + (off?.z ?? 0) - roll * Math.sin(camYaw), spriteHeight(`pet_${what}`), 0, off ? 2 : 0);
       }
     }
     // standing things; the groves among them sway in travelling gusts — a wave of wind, not a metronome
@@ -2987,7 +3114,7 @@ export function City3D({
 
     // resident sprites: one atlas texture, one material for the whole cast
     {
-      const atlas = buildAtlas({ ...composeYou(DEFAULT_LOOK), ...outingFrames(composeYou(DEFAULT_LOOK)), ...composeCitizens() });
+      const atlas = buildAtlas({ ...composeYou(DEFAULT_LOOK), ...outingFrames(composeYou(DEFAULT_LOOK)), ...composeCitizens(), ...composePet() });
       const tex = new THREE.DataTexture(atlas.data, atlas.size, atlas.size, THREE.RGBAFormat, THREE.UnsignedByteType);
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
@@ -3717,7 +3844,7 @@ export function City3D({
         outingRef.current = carried(out, { x: to.x - from.x, z: to.z - from.z }, plan, things, c.block, lastDrawRef.current / 1000);
       }
     }
-    const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 48; // umbrellas, emotes, groves, spot animations, street ornaments
+    const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 56; // your cat and its things, umbrellas, emotes, groves, spot animations, street ornaments
     if (slots > 0 && h.spriteMat) {
       const g = new THREE.PlaneGeometry(1, 1);
       g.translate(0, 0.5, 0);
@@ -3795,7 +3922,7 @@ export function City3D({
   useEffect(() => {
     const h = hRef.current;
     if (!h || !h.spriteMat) return;
-    const atlas = buildAtlas({ ...composeYou(look), ...outingFrames(composeYou(look)), ...composeCitizens() });
+    const atlas = buildAtlas({ ...composeYou(look), ...outingFrames(composeYou(look)), ...composeCitizens(), ...composePet(pet.wear, pet.close) });
     const tex = new THREE.DataTexture(atlas.data, atlas.size, atlas.size, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
@@ -3805,7 +3932,7 @@ export function City3D({
     h.spriteFrames = atlas.frames;
     if (old) old.dispose();
     loop();
-  }, [look, loop]);
+  }, [look, pet.wear, pet.close, loop]);
 
   /* redraw on prop changes */
   useEffect(() => {
@@ -4012,6 +4139,8 @@ export function City3D({
           best = { key: c.key, kind: c.kind, seed: c.seed, x: pos.x, y: pos.y };
         }
       }
+      const cat = projectCreature(PET_KEY, lastDrawRef.current);
+      if (cat && Math.hypot(cat.x - px, cat.y - py + 8) < bestD) best = { key: PET_KEY, kind: "cat", seed: 0, ...cat };
       return best;
     },
     [projectCreature],
@@ -4105,7 +4234,7 @@ export function City3D({
       const near = under.toward(at);
       if (!best || near > best.near) best = { id, near };
     };
-    for (const o of ornamentsRef.current) if (under.onSmall(`orn_${o.id}`, o)) take(o.id, o);
+    for (const o of ornamentsRef.current) if (under.onSmall(ornArt(o), o)) take(o.id, o);
     for (const sp of h.animSpots) {
       const id = sp.goods ?? sp.id;
       if (!id || !h.movables.some((m) => m.id === id)) continue;
@@ -4416,6 +4545,18 @@ export function City3D({
       const out = outingRef.current;
       const t = lastDrawRef.current / 1000;
       const up = out !== null && airborne(out, t);
+      // the cat's bed: what passes in front of it does not count, unless the
+      // finger is right on it
+      const under = raycast(event.clientX, event.clientY);
+      const nest = ornamentsRef.current.find((o) => o.id === "nest");
+      const onBed = nest !== undefined && !up && !encRef.current &&
+        !(overtureStopRef.current || overtureHoldRef.current || wonderRef.current) &&
+        underFinger(event.clientX, event.clientY, under === "__billboard__" ? null : under)?.onSmall(ornArt(nest), nest) === true;
+      if (onBed) {
+        const rect = event.currentTarget.getBoundingClientRect();
+        const off = creature ? Math.hypot(creature.x - event.clientX + rect.left, creature.y + 8 - event.clientY + rect.top) : Infinity;
+        if (off > 14 && onNestTap?.()) return;
+      }
       if (creature) {
         // from up there you can only wave: the visit waits for the ground
         if (up) {
@@ -4434,7 +4575,7 @@ export function City3D({
         outingRef.current = headHome(o, stateRef.current.plan, things, you.block, t);
         loop();
       };
-      const hit = raycast(event.clientX, event.clientY);
+      const hit = under;
       const venue = overtureStopRef.current || overtureHoldRef.current || wonderRef.current
         ? null
         : pickOuting(event.clientX, event.clientY, hit === "__billboard__" ? null : hit);
@@ -4477,7 +4618,7 @@ export function City3D({
         if (g) onGroundTap(g.x, g.z);
       }
     },
-    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, onBillboardTap, pickOuting, startOuting, onOutingTap, endPress, letGo, onPlace],
+    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, onBillboardTap, pickOuting, startOuting, onOutingTap, onNestTap, underFinger, endPress, letGo, onPlace],
   );
 
   /** pan in camera-relative screen axes → world */

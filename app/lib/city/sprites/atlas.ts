@@ -5,12 +5,13 @@
  *   alpha = i*8 + 4        → ink i ((i+0.5)/32), bypasses the whole tone
  *                            pipeline — hand-drawn pixels land on exact
  *                            inks, never dithered. 0-9 are the greys in
- *                            ink.ts; the sprite shader adds 10 to dress you
- *                            in the amber ramp.
+ *                            ink.ts, 10-19 the amber ramp: drawn as 'a'-'j',
+ *                            or added by the sprite shader to dress you.
  * RGB is left black; only alpha carries meaning. Pure and testable.
  */
 
 import { SPRITES } from "./data";
+import { inkAt } from "./ink";
 
 export type SpriteFrame = { x: number; y: number; w: number; h: number };
 
@@ -21,7 +22,7 @@ export type SpriteAtlas = {
 };
 
 /** creatures whose sprites get the automatic finishing passes */
-const WALKER_RE = /^(npc\d+|you|cat|dog)_/;
+const WALKER_RE = /^(npc\d+|you|cat|dog|pet_[SEN])_/;
 
 /** a '1' pixel with skin on both sides is an eye. Eyes are two pixels tall:
  *  the lid closes over the upper one and leaves a lash line below */
@@ -92,8 +93,8 @@ export function buildAtlas(extra?: Record<string, string[]>): SpriteAtlas {
       for (let x = 0; x < w; x += 1) {
         const ch = rows[y][x];
         if (ch === ".") continue;
-        const idx = ch.charCodeAt(0) - 48;
-        if (idx < 0 || idx > 9) throw new Error(`bad pixel '${ch}' in ${name}`);
+        const idx = inkAt(ch);
+        if (!(idx >= 0 && idx < 20) || (idx > 9 && ch < "a")) throw new Error(`bad pixel '${ch}' in ${name}`);
         data[((cy + y) * size + cx + x) * 4 + 3] = idx * 8 + 4;
       }
     }

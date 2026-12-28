@@ -14,6 +14,8 @@ import { AMBER_INK } from "../lib/city/sprites/ink";
 import { OUTFIT_IDS, OUTFITS, type OutfitId } from "../lib/city/sprites/outfits";
 import { dyeable, FIGURE_H, FIGURE_W, HAIR_INK_IDS, PARTS } from "../lib/city/sprites/parts";
 import { MIRROR_PX, STAR_PAL } from "../lib/game/star";
+import { petName } from "../lib/game/cat";
+import { CatPage, type CatSet, type YourCat } from "./cat-page";
 import { PixelIcon } from "./pixel-icon";
 
 type Look = Required<YouLook>;
@@ -134,6 +136,56 @@ function Cell({
   );
 }
 
+/** a name is kept wherever its field ends its life: blur, Enter, or the panel
+ *  closing — iOS taps never blur an input, so blur alone lost names */
+function NameField({ open, label, value, placeholder, clean, onKeep }: {
+  open: boolean;
+  label: string;
+  value: string;
+  placeholder: string;
+  clean: (typed: string) => string;
+  onKeep: (name: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setDraft(value);
+  }
+  const now = useRef({ draft, value, clean, onKeep });
+  useEffect(() => {
+    now.current = { draft, value, clean, onKeep };
+  });
+  const keep = useCallback(() => {
+    const { draft: typed, value: had, clean: tidy, onKeep: tell } = now.current;
+    const name = tidy(typed);
+    if (name !== had) tell(name);
+    return name;
+  }, []);
+  useEffect(() => {
+    if (!open) keep();
+  }, [open, keep]);
+  return (
+    <label className="mirror-name">
+      <span>{label}</span>
+      <input
+        type="text"
+        value={draft}
+        maxLength={16}
+        placeholder={placeholder}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => setDraft(keep())}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return; // picking a candidate
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
+        spellCheck={false}
+      />
+    </label>
+  );
+}
+const trimmed = (typed: string) => typed.trim();
+
 export function MirrorPanel({
   open,
   look,
@@ -143,6 +195,10 @@ export function MirrorPanel({
   onClose,
   onWear,
   onName,
+  cat,
+  toCat,
+  onCat,
+  onCatName,
   t,
 }: {
   open: boolean;
@@ -154,16 +210,21 @@ export function MirrorPanel({
   /** pay for what is new and put it all on; false = it did not happen */
   onWear: (look: YouLook, buying: { id: string; cost: number }[]) => boolean;
   onName: (name: string) => void;
+  cat: YourCat;
+  /** opened from the cat's bed: straight to its page */
+  toCat: boolean;
+  onCat: (set: CatSet, buying: { id: string; cost: number }[]) => boolean;
+  onCatName: (name: string) => void;
   t: (key: string) => string;
 }) {
   const worn = useMemo(() => wholeLook(look), [look]);
   const [draft, setDraft] = useState<Look>(worn);
-  const [tab, setTab] = useState<Slot | "dye">("outfit");
+  const [tab, setTab] = useState<Slot | "dye" | "cat">("outfit");
   const [mine, setMine] = useState(false);
   const [face, setFace] = useState(0);
   const [walking, setWalking] = useState(false);
   const [bought, setBought] = useState<Item[]>([]);
-  const [nameDraft, setNameDraft] = useState(name);
+  const [visit, setVisit] = useState(0);
   // reset the drafts each time the Mirror opens (setState-during-render
   // is React's endorsed pattern for derived resets — no effect cascade)
   const [wasOpen, setWasOpen] = useState(open);
@@ -171,31 +232,14 @@ export function MirrorPanel({
     setWasOpen(open);
     if (open) {
       setDraft(worn);
-      setNameDraft(name);
+      setVisit((n) => n + 1);
+      setTab((was) => (toCat ? "cat" : was === "cat" ? "outfit" : was));
       setFace(0);
       setBought([]);
     } else {
       setWalking(false);
     }
   }
-  /* commit wherever the field ends its life: blur, Enter, or the panel
-     closing — iOS taps never blur an input, so blur alone lost names */
-  const nameDraftRef = useRef(nameDraft);
-  const nameRef = useRef(name);
-  const onNameRef = useRef(onName);
-  useEffect(() => {
-    nameDraftRef.current = nameDraft;
-    nameRef.current = name;
-    onNameRef.current = onName;
-  });
-  const commitName = useCallback(() => {
-    const v = nameDraftRef.current.trim();
-    if (v !== nameRef.current) onNameRef.current(v);
-  }, []);
-  useEffect(() => {
-    if (!open) commitName();
-  }, [open, commitName]);
-
   const gridRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     gridRef.current?.scrollTo(0, 0);
@@ -242,7 +286,27 @@ export function MirrorPanel({
     if (onWear(draft, items.map(({ id, cost: price }) => ({ id, cost: price })))) setBought(items);
   };
 
-  const head = tab === "dye" ? null : itemOf(tab, draft);
+  const head = tab === "dye" || tab === "cat" ? null : itemOf(tab, draft);
+
+  const tabRow = (
+    <div className="mirror-tabs" role="tablist">
+      {([...SLOTS, "dye", "cat"] as const).map((key) => (
+        <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>
+          {t("mirror.slot." + key)}
+        </button>
+      ))}
+    </div>
+  );
+  const turnKeys = (by: (step: number) => void) => (
+    <>
+      <button type="button" className="mirror-turn" onClick={() => by(-1)} aria-label={t("mirror.left")}>
+        <PixelIcon rows={ARROW_PX} dot={2} />
+      </button>
+      <button type="button" className="mirror-turn right" onClick={() => by(1)} aria-label={t("mirror.right")}>
+        <PixelIcon rows={ARROW_BACK_PX} dot={2} />
+      </button>
+    </>
+  );
 
   return (
     <aside className="settings-panel mirror-panel" aria-label={t("mirror.title")} aria-hidden={!open} inert={!open}>
@@ -258,26 +322,15 @@ export function MirrorPanel({
         </button>
       </div>
 
-      <label className="mirror-name">
-        <span>{t("mirror.name")}</span>
-        <input
-          type="text"
-          value={nameDraft}
-          maxLength={16}
-          placeholder={t("mirror.name.placeholder")}
-          onChange={(e) => setNameDraft(e.target.value)}
-          onBlur={commitName}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return; // picking a candidate
-            if (e.key === "Enter") {
-              commitName();
-              (e.target as HTMLInputElement).blur();
-            }
-          }}
-          spellCheck={false}
-        />
-      </label>
+      <div className="mirror-names">
+        <NameField open={open} label={t("mirror.name")} value={name} placeholder={t("mirror.name.placeholder")} clean={trimmed} onKeep={onName} />
+        <NameField open={open} label={t("mirror.slot.cat")} value={cat.name} placeholder={t("pet.you")} clean={petName} onKeep={onCatName} />
+      </div>
 
+      {tab === "cat" ? (
+        <CatPage key={visit} cat={cat} owned={owned} watts={watts} open={open} tabs={tabRow} turnKeys={turnKeys} onHave={onCat} t={t} />
+      ) : (
+        <>
       <div
         className="mirror-stage"
         onPointerDown={(e) => {
@@ -290,12 +343,7 @@ export function MirrorPanel({
         onPointerCancel={() => (dragX.current = null)}
       >
         <Figure look={draft} face={face} walking={open && walking} label={t("mirror.you")} />
-        <button type="button" className="mirror-turn" onClick={() => turn(-1)} aria-label={t("mirror.left")}>
-          <PixelIcon rows={ARROW_PX} dot={2} />
-        </button>
-        <button type="button" className="mirror-turn right" onClick={() => turn(1)} aria-label={t("mirror.right")}>
-          <PixelIcon rows={ARROW_BACK_PX} dot={2} />
-        </button>
+        {turnKeys(turn)}
         <button type="button" className="mirror-walk" aria-pressed={walking} onClick={() => setWalking((w) => !w)}>
           {t("mirror.walk")}
         </button>
@@ -316,13 +364,7 @@ export function MirrorPanel({
         </div>
       </div>
 
-      <div className="mirror-tabs" role="tablist">
-        {([...SLOTS, "dye"] as const).map((key) => (
-          <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>
-            {t("mirror.slot." + key)}
-          </button>
-        ))}
-      </div>
+      {tabRow}
 
       <div ref={gridRef} className={"mirror-grid" + (tab === "dye" ? " dye" : "")}>
         {tab !== "dye" &&
@@ -411,6 +453,8 @@ export function MirrorPanel({
                 : t("mirror.wear")}
         </button>
       </div>
+        </>
+      )}
     </aside>
   );
 }

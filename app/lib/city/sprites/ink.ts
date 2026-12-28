@@ -23,7 +23,8 @@ export const INK: string[] = [
   "#aaaeb6",
 ];
 
-/** the same ten steps in amber — only ever worn by you */
+/** the same ten steps in amber — only ever worn by you, and by the bell that
+ *  says a cat is yours */
 export const AMBER_INK: string[] = [
   "#06070a",
   "#2a1f10",
@@ -36,6 +37,13 @@ export const AMBER_INK: string[] = [
   "#c8934a",
   "#e6c795",
 ];
+
+/** both ramps in one table, the way the shader keeps them */
+export const ALL_INK: string[] = [...INK, ...AMBER_INK];
+
+/** where a drawn character sits in ALL_INK: '0'-'9' grey, 'a'-'j' the same
+ *  ten steps in amber */
+export const inkAt = (ch: string): number => (ch >= "a" ? ch.charCodeAt(0) - 87 : ch.charCodeAt(0) - 48);
 
 /** characters a finished sprite may contain */
 export const LEGAL_INK = ".0123456789";

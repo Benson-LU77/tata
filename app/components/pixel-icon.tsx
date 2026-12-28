@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-import { AMBER_INK, INK } from "../lib/city/sprites/ink";
+import { AMBER_INK, INK, inkAt } from "../lib/city/sprites/ink";
 
 /** the amber ramp, for drawing "you" the way the city does */
 export const AMBER_PAL = AMBER_INK;
@@ -44,7 +44,7 @@ export function PixelIcon({
         for (let x = 0; x < w; x += 1) {
           const ch = rows[y][x];
           if (ch === "." || ch === undefined) continue;
-          ctx.fillStyle = colors[ch.charCodeAt(0) - 48] ?? colors[4];
+          ctx.fillStyle = colors[inkAt(ch)] ?? colors[4];
           ctx.fillRect(x, y, 1, 1);
         }
       }
