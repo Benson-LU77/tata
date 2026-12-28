@@ -33,6 +33,17 @@ export const cellUnder = (cells: Room[], at: Ground): Room | null => cells.find(
  *  dome beyond it and plenty of sky, but never open space alone */
 const LEASH = CELL * 2;
 
+/** how far the opening leans from the middle of the city (0) to the plot that
+ *  waits (1): never so little that a narrow screen cuts the plot off.
+ *  `half` is half the width of the view, in metres */
+export function openingLean(from: Ground, pages: number, yaw: number, half: number): number {
+  const far = Math.hypot(from.x, from.z);
+  const near = pages <= 14 ? 0.45 : Math.max(0.45, 1 - 3 / Math.max(3, far));
+  const across = Math.abs(from.x * Math.cos(yaw) - from.z * Math.sin(yaw));
+  const room = Math.max(0.5, half - 3); // half a plot, seen by its corner, and a little air
+  return across > room ? Math.max(near, 1 - room / across) : near;
+}
+
 /** keep the camera by the city. A shot that was already further out may come
  *  back from there in its own time, only not go further */
 export function tether(plan: CityPlan, to: Ground, was: Ground): Ground {

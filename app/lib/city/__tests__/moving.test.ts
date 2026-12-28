@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cellMap, cellUnder, nearestCell, openCells, tether } from "../moving";
+import { cellMap, cellUnder, nearestCell, openCells, openingLean, tether } from "../moving";
 import { CELL, type CityPlan } from "../plan";
 
 const plan = {
@@ -45,5 +45,23 @@ describe("the camera's leash", () => {
     expect(tether(plan, { x: 190, z: -90 }, far)).toEqual({ x: 190, z: -90 });
     expect(tether(plan, { x: 210, z: -90 }, far)).toEqual(far);
     expect(tether({ ...plan, blocks: [] }, far, { x: 0, z: 0 })).toEqual(far);
+  });
+});
+
+describe("where the city opens", () => {
+  const yaw = Math.PI / 4;
+  const across = (p: { x: number; z: number }, lean: number) => Math.abs((p.x - p.z) * Math.SQRT1_2 * (1 - lean));
+  it("keeps tonight's plot inside a phone, wherever in the month it is", () => {
+    for (const [pages, half] of [[1, 4.9], [5, 4.9], [9, 6.6], [14, 6.6], [40, 6.6], [3, 4.3]])
+      for (let col = 0; col < 7; col++) for (let row = 0; row < 6; row++) {
+        const from = { x: (col - 3) * 3, z: (row - 2.5) * 3 };
+        const lean = openingLean(from, pages, yaw, half);
+        expect(across(from, lean), `${pages} pages, ${col},${row}`).toBeLessThanOrEqual(half - 3 + 1e-6);
+        expect(lean).toBeLessThanOrEqual(1);
+      }
+  });
+  it("leaves a wide window as it was", () => {
+    expect(openingLean({ x: -9, z: 6 }, 5, yaw, 17)).toBe(0.45);
+    expect(openingLean({ x: 0, z: 0 }, 5, yaw, 4.9)).toBe(0.45);
   });
 });

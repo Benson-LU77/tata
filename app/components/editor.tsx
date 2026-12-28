@@ -425,9 +425,12 @@ function visibleSpace(view: EditorView) {
   };
   // a menu belongs to the page it writes on: it opens over the paper, and
   // turns upward where the paper ends
-  const page = view.dom.closest(".book-page-right")?.getBoundingClientRect();
-  if (!page) return seen;
-  const paper = { top: page.top, left: page.left, bottom: page.bottom - 4, right: page.right - 4 };
+  const leaf = view.dom.closest(".book-page-right");
+  if (!leaf) return seen;
+  const page = leaf.getBoundingClientRect();
+  // it stops where the writing does: further out are the edges of the leaves
+  const margin = parseFloat(getComputedStyle(leaf).paddingRight) || 0;
+  const paper = { top: page.top, left: page.left, bottom: page.bottom - 4, right: page.right - Math.max(4, margin) };
   // With the keys up the open book has already been laid out in what is left.
   // Its paper is the better answer: asked at the moment of a keystroke, a
   // phone on iOS 27 gave a view that reached under its own keyboard.

@@ -28,7 +28,7 @@ import {
 } from "../lib/city/outing";
 import { MOUNT, bellAt, rideTo } from "../lib/city/bicycle";
 import { RIDE_FOOT, RIDE_ROWS, SADDLE, headed, rideFrame } from "../lib/city/sprites/bicycle";
-import { type Ground, type Room, cellMap, cellUnder, nearestCell, openCells, tether } from "../lib/city/moving";
+import { type Ground, type Room, cellMap, cellUnder, nearestCell, openCells, openingLean, tether } from "../lib/city/moving";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
@@ -4284,7 +4284,9 @@ export function City3D({
         if (here) {
           const dx = here.x - centerRef.current.x;
           const dz = here.z - centerRef.current.z;
-          const lean = plan.lots.length <= 14 ? 0.45 : Math.max(0.45, 1 - 3 / Math.max(3, Math.hypot(dx, dz)));
+          const glass = canvasRef.current;
+          const half = (viewRef.current * (glass ? glass.clientWidth / Math.max(1, glass.clientHeight) : 1)) / 2;
+          const lean = openingLean({ x: dx, z: dz }, plan.lots.length, yawRef.current, half);
           panRef.current.x = dx * lean;
           panRef.current.z = dz * lean;
           // and you are out walking on that side of the month, not behind it
