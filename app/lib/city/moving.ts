@@ -5,6 +5,9 @@
 import { CELL, type CityPlan } from "./plan";
 
 export type Ground = { x: number; z: number };
+/** somewhere to put a thing down; the days it takes up, when not just its own */
+export type Room = Ground & { days?: Ground[] };
+const daysOf = (c: Room): Ground[] => c.days ?? [c];
 
 /** how far from the middle of a day you may let go and still land on it */
 export const DROP_REACH = CELL * 1.1;
@@ -24,7 +27,7 @@ export function openCells(plan: CityPlan, standing: Ground[]): Ground[] {
 }
 
 /** the open day a finger is on, when it is on one */
-export const cellUnder = (cells: Ground[], at: Ground): Ground | null => cells.find((c) => within(at, c)) ?? null;
+export const cellUnder = (cells: Room[], at: Ground): Room | null => cells.find((c) => daysOf(c).some((d) => within(at, d))) ?? null;
 
 /** how far past a month's edge the middle of the screen may go: the shore, the
  *  dome beyond it and plenty of sky, but never open space alone */
@@ -51,11 +54,11 @@ export function tether(plan: CityPlan, to: Ground, was: Ground): Ground {
   return out > 0 ? was : next.at;
 }
 
-export function nearestCell(cells: Ground[], at: Ground, reach = DROP_REACH): Ground | null {
-  let best: Ground | null = null;
+export function nearestCell(cells: Room[], at: Ground, reach = DROP_REACH): Room | null {
+  let best: Room | null = null;
   let bd = reach;
   for (const c of cells) {
-    const d = Math.hypot(c.x - at.x, c.z - at.z);
+    const d = Math.min(...daysOf(c).map((o) => Math.hypot(o.x - at.x, o.z - at.z)));
     if (d < bd) {
       bd = d;
       best = c;
@@ -65,14 +68,15 @@ export function nearestCell(cells: Ground[], at: Ground, reach = DROP_REACH): Gr
 }
 
 /** one byte a day for the ground to read: 128 open, 255 the one you are over */
-export function cellMap(cells: Ground[]): { data: Uint8Array; w: number; h: number; minX: number; minZ: number } {
-  const col = cells.map((c) => Math.floor(c.x / CELL));
-  const row = cells.map((c) => Math.floor(c.z / CELL));
-  const minX = Math.min(...col, 0);
-  const minZ = Math.min(...row, 0);
-  const w = Math.max(...col, 0) - minX + 1;
-  const h = Math.max(...row, 0) - minZ + 1;
+export function cellMap(cells: Room[], over: Room | null = null): { data: Uint8Array; w: number; h: number; minX: number; minZ: number } {
+  const at = (c: Room) => daysOf(c).map((d) => ({ col: Math.floor(d.x / CELL), row: Math.floor(d.z / CELL) }));
+  const all = [...cells, ...(over ? [over] : [])].flatMap(at);
+  const minX = Math.min(...all.map((d) => d.col), 0);
+  const minZ = Math.min(...all.map((d) => d.row), 0);
+  const w = Math.max(...all.map((d) => d.col), 0) - minX + 1;
+  const h = Math.max(...all.map((d) => d.row), 0) - minZ + 1;
   const data = new Uint8Array(w * h);
-  cells.forEach((_, i) => { data[(row[i] - minZ) * w + col[i] - minX] = 128; });
+  for (const d of cells.flatMap(at)) data[(d.row - minZ) * w + d.col - minX] = 128;
+  if (over) for (const d of at(over)) data[(d.row - minZ) * w + d.col - minX] = 255;
   return { data, w, h, minX, minZ };
 }

@@ -21,7 +21,7 @@ import {
 import {
   type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, letDown, headHome, inked, outingFrames, overhead, setOut,
 } from "../lib/city/outing";
-import { type Ground, cellMap, cellUnder, nearestCell, openCells, tether } from "../lib/city/moving";
+import { type Ground, type Room, cellMap, cellUnder, nearestCell, openCells, tether } from "../lib/city/moving";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
@@ -34,7 +34,8 @@ import { across, behind, MEET_CLOSE, meetSpot } from "../lib/city/meet";
 import { chaseStep, idleChase } from "../lib/city/chase";
 import { HALVE_BELOW, baseGrain, grainFor } from "../lib/city/grain";
 import type { ChaseState } from "../lib/city/chase";
-import { type Closeness, type Pet, petPhase, petStep, toyBy, toysNear } from "../lib/city/pet";
+import { type Closeness, type Pet, petPhase, petStep, toysNear } from "../lib/city/pet";
+import { capeOf, homeGround, isHome, RAIL_STEP, yardAt } from "../lib/city/yard";
 import { composePet, type PetWear } from "../lib/city/sprites/pet";
 import { PET_KEY } from "../lib/game/cat";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
@@ -741,6 +742,7 @@ uniform float uWx;   // 0 clear, 1 rain, 2 snow, 3 fog
 uniform float uYaw;
 uniform float uTime;
 uniform float uAurora; // the northern lights are up, and the water has them
+uniform vec4 uMat;     // your cat's mat: its middle, and half its size
 
 float hash21(vec2 p) {
   p = mod(p, 512.0);
@@ -756,7 +758,26 @@ float vn(vec2 p) {
   float d = hash21(i + vec2(1.0, 1.0));
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
-float idAt(vec2 xz) { return floor(texture2D(uMap, (xz - uMin) * uInv).r * 255.0 + 0.5); }
+uniform vec4 uCape;     // your cat's land: its middle, which way the sea is (0: none), where its neck begins
+uniform vec2 uCapeSize;
+bool onCape(vec2 p) {
+  float o = (p.x - uCape.x) * uCape.z;
+  float dz = p.y - uCape.y;
+  if (o < 0.0 && (p.x - uCape.w) * uCape.z >= 0.0 && abs(dz) < 2.0) return true;
+  float w = 1.0 + 0.03 * sin(dz * 1.9 + 1.0) + 0.03 * sin(o * 2.3);
+  return pow(abs(o / (uCapeSize.x * w)), 3.2) + pow(abs(dz / (uCapeSize.y * w)), 3.2) < 1.0;
+}
+bool byCape(vec2 p) { return uCape.z != 0.0 && abs(p.x - uCape.x) < 4.5 && abs(p.y - uCape.y) < 4.5; }
+float idAt(vec2 xz) {
+  float id = floor(texture2D(uMap, (xz - uMin) * uInv).r * 255.0 + 0.5);
+  if (id > 3.5 && byCape(xz)) {
+    if (onCape(xz)) return 1.0;
+    // where it joins the old shore there is no crack of water left between
+    if (id > 4.5 && abs(texture2D(uMap, (xz - vec2(0.5 * uCape.z, 0.0) - uMin) * uInv).r * 255.0 - 1.0) < 0.5) return 1.0;
+    return 4.0;
+  }
+  return id;
+}
 
 // offset from a point on the ground, in drawn pixels as the screen sees
 // them: small things are planted in the world but drawn upright
@@ -787,6 +808,7 @@ void main() {
     // meadow: two quiet greens in drifts, with things growing in them
     float field = vn(p / 4.5) * 0.7 + vn(p / 1.3) * 0.3;
     L = field > 0.5 ? 3.4 : 2.4; // a wet night takes half a step off both
+    if (byCape(p) && onCape(p)) L = field > 0.36 ? 4.2 : 3.4; // your cat's lawn is kept
     if (snow) L = field > 0.44 ? 6.0 : 5.0;
     vec2 g = floor(p / 0.85);
     float k = hash21(g + 5.0);
@@ -810,7 +832,7 @@ void main() {
       }
     }
     if (hi > 2.5 && hi < 3.5) L = snow ? 7.0 : 5.0; // a lawn's kerb
-    if (hi > 3.5) L = snow ? 6.0 : 5.0; // sand where the water stops
+    if (hi > 3.5) L = byCape(p) && onCape(p) ? 7.0 : snow ? 6.0 : 5.0; // sand where the water stops
   } else if (id < 2.5) {
     // street: running-bond paving inside a pale kerb
     float row = floor(p.y / 0.5);
@@ -874,6 +896,12 @@ void main() {
     if (lo < 3.5) L = 5.0; // foam
     else if (min(min(idAt(p + vec2(0.45, 0.0)), idAt(p - vec2(0.45, 0.0))),
                  min(idAt(p + vec2(0.0, 0.45)), idAt(p - vec2(0.0, 0.45)))) < 3.5) L = 2.0;
+  }
+  vec2 on = abs(p - uMat.xy);
+  if (on.x < uMat.z && on.y < uMat.w) {
+    float hem = min(uMat.z - on.x, uMat.w - on.y);
+    float stripe = floor((p.y - uMat.y + uMat.w) * 5.0);
+    L = hem < 0.06 ? 0.0 : hem < 0.15 ? 8.0 : hem < 0.22 ? 3.0 : mod(stripe, 2.0) > 0.5 ? 6.0 : 4.0;
   }
   if (uOpenAt.z > 0.5 && id < 3.5) {
     // something is in your hand: the days with room for it light up
@@ -1063,6 +1091,11 @@ export type PetLook = { close: Closeness; wear: PetWear; yarn: boolean; post: bo
 const PET_WINDOW = 1.41;
 const NEW_CAT: PetLook = { close: 0, wear: "collar", yarn: false, post: false };
 
+/** its yard is kept for your cat: there it can always go back */
+const roomAtHome = (id: string, plan: CityPlan, ornaments: Ornament[] = []): Room[] => {
+  const nest = id === "nest" && ornaments.find((o) => o.id === "nest");
+  return nest && !isHome(nest, plan.blocks) ? homeGround(plan.blocks) : [];
+};
 const benchesOf = (standing: Handles["trees"], ornaments: { id: string; x: number; z: number }[]) => [
   ...standing.filter((s) => s.name === "bench"),
   ...ornaments.filter((o) => o.id === "bench").map((o) => ({ ...o, name: "orn_bench" })),
@@ -1229,6 +1262,7 @@ export function City3D({
   petLookRef.current = pet;
   const ornamentsRef = useRef<Ornament[]>([]);
   ornamentsRef.current = ornaments ?? [];
+  const hasPet = ornamentsRef.current.some((o) => o.id === "nest");
   const weatherSeedsRef = useRef<Float32Array | null>(null);
   /** where the camera is looking, on the ground — weather falls around it */
   const viewCenterRef = useRef({ x: 0, z: 0 });
@@ -1497,7 +1531,7 @@ export function City3D({
     finger: { x: number; y: number };
     /** the edge of the screen pulls only once you have moved */
     from: { x: number; y: number };
-    cells: Ground[];
+    cells: Room[];
     home: Ground;
     at: Ground;
     goal: Ground;
@@ -1516,15 +1550,14 @@ export function City3D({
   }, []);
 
   /** which days are lit on the ground, and which one you are over */
-  const lightCells = useCallback((cells: Ground[] | null, over: Ground | null) => {
+  const lightCells = useCallback((cells: Room[] | null, over: Room | null) => {
     const u = hRef.current?.groundMat?.uniforms;
     if (!u) return;
     (u.uOpen.value as THREE.DataTexture | null)?.dispose();
     u.uOpen.value = null;
     u.uOpenAt.value.set(0, 0, 0, 0);
     if (!cells) return;
-    const map = cellMap(cells);
-    if (over) map.data[(Math.floor(over.z / CELL) - map.minZ) * map.w + Math.floor(over.x / CELL) - map.minX] = 255;
+    const map = cellMap(cells, over);
     const tex = new THREE.DataTexture(map.data, map.w, map.h, THREE.RedFormat, THREE.UnsignedByteType);
     tex.unpackAlignment = 1;
     tex.needsUpdate = true;
@@ -2050,6 +2083,7 @@ export function City3D({
     const youAt = h.creatures.findIndex((c) => c.kind === "you");
     const care = petLookRef.current;
     const nest = ornamentsRef.current.find((o) => o.id === "nest") ?? null;
+    const yard = nest && yardAt(nest, pl.blocks);
     const petted = stateRef.current.emote?.key === PET_KEY;
     const mine = youAt >= 0 && outingRef.current?.phase === "there" ? outingRef.current : null;
     if (youAt < 0) {
@@ -2068,7 +2102,8 @@ export function City3D({
         // the first evening, and whenever you look up at something: so does it
         look: mine ? (overhead(mine.id) ? yp.facing : camYaw + Math.PI) : standing && !yp.moving ? yp.facing : null,
         front: standing && !outingRef.current && !setOffRef.current,
-        toys: standing || encRef.current || staged || heldRef.current?.id === "nest" ? [] : toysNear(yp, nest, care),
+        toys: standing || encRef.current || staged || heldRef.current?.id === "nest" ? [] : toysNear(yp, nest, yard, care),
+        gate: care.close === 3 ? yard?.gate ?? null : null,
         cost: (q) => {
           let c = other && Math.hypot(other.x - q.x, other.z - q.z) < 1.3 ? 20 : 0;
           if ([...pl.lots, ...(pl.tonight ? [{ ...pl.tonight, half: 1.2 }] : [])].some((l) => Math.abs(l.x - q.x) < l.half + 0.5 && Math.abs(l.z - q.z) < l.half + 0.5)) c += 50;
@@ -2303,7 +2338,8 @@ export function City3D({
         const dir = side ? "E" : Math.cos(rel) > 0 ? "S" : "N";
         const at = cat.play && cat.play.since !== null ? cat.play.what : null;
         const beat = Math.floor(t * 3) % 4;
-        const name = at === "post" ? (beat % 2 ? "pet_N_claw" : "pet_N_i")
+        const name = at === "mat" ? "pet_curl"
+          : at === "post" ? (beat % 2 ? "pet_N_claw" : "pet_N_i")
           : at === "yarn" ? (beat === 1 ? "pet_E_bat" : "pet_E_i")
           : petted ? "pet_S_shut"
           : cat.moving ? `pet_${dir}_${walkFrame("cat", true, petPhase(cat))}`
@@ -2315,14 +2351,42 @@ export function City3D({
       const over = petHeadRef.current as { x: number; y: number; z: number } | null;
       if (em && petted && over) place(em.icon, over.x, over.y + 0.1, over.z, spriteHeight(em.icon), 0, 0);
     }
-    if (nest) {
+    const matAt = h.groundMat!.uniforms.uMat.value as THREE.Vector4;
+    matAt.set(0, 0, 0, 0);
+    if (nest && yard) {
+      // the whole yard comes along when its bed is picked up, laid out as it
+      // would stand where you are holding it
       const off = inHand("nest");
+      const over = off && (heldRef.current!.cell ?? heldRef.current!.home);
+      const laid = over ? yardAt(over, pl.blocks) : yard;
+      const dx = off && over ? nest.x + off.x - over.x : 0;
+      const dz = off && over ? nest.z + off.z - over.z : 0;
+      const put = (name: string, at: Ground, mirror = 0) =>
+        place(name, at.x + dx, off?.y ?? 0, at.z + dz, spriteHeight(name), mirror, off ? 2 : 0);
       for (const what of ["yarn", "post"] as const) {
         if (!care[what]) continue;
-        const by = toyBy(nest, what);
         // it rolls when it is batted
         const roll = what === "yarn" && cat?.play?.what === "yarn" && cat.play.since !== null && Math.floor(t * 3) % 4 === 2 ? 2 * TEXEL : 0;
-        place(`pet_${what}`, by.x + (off?.x ?? 0) + roll * Math.cos(camYaw), off?.y ?? 0, by.z + (off?.z ?? 0) - roll * Math.sin(camYaw), spriteHeight(`pet_${what}`), 0, off ? 2 : 0);
+        put(`pet_${what}`, { x: laid[what].x + roll * Math.cos(camYaw), z: laid[what].z - roll * Math.sin(camYaw) });
+      }
+      if (care.close >= 1) put("pet_bowl", laid.bowl);
+      if (care.close >= 2) matAt.set(laid.mat.x + dx, laid.mat.z + dz, laid.mat.hw, laid.mat.hd);
+      if (care.close >= 3) {
+        put("pet_sign", laid.sign);
+        const yaw = yawRef.current;
+        for (const rail of laid.rails) {
+          // which way the next post is on the screen, from where you look now
+          const right = rail.on === "x" ? Math.cos(yaw) : -Math.sin(yaw);
+          const down = rail.on === "x" ? Math.sin(yaw) : Math.cos(yaw);
+          const lean = Math.abs(down) / Math.max(1e-6, Math.abs(right));
+          const name = rail.on === null || lean > 2.4 ? "pet_rail_end" : lean < 0.4 ? "pet_rail_flat" : "pet_rail";
+          // drawn from the higher post to the lower one: a rail that climbs
+          // the screen belongs to the post it climbs to
+          const far = name === "pet_rail" && down < 0;
+          const at = far ? { x: rail.x + (rail.on === "x" ? RAIL_STEP : 0), z: rail.z + (rail.on === "z" ? RAIL_STEP : 0) } : rail;
+          put(name, at, (far ? -right : right) < 0 ? 1 : 0);
+          if (far) put("pet_rail_end", rail);
+        }
       }
     }
     // standing things; the groves among them sway in travelling gusts — a wave of wind, not a metronome
@@ -3096,6 +3160,9 @@ export function City3D({
           uAurora: { value: 0 },
           uOpen: { value: null },
           uOpenAt: { value: new THREE.Vector4() },
+          uMat: { value: new THREE.Vector4() },
+          uCape: { value: new THREE.Vector4() },
+          uCapeSize: { value: new THREE.Vector2(1, 1) },
         },
         vertexShader: GROUND_VERT,
         fragmentShader: GROUND_FRAG,
@@ -3754,7 +3821,7 @@ export function City3D({
 
     // the island itself: a terrain-mapped plane with an organic coastline
     {
-      const terr = terrainFor(plan, plots);
+      const terr = terrainFor(plan, plots, hasPet);
       const tex = new THREE.DataTexture(terr.data, terr.w, terr.h, THREE.RedFormat, THREE.UnsignedByteType);
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
@@ -3766,6 +3833,9 @@ export function City3D({
       gm.uniforms.uMap.value = tex;
       (gm.uniforms.uMin.value as THREE.Vector2).set(terr.minX, terr.minZ);
       (gm.uniforms.uInv.value as THREE.Vector2).set(1 / terr.worldW, 1 / terr.worldH);
+      const cape = hasPet ? capeOf(plan.blocks) : null;
+      (gm.uniforms.uCape.value as THREE.Vector4).set(cape?.x ?? 0, cape?.z ?? 0, cape?.side ?? 0, cape?.root ?? 0);
+      if (cape) (gm.uniforms.uCapeSize.value as THREE.Vector2).set(cape.rx, cape.rz);
       gm.uniforms.uWx.value = weather === "rain" ? 1 : weather === "snow" ? 2 : weather === "fog" ? 3 : 0;
       if (h.ground) {
         h.scene.remove(h.ground);
@@ -3844,7 +3914,7 @@ export function City3D({
         outingRef.current = carried(out, { x: to.x - from.x, z: to.z - from.z }, plan, things, c.block, lastDrawRef.current / 1000);
       }
     }
-    const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 56; // your cat and its things, umbrellas, emotes, groves, spot animations, street ornaments
+    const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 96; // your cat and its yard, umbrellas, emotes, groves, spot animations, street ornaments
     if (slots > 0 && h.spriteMat) {
       const g = new THREE.PlaneGeometry(1, 1);
       g.translate(0, 0.5, 0);
@@ -3897,15 +3967,15 @@ export function City3D({
     h.quantMat!.uniforms.uLevel.value = level;
     (h.quantMat!.uniforms.uSky.value as THREE.Vector3).set(decor.sister ? 1 : 0, decor.comet ? 1 : 0, decor.aurora ? 1 : 0);
     h.groundMat!.uniforms.uAurora.value = decor.aurora ? 1 : 0;
-  }, [plan, extras, decor, skin, streak, weather, commissions, level, placements, billboard]);
+  }, [plan, extras, decor, skin, streak, weather, commissions, level, placements, billboard, hasPet]);
 
   /* the depot asked where to put something: light the days with room for it.
      After the city is laid out, so it knows what stands where */
-  const placingRef = useRef<Ground[] | null>(null);
+  const placingRef = useRef<Room[] | null>(null);
   useEffect(() => {
     const h = hRef.current;
     if (!h || !placing) return;
-    const cells = openCells(plan, [...(ornaments ?? []), ...h.movables]);
+    const cells = [...openCells(plan, [...(ornaments ?? []), ...h.movables]), ...roomAtHome(placing, plan, ornaments)];
     placingRef.current = cells;
     lightCells(cells, null);
     loop();
@@ -4271,7 +4341,7 @@ export function City3D({
     alongRef.current = false;
     visitRef.current = null;
     const others = [...ornamentsRef.current, ...h.movables].filter((o) => o.id !== press.id);
-    const cells = openCells(stateRef.current.plan, [...others, foot]);
+    const cells = [...openCells(stateRef.current.plan, [...others, foot]), ...roomAtHome(press.id, stateRef.current.plan, ornamentsRef.current)];
     heldRef.current = {
       id: press.id,
       grab: { x: foot.x - g.x, z: foot.z - g.z },
@@ -4549,9 +4619,13 @@ export function City3D({
       // finger is right on it
       const under = raycast(event.clientX, event.clientY);
       const nest = ornamentsRef.current.find((o) => o.id === "nest");
+      // the bed, or the gatepost with its face on it when nobody is passing
+      const onYard = (finger: ReturnType<typeof underFinger>, bed: Ornament) =>
+        finger !== null && (finger.onSmall(ornArt(bed), bed) ||
+          (creature === null && petLookRef.current.close === 3 && finger.onSmall("pet_sign", yardAt(bed, stateRef.current.plan.blocks).sign)));
       const onBed = nest !== undefined && !up && !encRef.current &&
         !(overtureStopRef.current || overtureHoldRef.current || wonderRef.current) &&
-        underFinger(event.clientX, event.clientY, under === "__billboard__" ? null : under)?.onSmall(ornArt(nest), nest) === true;
+        onYard(underFinger(event.clientX, event.clientY, under === "__billboard__" ? null : under), nest);
       if (onBed) {
         const rect = event.currentTarget.getBoundingClientRect();
         const off = creature ? Math.hypot(creature.x - event.clientX + rect.left, creature.y + 8 - event.clientY + rect.top) : Infinity;

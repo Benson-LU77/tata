@@ -8,12 +8,13 @@
  * nothing: the cat is simply at your side again.
  */
 
-import { BLOCK_SPAN_X, strideOf } from "./residents";
+import { strideOf } from "./residents";
+import { byGate, type Yard } from "./yard";
 
 export type Spot = { x: number; z: number };
 /** just met; used to you; close; family */
 export type Closeness = 0 | 1 | 2 | 3;
-export type PetPlay = "nest" | "yarn" | "post";
+export type PetPlay = "nest" | "yarn" | "post" | "mat";
 
 export type Pet = {
   /** where you have been, with how far you had walked by then */
@@ -60,6 +61,8 @@ export type PetWorld = {
   front: boolean;
   /** what is near enough to go to, and where it sits down there */
   toys: ({ what: PetPlay } & Spot)[];
+  /** the way into its yard, when there is a fence */
+  gate: Yard["gate"];
   /** what is wrong with a spot, in steps it would rather walk */
   cost: (p: Spot) => number;
 };
@@ -74,7 +77,8 @@ const LEAP = 2.5;
 const SETTLE = 0.6; // you may only be turning a corner
 const NOTICE = 1.4; // and then it remembers its box
 export const PLAY_SECONDS = 5;
-const REACH = 5.2;
+export const NAP_SECONDS = 12;
+const REACH = 6.2;
 
 const dist = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 /** so far across the screen and so far down it, on the ground */
@@ -161,7 +165,7 @@ export function petStep(was: Pet | null, w: PetWorld): Pet {
   if (resting && behind < 1.5) {
     if (p.play && !w.toys.some((o) => o.what === p.play!.what)) p.play = null;
     if (w.toys.length > 0 && p.waited > NOTICE) {
-      const done = p.play && p.play.since !== null && w.toys.length > 1 && p.play.what !== "nest" && w.t - p.play.since > PLAY_SECONDS;
+      const done = p.play && p.play.since !== null && w.toys.length > 1 && p.play.what !== "nest" && w.t - p.play.since > (p.play.what === "mat" ? NAP_SECONDS : PLAY_SECONDS);
       if (done) p.turn += 1;
       if (!p.play || done) p.play = { what: w.toys[p.turn % w.toys.length].what, since: null };
     }
@@ -186,11 +190,15 @@ export function petStep(was: Pet | null, w: PetWorld): Pet {
     p.seat = null;
   }
 
-  if (!to && behind > 0) p.c = Math.min(D - back, p.c + Math.min(6, 0.4 + behind * 2.6) * w.dt);
+  // still in its yard when you set off: out by the gate first, and then after you
+  const inside = !to && w.gate !== null && (was.at.x - w.gate.x) * (w.you.x - w.gate.x) < 0;
+  if (!to && !inside && behind > 0) p.c = Math.min(D - back, p.c + Math.min(6, 0.4 + behind * 2.6) * w.dt);
   const on = trailAt(p.trail, p.c);
   let want: Spot = { x: 0, z: 0 };
-  if (to) want = { x: to.x - on.x, z: to.z - on.z };
-  else if (w.abreast && LANE[w.close] > 0) {
+  if (to || inside) {
+    const leg = byGate({ x: on.x + p.off.x, z: on.z + p.off.z }, to ?? on, w.gate);
+    want = { x: leg.x - on.x, z: leg.z - on.z };
+  } else if (w.abreast && LANE[w.close] > 0) {
     // to the side that shows: straight behind you it would be hidden
     const fx = Math.sin(w.you.facing);
     const fz = Math.cos(w.you.facing);
@@ -200,7 +208,7 @@ export function petStep(was: Pet | null, w: PetWorld): Pet {
     want = { x: lane.x * p.side, z: lane.z * p.side };
   }
   const gap = dist(p.off, want);
-  const go = Math.min(gap, (to ? 1.7 : 1.1) * w.dt);
+  const go = Math.min(gap, (inside ? 2.4 : to ? 1.7 : 1.1) * w.dt);
   if (gap > 1e-6) p.off = { x: p.off.x + ((want.x - p.off.x) / gap) * go, z: p.off.z + ((want.z - p.off.z) / gap) * go };
   const at = { x: on.x + p.off.x, z: on.z + p.off.z };
   const gone = dist(was.at, at);
@@ -222,27 +230,16 @@ export const petPhase = (p: Pet) => (p.walked * Math.PI * 2) / strideOf("cat");
 
 /* ---------- its corner ---------- */
 
-/** the box: on the grass at the side of the month you live in, just up from a
- *  south corner, where you stop for a while on every round. Not on the south
- *  shore, where the tram would stand in front of it; and on the side with no
- *  other month against it, which the newest one always has */
-export function nestHome(blocks: Spot[]): Spot {
-  const here = blocks[blocks.length - 1];
-  const walled = blocks.some((b) => b.z === here.z && b.x > here.x && b.x < here.x + BLOCK_SPAN_X * 2);
-  return { x: walled ? here.x - 3.4 : here.x + BLOCK_SPAN_X + 3.4, z: here.z + 17.4 };
-}
-/** what stands beside it, wherever that is */
-export const toyBy = (nest: Spot, what: "yarn" | "post"): Spot =>
-  what === "post" ? { x: nest.x + 0.2, z: nest.z - 1.75 } : { x: nest.x + 0.35, z: nest.z + 1.35 };
-
 /** what there is to do from where you stand, and the spot for each */
-export function toysNear(you: Spot, nest: Spot | null, has: { yarn: boolean; post: boolean }): PetWorld["toys"] {
-  if (!nest || dist(you, nest) > REACH) return [];
-  const post = toyBy(nest, "post");
-  const yarn = toyBy(nest, "yarn");
+export function toysNear(you: Spot, nest: Spot | null, yard: Yard | null, has: { yarn: boolean; post: boolean; close: Closeness }): PetWorld["toys"] {
+  if (!nest || !yard || dist(you, nest) > REACH) return [];
+  const { yarn, post, mat } = yard;
   return [
     ...(has.yarn ? [{ what: "yarn" as const, x: yarn.x - 0.5, z: yarn.z + 0.5 }] : []),
     ...(has.post ? [{ what: "post" as const, x: post.x + 0.25, z: post.z + 0.25 }] : []),
+    // curled up it is drawn upwards from its paws, so those go well forward;
+    // and the yarn has a corner of the mat to itself
+    ...(has.close >= 2 ? [{ what: "mat" as const, x: mat.x + mat.hw * 0.4 - (has.yarn ? 0.2 : 0), z: mat.z + mat.hd * 0.4 + (has.yarn ? 0.2 : 0) }] : []),
     { what: "nest" as const, x: nest.x + 0.15, z: nest.z + 0.15 },
   ];
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { nestHome, petBeside, petStep, PLAY_SECONDS, seatBy, toysNear, type Pet, type PetWorld } from "../pet";
-import { planCity } from "../plan";
+import { petBeside, petStep, PLAY_SECONDS, seatBy, toysNear, type Pet, type PetWorld } from "../pet";
+import { nestHome, yardAt } from "../yard";
 import { composePet, PET_WEARS } from "../sprites/pet";
 import { SPRITES } from "../sprites/data";
 import { ALL_INK, inkAt } from "../sprites/ink";
@@ -10,7 +10,7 @@ const YAW = Math.PI / 4;
 const DT = 1 / 60;
 const world = (over: Partial<PetWorld> = {}): PetWorld => ({
   you: { x: 0, z: 0, facing: Math.PI / 2, moving: false }, yaw: YAW, t: 0, dt: DT, close: 1,
-  abreast: true, held: false, look: null, front: false, toys: [], cost: () => 0, ...over,
+  abreast: true, held: false, look: null, front: false, toys: [], gate: null, cost: () => 0, ...over,
 });
 const across = (a: { x: number; z: number }, b: { x: number; z: number }) =>
   Math.abs((a.x - b.x) * Math.cos(YAW) - (a.z - b.z) * Math.sin(YAW));
@@ -109,30 +109,17 @@ describe("your cat, following", () => {
 
 describe("its corner", () => {
   const nest = nestHome([{ x: 0, z: 0 }]);
+  const yard = yardAt(nest, [{ x: 0, z: 0 }]);
   const corner = { x: 22.5, z: 19.5 };
   it("is near where you stop, and nowhere else", () => {
-    expect(toysNear(corner, nest, { yarn: true, post: true }).map((o) => o.what)).toEqual(["yarn", "post", "nest"]);
-    expect(toysNear(corner, nest, { yarn: false, post: false }).map((o) => o.what)).toEqual(["nest"]);
-    expect(toysNear({ x: -1.5, z: 19.5 }, nest, { yarn: true, post: true })).toEqual([]);
-    expect(toysNear(corner, null, { yarn: true, post: true })).toEqual([]);
-  });
-  it("is on the side of the month with nothing against it, clear of every plot", () => {
-    for (let months = 1; months <= 14; months += 1) {
-      const metrics = Array.from({ length: months }, (_, i) => {
-        const date = new Date(Date.UTC(2025, i, 10)).toISOString().slice(0, 10);
-        return { file: `${date}.md`, date, words: 100, mtime: 0 };
-      });
-      const { blocks } = planCity(metrics, Date.UTC(2025, months - 1, 11));
-      const at = nestHome(blocks);
-      const here = blocks[blocks.length - 1];
-      const stops = [{ x: here.x - 1.5, z: here.z + 19.5 }, { x: here.x + 22.5, z: here.z + 19.5 }];
-      expect(stops.some((s) => toysNear(s, at, { yarn: true, post: true }).length === 3), `${months}`).toBe(true);
-      for (const b of blocks) expect(Math.max(b.x - at.x, at.x - b.x - 21, b.z - at.z, at.z - b.z - 18), `${months}`).toBeGreaterThan(3);
-    }
+    expect(toysNear(corner, nest, yard, { yarn: true, post: true, close: 1 }).map((o) => o.what)).toEqual(["yarn", "post", "nest"]);
+    expect(toysNear(corner, nest, yard, { yarn: false, post: false, close: 0 }).map((o) => o.what)).toEqual(["nest"]);
+    expect(toysNear({ x: -1.5, z: 19.5 }, nest, yard, { yarn: true, post: true, close: 1 })).toEqual([]);
+    expect(toysNear(corner, null, null, { yarn: true, post: true, close: 1 })).toEqual([]);
   });
   it("is played with one thing after another, and left when you go", () => {
     const you = { ...corner, facing: 0, moving: false };
-    const toys = toysNear(corner, nest, { yarn: true, post: true });
+    const toys = toysNear(corner, nest, yard, { yarn: true, post: true, close: 1 });
     let p = petBeside(world({ you }));
     const done: string[] = [];
     for (let t = 0; t < PLAY_SECONDS * 5; t += DT) {

@@ -25,7 +25,7 @@ import type { GameState } from "./lib/game/shop";
 import { daysBetween, greet, tierOf, nameOf, lineFor, lineId, markSaid, tierName, errandId, errandSaid, errandMark, type Tier, type Topic } from "./lib/game/bonds";
 import type { CreatureKind } from "./lib/city/residents";
 import { creaturesFor } from "./lib/city/residents";
-import { nestHome } from "./lib/city/pet";
+import { isHome, nestHome } from "./lib/city/yard";
 import { cameCloser, closenessOf, PET_KEY, petDays, petThings } from "./lib/game/cat";
 import { hash32 } from "./lib/city/layout";
 import { MirrorPanel } from "./components/mirror";
@@ -2071,6 +2071,17 @@ export default function Home() {
   /** set one of your things down on a day; a written one says no */
   const placeOn = useCallback((id: string, x: number, z: number): boolean => {
     const CELL = 3;
+    const keep = (cell: GameState["placedAt"][string]) => {
+      hum().settle();
+      setGame((prev) => {
+        const next: GameState = { ...prev, placedAt: setDown(prev.placedAt ?? {}, id, cell), updatedAt: Date.now() };
+        if (!demoRef.current) void saveGameState(next, clientRef.current);
+        return next;
+      });
+      return true;
+    };
+    // back in the yard: that is no day, it is where it stands by itself
+    if (id === "nest" && isHome({ x, z }, cityPlan.blocks)) return keep({ month: "", col: 0, row: 0 });
     const block = cityPlan.blocks.find(
       (b) => x >= b.x && x < b.x + 7 * CELL && z >= b.z && z < b.z + 6 * CELL,
     );
@@ -2082,17 +2093,7 @@ export default function Home() {
       moveSays(t("move.blocked"), 3200);
       return false;
     }
-    hum().settle();
-    setGame((prev) => {
-      const next: GameState = {
-        ...prev,
-        placedAt: setDown(prev.placedAt ?? {}, id, { month: block.month, col, row }),
-        updatedAt: Date.now(),
-      };
-      if (!demoRef.current) void saveGameState(next, clientRef.current);
-      return next;
-    });
-    return true;
+    return keep({ month: block.month, col, row });
   }, [cityPlan.blocks, metrics, hum, t, moveSays]);
 
   const thingName = (id: string) =>

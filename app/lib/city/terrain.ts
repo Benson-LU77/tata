@@ -12,6 +12,7 @@
 
 import type { CityPlan } from "./plan";
 import { CELL } from "./plan";
+import { capeOf, onCape } from "./yard";
 
 export const TERRAIN_RES = 2; // texels per world unit
 
@@ -20,6 +21,9 @@ export const T_GRASS = 1;
 export const T_PATH = 2;
 export const T_PLAZA = 3;
 export const T_WATER = 4;
+/** your cat's land, past where the coast would have run. Its edge is finer
+ *  than this map: the shader draws it from the same formula */
+export const T_CAPE = 5;
 
 export type TerrainMap = {
   /** world position of texel (0,0) */
@@ -85,7 +89,8 @@ function stampOver(
  *  road its front path runs down to */
 export type Plot = { x0: number; z0: number; x1: number; z1: number; doorX: number; roadZ: number };
 
-export function terrainFor(plan: CityPlan, plots: Plot[] = []): TerrainMap {
+export function terrainFor(plan: CityPlan, plots: Plot[] = [], yard = false): TerrainMap {
+  const cape = yard ? capeOf(plan.blocks) : null; // your cat's
   const b = plan.bounds;
   let minX = b.minX;
   let maxX = b.maxX;
@@ -102,6 +107,10 @@ export function terrainFor(plan: CityPlan, plots: Plot[] = []): TerrainMap {
     maxX = Math.max(maxX, p.x1);
     minZ = Math.min(minZ, p.z0);
     maxZ = Math.max(maxZ, p.z1);
+  }
+  if (cape) {
+    minX = Math.min(minX, cape.x - cape.rx);
+    maxX = Math.max(maxX, cape.x + cape.rx);
   }
   const span = Math.max(maxX - minX, maxZ - minZ);
   const margin = Math.min(20, Math.max(6, span * 0.16));
@@ -151,6 +160,10 @@ export function terrainFor(plan: CityPlan, plots: Plot[] = []): TerrainMap {
       // beyond the shore: night sea, thinning to open space at the rim
       const sea = Math.min(margin, 3.4 * CELL) * (0.55 + 0.75 * vnoise(x + 57, z - 31, 13));
       if (d < coast + sea) data[tz * w + tx] = T_WATER;
+      if (!cape) continue;
+      if (onCape(cape, x, z)) data[tz * w + tx] = T_CAPE;
+      // the sea goes round it, as wide as anywhere else
+      else if (Math.max(Math.abs(x - cape.x) - cape.rx, Math.abs(z - cape.z) - cape.rz) < sea) data[tz * w + tx] = T_WATER;
     }
   }
 
