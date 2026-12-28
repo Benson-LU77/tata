@@ -29,12 +29,14 @@ import {
   fitLive,
   fitSpots,
   layOut,
+  screenLight,
   shotLive,
   shotSpots,
   snow,
   type Mood,
   type Spot,
 } from "../lib/notes/camera-art";
+import { dimness, flashSays, hasLamp, knowsLamp, learntLamp, LIGHT_MS, setLamp, type Dimness, type Note } from "../lib/notes/flash";
 import { chosen, clip, decode, DOTS_H, DOTS_W, dotMap, greyDots, inked, lightOf, remembered, sheet, toneOf, type Tone } from "../lib/notes/photo";
 
 /** a whole picture, of which the page gets a part */
@@ -46,6 +48,15 @@ const startOf = (axis: "x" | "y" | null) => (axis === "x" ? 0.5 : 0.42);
 
 /** what stands between us and a picture */
 type Eye = "opening" | "open" | "refused" | "none";
+
+/** what the lens is asked for */
+const asked = (facing: "environment" | "user"): MediaTrackConstraints => ({
+  facingMode: facing,
+  width: { ideal: 1920 },
+  height: { ideal: 1440 },
+});
+/** how long the cat stays on what it only says once */
+const NOTE_MS = 5000;
 
 const PRINT_MS = 750;
 const DIM = 0.42;
@@ -79,6 +90,12 @@ export function PageCamera({
   /** something went wrong, in the cat's words */
   const [woe, setWoe] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** the flash: asked for, there to be had, and up this very moment */
+  const [lit, setLit] = useState(false);
+  const [lamp, setHasLamp] = useState(false);
+  const [firing, setFiring] = useState(false);
+  const [dark, setDark] = useState(false);
+  const [note, setNote] = useState<Note>(() => (knowsLamp() ? null : "first"));
   const [out, setOut] = useState(false); // the photo has come all the way out
 
   const selfRef = useRef<HTMLDivElement | null>(null);
@@ -93,6 +110,7 @@ export function PageCamera({
   const alongRef = useRef(0.42);
   const dirtyRef = useRef(true);
   const flashRef = useRef(-1e9);
+  const dimRef = useRef<Dimness>({ dark: false, since: null });
   const outRef = useRef(false);
   const [axis, setAxis] = useState<"x" | "y" | null>("y");
 
@@ -127,7 +145,7 @@ export function PageCamera({
         if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("no lens here", "NotFoundError");
         const got = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1440 } },
+          video: asked(facing),
         });
         if (gone || !video) {
           for (const track of got.getTracks()) track.stop();
@@ -140,6 +158,9 @@ export function PageCamera({
         await video.play();
         if (gone) return;
         setAxis(chosen(video.videoWidth, video.videoHeight, DOTS_H, 0).axis);
+        setHasLamp(hasLamp(got.getVideoTracks()[0]));
+        dimRef.current = { dark: false, since: null };
+        setDark(false);
         setEye("open");
       } catch (err) {
         if (gone) return;
@@ -172,14 +193,23 @@ export function PageCamera({
     };
   }, [watching, facing, again]);
 
+  const front = facing === "user";
+  /** lit, and something there to light */
+  const armed = lit && (front || lamp);
+  useEffect(() => {
+    if (!note || eye !== "open" || scene !== "aim") return;
+    const over = window.setTimeout(() => setNote(null), NOTE_MS);
+    return () => window.clearTimeout(over);
+  }, [note, eye, scene]);
+
   /* ── the drawing ── */
   const you = useMemo(() => {
     const awake = composeYou(look).you_S_i;
     return { awake, shut: closeEyes(awake) };
   }, [look]);
   const tags = useMemo(() => [t("cam.album"), t("cam.flip")] as const, [t]);
-  const says = woe ? t(woe) : t(scene === "shot" ? "cam.done" : scene === "fit" ? `cam.fit.${axis ?? "y"}` : eye === "refused" || eye === "none" ? "cam.instead" : "cam.aim");
-  const mirrored = facing === "user";
+  const says = woe ? t(woe) : t(scene === "shot" ? "cam.done" : scene === "fit" ? `cam.fit.${axis ?? "y"}` : eye === "refused" || eye === "none" ? "cam.instead" : (eye === "open" && flashSays({ front, lamp, lit, firing, dark, note })) || "cam.aim");
+  const mirrored = front;
 
   useEffect(() => {
     outRef.current = out; // the bubble waits for its words, never the other way round
@@ -216,7 +246,13 @@ export function PageCamera({
       if (mirrored) p.setTransform(-1, 0, 0, 1, 2 * x * FINE + sw * k, 0);
       p.drawImage(video, x * FINE, y * FINE, sw * k, sh * k);
       const light = lightOf(p, DOTS_W, l.tall, FINE);
-      const now = toneOf(light.subarray(band * DOTS_W, (band + DOTS_H) * DOTS_W));
+      const framed = light.subarray(band * DOTS_W, (band + DOTS_H) * DOTS_W);
+      const now = toneOf(framed);
+      if (!firing) {
+        const dim = dimness(dimRef.current, framed.reduce((sum, v) => sum + v, 0) / framed.length, performance.now());
+        if (dim.dark !== dimRef.current.dark) setDark(dim.dark);
+        dimRef.current = dim;
+      }
       // the light is followed, not jumped to: a flicker would run through every dot
       tone = tone
         ? { lo: tone.lo + (now.lo - tone.lo) * 0.25, span: tone.span + (now.span - tone.span) * 0.25 }
@@ -278,11 +314,11 @@ export function PageCamera({
       const at = alongRef.current;
       const bob = !quiet && now % 1000 > 500 ? 1 : 0;
       if (step.at === "aim") {
-        aimLive(c, l, { picture: throughLens(), axis: lensWay().axis, band: lensWay().band, at, bob, mood, down, tags: [units(tags[0]), units(tags[1])], still: eye !== "open" });
+        aimLive(c, l, { picture: throughLens(), axis: lensWay().axis, band: lensWay().band, at, bob, mood, down, tags: [units(tags[0]), units(tags[1])], still: eye !== "open", lit: armed });
         bubble(c, 114 - speech, 0, speech, "right");
       } else if (step.at === "fit") {
         const p = partOf(step, true);
-        fitLive(c, l, { picture: p.art, band: p.band, axis: p.axis, at, bob, mood, down });
+        fitLive(c, l, { picture: p.art, band: p.band, axis: p.axis, at, bob, mood, down, lit: armed });
         bubble(c, 114 - speech, 0, speech, "right");
       } else if (step.at === "shot") {
         // it comes out in small pushes, like something with a motor in it
@@ -306,6 +342,10 @@ export function PageCamera({
         albumLive(c, l, { picture: p.art, band: p.band, axis: p.axis, at, mood, down, bob });
       }
       closeKey(c, CLOSE, down === "close");
+      if (firing && mirrored) {
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        screenLight(c, l, room);
+      }
       if (!quiet && since < 180) {
         c.setTransform(1, 0, 0, 1, 0, 0);
         c.globalAlpha = since < 60 ? 0.9 : since < 120 ? 0.55 : 0.2;
@@ -317,7 +357,7 @@ export function PageCamera({
     dirtyRef.current = true;
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [scene, step, room, l, you, says, tags, day, mirrored, eye, axis, wear, purring]);
+  }, [scene, step, room, l, you, says, tags, day, mirrored, eye, axis, wear, purring, armed, firing]);
 
   /* ── what the buttons do ── */
   const workingRef = useRef(false);
@@ -346,26 +386,54 @@ export function PageCamera({
     setStep({ ...taken, at: "shot", born: performance.now() });
   };
 
-  const shoot = () =>
-    alone(async () => {
-      const video = videoRef.current;
-      if (!video || !l || eye !== "open" || !video.videoWidth) throw new Error("nothing to see yet");
-      const { videoWidth: sw, videoHeight: sh } = video;
-      // all of it, so that the frame can still be moved afterwards
-      const { canvas, ctx } = sheet(sw, sh);
-      // as it was seen: the front lens shows a mirror, so a mirror is kept
-      if (mirrored) ctx.setTransform(-1, 0, 0, 1, sw, 0);
-      ctx.drawImage(video, 0, 0, sw, sh);
-      // from here on it is only numbers: nothing can empty it before it is saved
-      const taken: Taken = { from: ctx.getImageData(0, 0, sw, sh), sw, sh, ...dotMap(canvas, sw, sh) };
-      canvas.width = 0;
-      // not one dot differs from the next: that is no picture, however dark the room
-      if (taken.light.every((v) => v === taken.light[0])) throw new Error("the lens showed nothing");
-      flashRef.current = performance.now();
-      // it waits to be framed; one that fits as it is goes straight to print
-      if (chosen(sw, sh, l.tall, 0).axis) setStep({ at: "fit", ...taken });
-      else print(taken);
-    }, "cam.bad.shot");
+  /** the light up, for as long as `work` takes */
+  const inTheLight = async (work: () => void) => {
+    const stream = videoRef.current?.srcObject;
+    const track = !front && stream instanceof MediaStream ? stream.getVideoTracks()[0] : null;
+    setFiring(true);
+    try {
+      // a lamp that fails is no reason to miss the picture
+      if (track) await setLamp(track, asked(facing), true).catch((err) => logDebug("camera", `lamp: ${String(err).slice(0, 60)}`));
+      await new Promise((done) => window.setTimeout(done, LIGHT_MS));
+      work();
+    } finally {
+      setFiring(false);
+      if (track) void setLamp(track, asked(facing), false).catch(() => {});
+    }
+  };
+
+  const switchFlash = () => {
+    learntLamp();
+    if (!front && !lamp) {
+      setNote(null);
+      setWoe("cam.flash.none");
+      return;
+    }
+    setWoe(null);
+    setNote(lit ? "off" : null);
+    setLit(!lit);
+  };
+
+  const shoot = () => alone(() => (armed ? inTheLight(take) : Promise.resolve().then(take)), "cam.bad.shot");
+  const take = () => {
+    const video = videoRef.current;
+    if (!video || !l || eye !== "open" || !video.videoWidth) throw new Error("nothing to see yet");
+    const { videoWidth: sw, videoHeight: sh } = video;
+    // all of it, so that the frame can still be moved afterwards
+    const { canvas, ctx } = sheet(sw, sh);
+    // as it was seen: the front lens shows a mirror, so a mirror is kept
+    if (mirrored) ctx.setTransform(-1, 0, 0, 1, sw, 0);
+    ctx.drawImage(video, 0, 0, sw, sh);
+    // from here on it is only numbers: nothing can empty it before it is saved
+    const taken: Taken = { from: ctx.getImageData(0, 0, sw, sh), sw, sh, ...dotMap(canvas, sw, sh) };
+    canvas.width = 0;
+    // not one dot differs from the next: that is no picture, however dark the room
+    if (taken.light.every((v) => v === taken.light[0])) throw new Error("the lens showed nothing");
+    flashRef.current = performance.now();
+    // it waits to be framed; one that fits as it is goes straight to print
+    if (chosen(sw, sh, l.tall, 0).axis) setStep({ at: "fit", ...taken });
+    else print(taken);
+  };
 
   const open = (file: File) =>
     alone(async () => {
@@ -445,7 +513,7 @@ export function PageCamera({
     <div
       ref={selfRef}
       tabIndex={-1}
-      className="camera"
+      className={"camera" + (firing && front ? " alight" : "")}
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -499,6 +567,7 @@ export function PageCamera({
                 </p>
               )}
               <button type="button" className="cam-shutter" style={place(aimSpots(l).shutter)} disabled={busy || eye !== "open"} onClick={() => void shoot()} aria-label={t("cam.shoot")} data-key="shutter" />
+              <button type="button" style={place(aimSpots(l).lamp)} disabled={busy || eye !== "open"} onClick={switchFlash} aria-label={t("cam.flash")} aria-pressed={armed} data-key="lamp" />
               <button type="button" className="cam-tag" style={place(aimSpots(l).album)} disabled={busy} onClick={toAlbum} data-key="album">
                 <span style={{ top: 31 * room.u, height: 11 * room.u }}>{tags[0]}</span>
               </button>
@@ -507,7 +576,10 @@ export function PageCamera({
                 className="cam-tag"
                 style={place(aimSpots(l).flip)}
                 disabled={busy || eye === "opening"}
-                onClick={() => setFacing((f) => (f === "user" ? "environment" : "user"))}
+                onClick={() => {
+                  setWoe(null);
+                  setFacing((f) => (f === "user" ? "environment" : "user"));
+                }}
                 data-key="flip"
               >
                 <span style={{ top: 31 * room.u, height: 11 * room.u }}>{tags[1]}</span>

@@ -4260,6 +4260,9 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
 .cam-drag { cursor: grab; }
 .cam-drag:active { cursor: grabbing; }
 
+/* the screen is the lamp now: only the cat goes on talking */
+.camera.alight .cam-tag span { visibility: hidden; }
+
 /* it is held up to the eye, in three steps */
 @keyframes held-up {
   from { opacity: 0; transform: translateY(18px); }

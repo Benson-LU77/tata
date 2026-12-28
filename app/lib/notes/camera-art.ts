@@ -61,6 +61,7 @@ export const aimSpots = ({ less }: Layout) => {
     shutter: { x: 67, y: y - 13, w: 62, h: 62 },
     album: { x: 24, y, w: 28, h: 28 },
     flip: { x: 145, y, w: 28, h: 28 },
+    lamp: { x: 16, y: 20, w: 44, h: 24 },
   };
 };
 const pair = (y: number) => ({ yes: { x: 18, y, w: 81, h: 25 }, no: { x: 103, y, w: 76, h: 25 } });
@@ -219,6 +220,28 @@ function flashLamp(c: Ctx, x: number, y: number) {
   for (let i = 0; i < 3; i += 1) R(c, PALE, x + 5, y + 5 + i * 3, 22, 1);
 }
 
+const BOLT = ["....##.", "...##..", "..##...", ".#####.", "...##..", "..##...", ".##....", ".#....."];
+/** the same lamp from behind, where it is switched. It stands behind the
+ *  body, so only what is above row 37 is there to be drawn */
+function lampKey(c: Ctx, lit: boolean, down: boolean) {
+  const y = down ? 25 : 24;
+  c.save();
+  c.beginPath();
+  c.rect(20, 23, 36, 14);
+  c.clip();
+  R(c, NIGHT, 23, 24, 30, 1);
+  box(c, lit ? AMBER_LOW : MIST, 21, y, 34, 20, 4);
+  box(c, lit ? AMBER : PAPER, 22, y + 1, 32, 20, 2);
+  for (let i = 0; i < 3; i += 1) for (const x of [25, 43]) R(c, lit ? GLEAM : PALE, x, y + 3 + i * 3, 8, 1);
+  mark(c, BOLT, lit ? AMBER_DEEP : SLATE, 35, y + 3);
+  c.restore();
+  if (!lit) return;
+  // to the left only: above it is where the cat talks
+  R(c, AMBER, 14, 30, 4, 2);
+  R(c, AMBER, 15, 24, 2, 2);
+  R(c, AMBER, 17, 26, 2, 2);
+}
+
 function point(c: Ctx, px: number, py: number, dir: 1 | -1, flat: boolean) {
   for (const [ink, extra] of [[NIGHT, 1], [AMBER, 0]] as const)
     for (let i = 0; i < 6; i += 1) {
@@ -315,9 +338,6 @@ const roundKey = (c: Ctx, at: Spot, down: boolean, art: string[], tag: number) =
 /* ── 1 · looking through it ── */
 export function aimStill(c: Ctx, { less }: Layout) {
   box(c, NIGHT, 20, 23, 36, 18, 4);
-  box(c, MIST, 21, 24, 34, 15, 4);
-  box(c, PAPER, 22, 25, 32, 11, 2);
-  for (let i = 0; i < 3; i += 1) R(c, PALE, 25, 27 + i * 3, 26, 1);
   box(c, NIGHT, 64, 31, 22, 9, 2);
   box(c, MIST, 65, 32, 20, 8, 2);
   R(c, PALE, 66, 32, 18, 1);
@@ -330,7 +350,7 @@ export function aimStill(c: Ctx, { less }: Layout) {
 export function aimLive(
   c: Ctx,
   l: Layout,
-  o: Way & { picture: CanvasImageSource | null; mood: Mood; down: string | null; tags: [number, number]; still: boolean },
+  o: Way & { picture: CanvasImageSource | null; mood: Mood; down: string | null; tags: [number, number]; still: boolean; lit: boolean },
 ) {
   const s = aimSpots(l);
   if (o.picture) {
@@ -352,14 +372,28 @@ export function aimLive(
   mark(c, PAW, o.still ? MIST : AMBER_DEEP, x - 8, y - 6 + d);
   roundKey(c, s.album, o.down === "album", PICTURE, o.tags[0]);
   roundKey(c, s.flip, o.down === "flip", FLIP, o.tags[1]);
+  lampKey(c, o.lit, o.down === "lamp");
   catSits(c, 120, 37, o.mood, true);
+}
+
+/** the screen as a lamp: all of it but the picture, which is still aimed by */
+export function screenLight(c: Ctx, l: Layout, room: Room) {
+  const { x, y, w, h } = aimSpots(l).window;
+  const [left, top] = [l.ox + x, l.oy + y];
+  c.globalAlpha = 0.94;
+  R(c, "#ffffff", 0, 0, room.w, top);
+  R(c, "#ffffff", 0, top + h, room.w, room.h - top - h);
+  R(c, "#ffffff", 0, top, left, h);
+  R(c, "#ffffff", left + w, top, room.w - left - w, h);
+  c.globalAlpha = 1;
 }
 
 /* ── 2 · out it comes ── */
 const CARD_H = 126;
 /** just taken, not printed yet: the frame picks the part */
-export function fitLive(c: Ctx, l: Layout, o: Way & { picture: CanvasImageSource; mood: Mood; down: string | null }) {
+export function fitLive(c: Ctx, l: Layout, o: Way & { picture: CanvasImageSource; mood: Mood; down: string | null; lit: boolean }) {
   const s = fitSpots(l);
+  lampKey(c, o.lit, false);
   c.drawImage(o.picture, s.window.x, s.window.y);
   frame(c, s.window.x, s.window.y + o.band);
   arrows(c, l, s.window.x, s.window.y + o.band, o);
