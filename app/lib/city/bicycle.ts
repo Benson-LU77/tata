@@ -20,16 +20,40 @@ export type Ride = {
   rode: number;
   /** stood where it was again, since when */
   parked: number | null;
+  /** which way it faces when it stands there */
+  stood: number;
 };
 type Riding = { at: Spot; path: Spot[]; since: number; facing: number; bench?: Spot; asked?: number; ride?: Ride };
 
 export const RIDE_SPEED = 4.6;
 /** seconds to get on, and to put it back and get off */
 export const MOUNT = HOP + SINK;
-const DISMOUNT = 0.5;
+const DISMOUNT = 0.55;
+/** how fast it comes round, and how wide it takes a corner */
+const STEER = 6;
+const CORNER = 1.1;
 
 const dist = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 const between = (a: Spot, b: Spot, k: number): Spot => ({ x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k });
+
+/** turned from one heading towards another, by so much at the most */
+function steer(from: number, to: number, most: number): number {
+  const by = Math.atan2(Math.sin(to - from), Math.cos(to - from));
+  return from + Math.max(-most, Math.min(most, by));
+}
+
+/** a way with its corners taken round, all but the one you pointed at */
+function rounded(from: Spot, path: Spot[], goal: Spot | null = null): Spot[] {
+  return path.flatMap((p, i) => {
+    const [a, b] = [i ? path[i - 1] : from, path[i + 1]];
+    if (!b || p === goal) return [p];
+    const [before, after] = [dist(a, p), dist(p, b)];
+    const r = Math.min(CORNER, before / 2, after / 2);
+    if (r < 0.1) return [p];
+    const [s, e] = [between(p, a, r / before), between(p, b, r / after)];
+    return [0, 0.25, 0.5, 0.75, 1].map((k) => between(between(s, p, k), between(p, e, k), k));
+  });
+}
 
 /** once round, by the road of the month it is nearest to */
 export function lapOf(plan: CityPlan, park: Spot, way: Way): Spot[] {
@@ -51,11 +75,9 @@ export function lapOf(plan: CityPlan, park: Spot, way: Way): Spot[] {
 /** in the saddle, with the whole round ahead of you */
 export function mount<T extends Riding>(o: T, plan: CityPlan, way: Way): T {
   const park = o.bench ?? o.at;
-  const path = lapOf(plan, park, way);
-  const ahead = path.find((p) => dist(p, park) > 0.1) ?? park;
   return {
-    ...o, path, facing: Math.atan2(ahead.x - park.x, ahead.z - park.z),
-    ride: { foot: { ...o.at }, goal: null, back: false, rode: 0, parked: null },
+    ...o, path: rounded(park, lapOf(plan, park, way)),
+    ride: { foot: { ...o.at }, goal: null, back: false, rode: 0, parked: null, stood: o.facing },
   };
 }
 
@@ -64,7 +86,8 @@ export function rideTo<T extends Riding>(o: T, to: Spot, way: Way): T {
   if (!o.ride || o.ride.parked !== null) return o;
   const goal = { x: to.x, z: to.z };
   const park = o.bench ?? o.at;
-  return { ...o, asked: undefined, path: [...way(o.at, goal).slice(0, -1), goal, ...way(goal, park)], ride: { ...o.ride, goal, back: false } };
+  const path = [...way(o.at, goal).slice(0, -1), goal, ...way(goal, park)];
+  return { ...o, asked: undefined, path: rounded(o.at, path, goal), ride: { ...o.ride, goal, back: false } };
 }
 
 /** one step on. `over` once you may get off */
@@ -75,24 +98,26 @@ export function rideOn<T extends Riding>(was: T, way: Way, t: number, dt: number
   if (ride.parked !== null) {
     // off, on the side you came from
     const k = Math.min(1, (t - ride.parked) / DISMOUNT);
-    return { outing: o, moving: false, over: k >= 1 };
+    return { outing: { ...o, facing: steer(o.facing, ride.stood, STEER * dt) }, moving: false, over: k >= 1 };
   }
   const age = t - o.since;
   if (age < MOUNT) return { outing: { ...o, at: between(ride.foot, park, Math.min(1, age / HOP)) }, moving: false, over: false };
   if (o.asked !== undefined && !ride.back) {
-    o.path = way(o.at, park);
+    o.path = rounded(o.at, way(o.at, park));
     Object.assign(ride, { goal: null, back: true });
   }
   const path = [...o.path];
   const at = { ...o.at };
   const left0 = path.reduce((sum, p, i) => sum + dist(i ? path[i - 1] : at, p), 0);
+  // it comes round before it goes on, however sharp the turn
+  const next = path.find((p) => dist(p, at) > 1e-3) ?? park;
+  const ahead = dist(next, at) > 1e-3 ? Math.atan2(next.x - at.x, next.z - at.z) : o.facing;
+  const facing = steer(o.facing, ahead, STEER * dt);
   // pushing off, and braking
-  const pace = Math.min(1, 0.25 + (age - MOUNT) / 0.9, 0.25 + left0 / 2.5);
+  const pace = Math.min(1, 0.25 + (age - MOUNT) / 0.9, 0.25 + left0 / 2.5, Math.max(0.12, Math.cos(facing - ahead)));
   let left = RIDE_SPEED * pace * dt;
-  let { facing } = o;
   while (path.length > 0) {
     const d = dist(at, path[0]);
-    if (d > 1e-6) facing = Math.atan2(path[0].x - at.x, path[0].z - at.z);
     if (d > left) {
       Object.assign(at, between(at, path[0], left / d));
       ride.rode += left;

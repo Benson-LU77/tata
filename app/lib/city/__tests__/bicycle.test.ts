@@ -7,7 +7,7 @@ import { planCity } from "../plan";
 import { aboard, airborne, goOn, letDown, outingFrames, setOut, wayTo, type Outing, type Spot } from "../outing";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z } from "../residents";
 import { buildAtlas } from "../sprites/atlas";
-import { RIDE_FRAMES, rideFrame } from "../sprites/bicycle";
+import { RIDE_FRAMES, headed, parkedBicycle, rideFoot, rideFrame } from "../sprites/bicycle";
 import { composeCitizens } from "../npc";
 import { composeYou, DEFAULT_LOOK } from "../sprites/compose";
 import { SPRITES } from "../sprites/data";
@@ -76,7 +76,7 @@ describe("the bicycle", () => {
     expect(there).toBeGreaterThan(0);
     expect(after[there + 5].ride!.goal).toBeNull();
     // it does not wait about over there
-    expect(away(after[there + 10].at, to)).toBeGreaterThan(0.5);
+    expect(away(after[there + 20].at, to)).toBeGreaterThan(0.5);
     expect(after.filter((o) => o.phase === "there").every((o) => o.ride!.parked || airborne(o, 0))).toBe(true);
     expect(after.some((o) => o.ride?.parked && away(o.at, park) < 1e-6)).toBe(true);
   });
@@ -93,6 +93,32 @@ describe("the bicycle", () => {
     expect(aboard(been[been.length - 2])).toBe(true);
   });
 
+  it("turns the way the street does, a little at a time", () => {
+    const to = { x: block.x + BLOCK_SPAN_X + 1.5, z: block.z + 6 };
+    let sent = false;
+    const { been } = ride((o, t) => {
+      if (sent || o.phase !== "there" || t - o.since < 4) return;
+      sent = true;
+      return rideTo(o, to, (a, b) => wayTo(plan, things.slice(1), a, b));
+    });
+    const on = been.filter((o) => o.ride);
+    const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+    let astray = 0;
+    for (let i = 1; i < on.length; i += 1) {
+      // never past the drawing in between, not even turning right round
+      expect(apart(on[i].facing, on[i - 1].facing), `${i}`).toBeLessThan(Math.PI / 4);
+      const [dx, dz] = [on[i].at.x - on[i - 1].at.x, on[i].at.z - on[i - 1].at.z];
+      if (on[i].ride!.rode > 0 && on[i].ride!.parked === null && apart(on[i].facing, Math.atan2(dx, dz)) > Math.PI / 8) astray += 1;
+    }
+    expect(astray / 30).toBeLessThan(2.5); // seconds, in five corners and one turn about
+  });
+
+  it("stands the way it stood when you get off", () => {
+    const { been } = ride();
+    const on = been.filter((o) => o.ride);
+    expect(Math.cos(on[on.length - 2].facing - on[0].ride!.stood)).toBeGreaterThan(0.99);
+  });
+
   it("never goes faster than your cat can run", () => expect(RIDE_SPEED).toBeLessThan(6));
 });
 
@@ -102,7 +128,7 @@ describe("you on it", () => {
   it("is one drawing the width of the bicycle, whatever you wear", () => {
     for (const you of looks) {
       const all = outingFrames(you);
-      for (const dir of ["E", "S", "N"] as const) {
+      for (const dir of ["E", "S", "N", "SE", "NE"] as const) {
         const names = new Set(Array.from({ length: 200 }, (_, i) => rideFrame(dir, i * 0.1)));
         expect(names.size).toBe(RIDE_FRAMES[dir]);
         for (const n of names) {
@@ -115,9 +141,41 @@ describe("you on it", () => {
     }
   });
 
+  it("has a drawing for every way a street can go", () => {
+    const ways = Array.from({ length: 8 }, (_, i) => headed((i * Math.PI) / 4));
+    expect(ways).toEqual([
+      { dir: "S", mirror: 0 }, { dir: "SE", mirror: 0 }, { dir: "E", mirror: 0 }, { dir: "NE", mirror: 0 },
+      { dir: "N", mirror: 0 }, { dir: "NE", mirror: 1 }, { dir: "E", mirror: 1 }, { dir: "SE", mirror: 1 },
+    ]);
+  });
+
+  it("slants as the street does: the front wheel lower coming down, and higher going up", () => {
+    const all = outingFrames(looks[0]);
+    const lowest = (rows: string[], x0: number, x1: number) => rows.reduce((low, r, y) => (/[4-9]/.test(r.slice(x0, x1)) ? y : low), 0);
+    for (const [dir, sign] of [["SE", 1], ["NE", -1]] as const) {
+      const rows = all[rideFrame(dir, 0)];
+      const mid = (rows[0].length - 1) / 2;
+      const drop = lowest(rows, mid + 3, rows[0].length) - lowest(rows, 0, mid - 3);
+      expect(drop * sign, dir).toBeGreaterThanOrEqual(4);
+      expect(rows.length - 1 - rideFoot(dir), dir).toBeGreaterThan(20);
+    }
+  });
+
+  it("is the same bicycle standing there, and no bigger than you can manage", () => {
+    expect(SPRITES.orn_bicycle).toEqual(parkedBicycle());
+    expect(SPRITES.orn_bicycle[0].length).toBeLessThanOrEqual(25);
+    expect(SPRITES.orn_bicycle.length).toBeLessThan(looks[0].you_E_i.length * 0.65);
+  });
+
+  it("from behind, more of you shows than of the wheel", () => {
+    const rows = outingFrames(looks[0])[rideFrame("NE", 0)];
+    const back = rows.slice(12, 19).join("");
+    expect(back.match(/[b-j]/g)!.length).toBeGreaterThan(40);
+  });
+
   it("the wheels turn and the feet go round", () => {
     const all = outingFrames(looks[0]);
-    for (const dir of ["E", "S", "N"] as const) {
+    for (const dir of ["E", "S", "N", "SE", "NE"] as const) {
       const n = RIDE_FRAMES[dir];
       const seen = new Set(Array.from({ length: n * 20 }, (_, i) => all[rideFrame(dir, (i * 5) / n)].join("\n")));
       expect(seen.size, dir).toBe(n);

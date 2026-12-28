@@ -27,7 +27,7 @@ import {
   type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, indoors, letDown, headHome, inked, outingFrames, overhead, setOff, setOut, wayTo, YARD_SECONDS,
 } from "../lib/city/outing";
 import { MOUNT, rideTo } from "../lib/city/bicycle";
-import { RIDE_ROWS, SADDLE, rideFrame } from "../lib/city/sprites/bicycle";
+import { RIDE_ROWS, SADDLE, headed, rideFoot, rideFrame } from "../lib/city/sprites/bicycle";
 import { type Ground, type Room, cellMap, cellUnder, nearestCell, openCells, tether } from "../lib/city/moving";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
@@ -2372,9 +2372,12 @@ export function City3D({
             place("you_E_a", up.x, up.y, up.z, spriteHeight("you_E_a"), leftward(hopRef.current.from ?? saddle, saddle), 1);
             hopRef.current.last = up;
           } else {
-            const name = rideFrame(dir, out.ride?.rode ?? 0);
-            const by = clear({ x: here.x, y: 0, z: here.z });
-            place(name, by.x, by.y, by.z, h.spriteFrames[name].h * TEXEL, dir === "E" ? mirror : 0, 0);
+            const way = headed(rel);
+            const name = rideFrame(way.dir, out.ride?.rode ?? 0);
+            // the nearer wheel is lower on the screen than the spot it is on
+            const near = (rideFoot(way.dir) * TEXEL) / Math.sin(ELEVATION);
+            const by = clear({ x: here.x + Math.sin(yawRef.current) * near, y: 0, z: here.z + Math.cos(yawRef.current) * near });
+            place(name, by.x, by.y, by.z, h.spriteFrames[name].h * TEXEL, way.mirror, 0);
             hopRef.current.last = saddle;
             const over = skyward(camYaw, 0, RIDE_ROWS + 1);
             if (out.asked !== undefined && t - out.asked < 1.8) perch("emote_notice", here, over, 1, 0);
@@ -4650,6 +4653,7 @@ export function City3D({
       : { x: spot.x, z: spot.z };
     const things = [...h.trees, ...h.animSpots, ...ornamentsRef.current];
     const o: Outing = { ...setOut(id, pl, things, from, goal, t), ...(bench && { bench }) };
+    if (id === "bicycle") o.facing = yaw + Math.PI / 2; // as it is drawn standing there
     outingRef.current = o;
     you.stand = from;
     setOffRef.current = true;
