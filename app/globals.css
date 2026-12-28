@@ -681,8 +681,10 @@ html, body {
   font-size: 12px;
 }
 .panel-export:hover { color: var(--p3); }
+.settings-panel .panel-export { min-height: 44px; border-color: var(--v3); color: var(--v6); }
+.settings-panel .panel-export:hover { border-color: var(--v4); color: var(--v7); }
 /* the privacy row is a link wearing the button's coat */
-a.panel-export { display: block; text-align: center; text-decoration: none; }
+a.panel-export { display: grid; place-items: center; text-decoration: none; }
 
 /* the ceremony clears the stage: from the sealed letter until the
    guide hands the city over, no corner chrome exists — only the star
@@ -1233,35 +1235,41 @@ label.panel-export {
 .cm-task-done { opacity: .5; }
 .cm-task-done .cm-taskbox { opacity: 1; }
 
-/* slash command menu */
+/* what "/", "[[" and "::" open: a slip of the same paper, cut like the tabs */
 .cm-tooltip.cm-tooltip-autocomplete {
-  border: 1px solid rgba(255, 255, 255, .1);
-  border-radius: 10px;
-  background: rgba(13, 15, 19, .96);
-  box-shadow: 0 16px 44px rgba(0, 0, 0, .5);
-  backdrop-filter: blur(16px);
-  overflow: hidden;
+  /* its frame is a shadow: room for it, so it never leaves the paper */
+  margin: 2px;
+  padding: 2px;
+  border: 0;
+  background: #f2f3f5;
+  box-shadow:
+    inset 0 -2px 0 #c9ccd2,
+    0 -2px 0 #06070a, 0 2px 0 #06070a, 2px 0 0 #06070a, -2px 0 0 #06070a;
 }
 .cm-tooltip-autocomplete ul {
-  font-family: var(--ui) !important;
+  font-family: var(--px) !important;
   font-size: 12px !important;
-  max-height: 240px !important;
+  max-height: 260px !important;
+  scrollbar-width: none;
 }
+.cm-tooltip-autocomplete ul::-webkit-scrollbar { display: none; }
 .cm-tooltip-autocomplete ul li {
-  padding: 7px 12px !important;
-  color: rgba(255, 255, 255, .72);
+  padding: 0 10px !important;
+  line-height: 28px !important;
+  color: #14171d;
 }
 .cm-tooltip-autocomplete ul li[aria-selected] {
-  background: rgba(var(--accent-rgb), .14) !important;
-  color: var(--ink) !important;
+  background: #14171d !important;
+  color: #f2f3f5 !important;
 }
 .cm-tooltip-autocomplete .cm-completionDetail {
   margin-left: 12px;
   font-style: normal;
-  font-size: 12px;
-  color: var(--dim);
+  color: #4a4f59;
 }
-.cm-completionMatchedText { text-decoration: none !important; color: var(--accent); }
+.cm-tooltip-autocomplete ul li[aria-selected] .cm-completionDetail { color: #c9ccd2; }
+.cm-completionMatchedText { text-decoration: none !important; text-shadow: 1px 0 0 currentColor; }
+@media (pointer: coarse) { .cm-tooltip-autocomplete ul li { line-height: 36px !important; } }
 .notes-editor-bar strong {
   font-family: var(--display);
   font-style: normal;
@@ -1317,8 +1325,6 @@ label.panel-export {
     --panel-pad-b: calc(18px + env(safe-area-inset-bottom));
     padding: 20px var(--panel-pad-x) var(--panel-pad-b);
     border-left: 0;
-    border-top: 1px solid var(--line);
-    border-radius: 18px 18px 0 0;
     transform: translateY(103%);
   }
   .settings-panel[aria-hidden="false"] { transform: translateY(0); }
@@ -1332,17 +1338,6 @@ label.panel-export {
 
   .panel-heading { position: relative; padding-bottom: 12px; }
   .panel-heading.dex-sub::before { content: none; }
-  .panel-heading::before {
-    content: "";
-    width: 42px;
-    height: 4px;
-    position: absolute;
-    top: -10px;
-    left: 50%;
-    transform: translateX(-50%);
-    border-radius: 99px;
-    background: rgba(255, 255, 255, .16);
-  }
 }
 
 @media (max-width: 720px) {
@@ -1427,7 +1422,9 @@ label.panel-export {
   border-radius: 0;
 }
 .signal i { border-radius: 0; width: 4px; height: 4px; }
-.signal.live i { background: var(--amber); box-shadow: 0 0 6px rgba(232, 180, 100, .55); }
+.signal.live i { background: var(--amber); box-shadow: none; }
+/* the ledger in one line, for screens whose desk ledger is put away */
+.tally { display: none; }
 
 .tonight-cta {
   font: 400 12px/1 var(--pixel);
@@ -1474,7 +1471,6 @@ label.panel-export {
   display: block;
   height: 100%;
   background: var(--amber);
-  box-shadow: 0 0 6px rgba(232, 180, 100, .45);
 }
 .id-fields .lv-bar { margin-top: 3px; }
 .depot-balance b {
@@ -1483,9 +1479,11 @@ label.panel-export {
 }
 .depot-balance span {
   font: 400 12px/1 var(--pixel);
-  letter-spacing: 2px;
+  letter-spacing: 1px;
   color: var(--v5);
 }
+.depot-balance span:lang(zh), .depot-orders span:lang(zh) { letter-spacing: 0; }
+.settings-sec:lang(zh) { letter-spacing: 1px; }
 
 /* shelves: squares that scale by the square root, not the scroll.
    Each tile is goods + name + price; the sentence lives at the counter. */
@@ -2062,11 +2060,22 @@ label.panel-export {
 .notes-backlinks button:hover { color: var(--v6); border-color: var(--v4); }
 
 /* letters: a paper in the dark */
+.letter-row {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  background: rgba(255, 255, 255, .02);
+  text-align: left;
+  cursor: pointer;
+}
 .letter-row.unread strong::before {
-  content: "●";
-  margin-right: 6px;
-  color: var(--amber);
-  font-size: 12px;
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 8px;
+  background: var(--amber);
   vertical-align: 2px;
 }
 .letter-veil {
@@ -2083,14 +2092,18 @@ label.panel-export {
   width: calc(100vw - 48px);
   max-height: 72vh;
   overflow-y: auto;
-  padding: 26px 28px 18px;
-  border: 1px solid var(--v4);
-  background: rgba(13, 15, 19, .98);
+  padding: 24px 28px 20px;
+  /* the same paper as the notebook's, out of the same envelope as the first */
+  background: #f2f3f5;
+  box-shadow:
+    inset 0 -4px 0 #c9ccd2, inset -4px 0 0 #dcdee2,
+    0 -2px 0 #06070a, 0 2px 0 #06070a, 2px 0 0 #06070a, -2px 0 0 #06070a;
 }
 .letter-paper pre {
   white-space: pre-wrap;
-  font: 400 12px/2 var(--mono);
-  color: var(--v6);
+  font: 400 12px/24px var(--mono);
+  color: #14171d;
+  background: repeating-linear-gradient(transparent 0 23px, #dcdee2 23px 24px);
 }
 .letter-actions {
   display: flex;
@@ -2107,7 +2120,7 @@ label.panel-export {
   color: var(--v6);
   cursor: pointer;
 }
-.letter-actions button:first-child { border-color: var(--amber); color: var(--amber); }
+.letter-actions button:first-child { border: 2px solid #06070a; color: #06070a; }
 
 /* a small amber pulse on the registry button when a letter waits */
 .unread-dot {
@@ -2116,9 +2129,7 @@ label.panel-export {
   right: 6px;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
   background: var(--amber);
-  box-shadow: 0 0 6px rgba(224, 168, 79, .8);
 }
 
 
@@ -2141,17 +2152,18 @@ label.panel-export {
   width: min(340px, calc(100vw - 48px));
   padding: 30px 30px 26px;
   /* the letter itself: paper out of the envelope, not another night panel */
-  border: 2px solid var(--p0, #06070a);
-  box-shadow: inset 0 0 0 1px rgba(6, 7, 10, .18), 10px 12px 0 rgba(0, 0, 0, .55);
+  box-shadow:
+    inset 0 -4px 0 #aaaeb6, inset -4px 0 0 #b9bcc4,
+    0 -2px 0 #06070a, 0 2px 0 #06070a, 2px 0 0 #06070a, -2px 0 0 #06070a;
   background: var(--p6, #c9ccd2);
   text-align: center;
 }
 .welcome-card { animation: letter-unfold .55s cubic-bezier(.22, .8, .3, 1) both; }
 /* it grows out of the sheet that just left the envelope; the overhang at
-   the end is its shadow */
+   the end is its edge */
 @keyframes letter-unfold {
   from { clip-path: inset(24% 25% 44% 25%); }
-  to { clip-path: inset(0 -14px -16px 0); }
+  to { clip-path: inset(-2px); }
 }
 @media (prefers-reduced-motion: reduce) { .welcome-card { animation: none; } }
 .welcome-card .depot-thumb { position: static; transform: none; margin: 0 auto 18px; display: block; }
@@ -2665,6 +2677,9 @@ label.panel-export {
 }
 .dex-grid .dex-caption { grid-column: 1 / -1; padding: 4px 4px 10px; }
 .dex-ask {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
   font: 400 12px/1.5 var(--mono);
   color: var(--dim);
   letter-spacing: 0;
@@ -3422,15 +3437,15 @@ label.panel-export {
   max-height: 78%;
   display: flex;
   flex-direction: column;
-  overflow: auto;
+  overflow: hidden;
   background: rgba(13, 15, 19, .97);
   border: 2px solid var(--p0);
   box-shadow: inset 0 0 0 1px rgba(238, 240, 244, .08), 8px 10px 0 rgba(0, 0, 0, .5);
-  padding: 0 0 10px;
 }
+/* the days scroll; the heading and the way out stay */
+.archive-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 10px; }
 .archive-head {
-  position: sticky;
-  top: 0;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3471,9 +3486,9 @@ label.panel-export {
 .archive-stand .archive-month button {
   text-align: left;
   padding: 8px 10px;
-  border: 1px solid rgba(255, 255, 255, .12);
+  border: 1px solid var(--line);
   border-radius: 0;
-  background: rgba(23, 26, 32, .8);
+  background: rgba(255, 255, 255, .02);
   color: rgba(255, 255, 255, .8);
   font-size: 12px;
   cursor: pointer;
@@ -3613,13 +3628,13 @@ label.panel-export {
   padding: 8px 16px;
   border: 1px solid rgba(224, 168, 79, .55);
   border-radius: 0;
-  background: rgba(13, 15, 19, .85);
+  background: #0d0f13;
   color: var(--amber, #e0a84f);
   font: 400 12px/1 var(--ui);
   letter-spacing: 1px;
   cursor: pointer;
 }
-.demo-exit:hover { background: rgba(224, 168, 79, .15); }
+.demo-exit:hover { background: #171a20; }
 
 /* setup steps carry the app's first hyperlinks */
 .notes-steps a { color: var(--amber, #e0a84f); text-decoration: none; border-bottom: 1px solid rgba(224,168,79,.4); }
@@ -3668,13 +3683,10 @@ label.panel-export {
     bottom: 0;
     margin: 0;
     width: 100%;
-    max-height: min(70dvh, 560px);
+    /* as tall as the depot and the registry */
+    max-height: min(72dvh, 560px);
     border: 0;
-    border-top: 1px solid var(--line);
-    border-radius: 18px 18px 0 0;
-    background: linear-gradient(165deg, rgba(13, 15, 19, .95), rgba(6, 7, 10, .97));
-    box-shadow: -30px 0 80px rgba(0, 0, 0, .4);
-    padding: 20px 22px calc(18px + env(safe-area-inset-bottom, 0px));
+    padding: 20px 22px 0;
     animation: sheet-rise .32s cubic-bezier(.2, .8, .3, 1);
   }
   .archive-stand .archive-head {
@@ -3683,17 +3695,8 @@ label.panel-export {
     border-bottom: 1px solid var(--line);
     padding: 0 0 14px;
   }
-  .archive-stand .archive-head::before {
-    content: "";
-    width: 42px;
-    height: 4px;
-    position: absolute;
-    top: -10px;
-    left: 50%;
-    transform: translateX(-50%);
-    border-radius: 99px;
-    background: rgba(255, 255, 255, .16);
-  }
+  .archive-scroll { margin: 0 -22px; padding: 8px 22px calc(18px + env(safe-area-inset-bottom, 0px)); }
+  .archive-stand .archive-month { padding: 10px 0 6px; }
   .archive-stand .archive-head strong {
     font: 400 12px/1 var(--mono, monospace);
     letter-spacing: 2px;
@@ -4332,3 +4335,86 @@ label.panel-export {
   animation: page-tip-in .16s steps(2);
 }
 @keyframes page-tip-in { from { opacity: 0; transform: translateY(4px); } }
+
+/* ============================================================
+   One set of edges: sheets, slips and close marks cut from the same
+   2px dots as the notebook. Kept below the rules it finishes.
+   ============================================================ */
+.panel-heading > button,
+.archive-stand .archive-close,
+.search-box button,
+.move-banner button,
+.pick-chip button:last-child {
+  position: relative;
+  flex: none;
+  font-size: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 7' shape-rendering='crispEdges'%3E%3Cpath fill='%23c9ccd2' d='M0 0h2v1H0zM5 0h2v1H5zM1 1h2v1H1zM4 1h2v1H4zM2 2h3v1H2zM3 3h1v1H3zM2 4h3v1H2zM1 5h2v1H1zM4 5h2v1H4zM0 6h2v1H0zM5 6h2v1H5z'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+}
+.archive-stand .archive-close { inset: auto; }
+.panel-heading > button:hover,
+.archive-stand .archive-close:hover,
+.search-box button:hover { border-color: var(--v4); }
+.search-box button { background-color: var(--v1); }
+
+.sheet-veil { display: none; }
+
+@media (max-width: 900px) {
+  .sheet-veil { display: block; position: fixed; inset: 0; z-index: 19; touch-action: none; }
+  /* the archive stands right after its own, in the same layer */
+  .notes-panel .sheet-veil { z-index: auto; }
+  .settings-panel,
+  .archive-stand {
+    --rim: var(--v4);
+    border-radius: 0;
+    backdrop-filter: none;
+    clip-path: polygon(
+      0 8px, 4px 8px, 4px 4px, 8px 4px, 8px 0,
+      calc(100% - 8px) 0, calc(100% - 8px) 4px, calc(100% - 4px) 4px, calc(100% - 4px) 8px, 100% 8px,
+      100% 100%, 0 100%
+    );
+    /* the rim: the long edge, then the two steps at either end */
+    background:
+      linear-gradient(var(--rim) 0 0) 8px 0 / calc(100% - 16px) 2px no-repeat,
+      linear-gradient(var(--rim) 0 0) 8px 0 / 2px 6px no-repeat,
+      linear-gradient(var(--rim) 0 0) 4px 4px / 6px 2px no-repeat,
+      linear-gradient(var(--rim) 0 0) 4px 4px / 2px 6px no-repeat,
+      linear-gradient(var(--rim) 0 0) 0 8px / 6px 2px no-repeat,
+      linear-gradient(var(--rim) 0 0) right 8px top 0 / 2px 6px no-repeat,
+      linear-gradient(var(--rim) 0 0) right 4px top 4px / 6px 2px no-repeat,
+      linear-gradient(var(--rim) 0 0) right 4px top 4px / 2px 6px no-repeat,
+      linear-gradient(var(--rim) 0 0) right 0 top 8px / 6px 2px no-repeat,
+      linear-gradient(165deg, #0d0f13, #07080b);
+  }
+  /* the pull bar: three dots of a grip, and it does pull */
+  .panel-heading:not(.dex-sub),
+  .archive-head { touch-action: none; }
+  .panel-heading:not(.dex-sub)::before,
+  .archive-stand .archive-head::before {
+    content: "";
+    position: absolute;
+    inset: -20px 0 auto;
+    height: 20px;
+    /* the whole strip above the title takes the finger, not just the dots */
+    background: repeating-linear-gradient(90deg, var(--v4) 0 4px, transparent 4px 8px) 50% 8px / 28px 4px no-repeat;
+  }
+  .panel-heading > button::after,
+  .archive-stand .archive-close::after { content: ""; position: absolute; inset: -8px; }
+  /* a field at the foot of a sheet rises with it, over the keys */
+  .kb-open .settings-panel[aria-hidden="false"]:not(.mirror-panel) {
+    bottom: calc(100% - var(--vvt, 0px) - var(--vvh, 100%));
+    max-height: calc(var(--vvh, 100dvh) - var(--safe-top) - 12px);
+  }
+}
+
+@media (max-width: 720px) {
+  /* one line, arrow and all, on the narrowest phone in either language */
+  .demo-exit { white-space: nowrap; letter-spacing: 0; }
+  .tally { display: block; font-family: var(--hud); }
+  /* the search field stands on the same margins as the corner above it */
+  .search-veil { left: 18px; right: 18px; transform: none; }
+  .search-box { gap: 5px; }
+  .search-veil input { flex: 1; width: auto; min-width: 0; height: 44px; padding: 0 14px; }
+  .search-box button { width: 44px; height: 44px; }
+  .search-results { max-height: min(46vh, calc(var(--vvh, 100dvh) - var(--safe-top) - 160px)); }
+}
+.search-veil input:focus-visible { outline: none; box-shadow: none; border-color: var(--v5); }

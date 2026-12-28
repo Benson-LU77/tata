@@ -41,8 +41,9 @@ import { fill, hintFor } from "./lib/game/registry";
 import { PET_ACTIONS, QUEST_LINES } from "./lib/game/bonds-lines";
 import { repliesFor, closerFor, type ReplyDef } from "./lib/game/replies";
 import { nativeAvailable } from "./lib/bridge/native";
+import { useSheetPull } from "./lib/sheet";
 import { allShadows } from "./lib/bridge/shadow";
-import { ARCHIVE_PX, BAG_PX, DIAL_PX, MIRROR_PX, MORE_PX, PLATE_CORE_PX, PLATE_PX, ROLL_PX, SHOP_PX, STAR_PAL, STAR_PX } from "./lib/game/star";
+import { ARCHIVE_PX, BAG_PX, DIAL_PX, GEAR_PX, MIRROR_PX, MORE_PX, PLATE_CORE_PX, PLATE_PX, ROLL_PX, SHOP_PX, STAR_PAL, STAR_PX } from "./lib/game/star";
 import { mailFrameAt, mailFrames } from "./lib/game/letter";
 import { iconOf, PAGE_TO_BUILDING } from "./lib/game/icons";
 import { AMBER_PAL, PixelIcon } from "./components/pixel-icon";
@@ -1704,6 +1705,8 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compassOpen]);
 
+  useSheetPull();
+
   /* summoned compass: any outside tap or six idle seconds puts it away */
   useEffect(() => {
     if (!compassOpen) return;
@@ -2588,20 +2591,27 @@ export default function Home() {
               {t("hud.nights")}
             </span>
           )}
-          <button
-            type="button"
-            className={"signal" + (synced === "live" ? " live" : "")}
-            onClick={() => {
-              if (synced !== "live") {
-                openWrite();
-                setRequestSetup(Date.now());
-              }
-            }}
-            title={synced === "live" ? t("signal.title.connected") : t("signal.title.connect")}
-          >
-            <i />
-            {synced === "live" ? t("signal.receiving") : loadConfig() ? t("signal.reconnecting") : t("signal.connect")}
-          </button>
+          {isDemoCity || (nativeAvailable() && synced === "live") ? (
+            // nothing here to be connected to: the line tells what was earned
+            <span className="signal tally">
+              LV {level} · {Math.floor(balance)} W
+            </span>
+          ) : (
+            <button
+              type="button"
+              className={"signal" + (synced === "live" ? " live" : "")}
+              onClick={() => {
+                if (synced !== "live") {
+                  openWrite();
+                  setRequestSetup(Date.now());
+                }
+              }}
+              title={synced === "live" ? t("signal.title.connected") : t("signal.title.connect")}
+            >
+              <i />
+              {synced === "live" ? t("signal.receiving") : loadConfig() ? t("signal.reconnecting") : t("signal.connect")}
+            </button>
+          )}
           </div>
         </div>
         <div className="topbar-actions">
@@ -3039,6 +3049,19 @@ export default function Home() {
         t={t}
       />
 
+      {/* on a phone the city above an open sheet is the way out of it */}
+      {(dexOpen || shopOpen || mirrorOpen || settingsOpen) && (
+        <div
+          className="sheet-veil"
+          aria-hidden="true"
+          onClick={() => {
+            setDexOpen(false);
+            setShopOpen(false);
+            setMirrorOpen(false);
+            setSettingsOpen(false);
+          }}
+        />
+      )}
       <aside
         className="settings-panel dex-panel"
         aria-label={t("registry.title")}
@@ -3086,7 +3109,10 @@ export default function Home() {
           )}
         </div>
         <div className="dex-items">
-          {dex.some((d) => d.n === 0) && <p className="dex-ask">{t("registry.ask")}</p>}
+          <p className="dex-ask">
+            <span>{dex.some((d) => d.n === 0) && t("registry.ask")}</span>
+            <b>{dex.filter((d) => d.n > 0).length}/{dex.length}</b>
+          </p>
           <div className="dex-grid">
             {dex.map((d) => (
               <Fragment key={d.id}>
@@ -3132,40 +3158,38 @@ export default function Home() {
             </div>
             <div className="dex-items">
               <div className="dex-grid">
-                {knownResidents.map((r) => (
-                  <button
-                    key={r.key}
-                    type="button"
-                    className={"dex-tile found lit" + (neighbourPick === r.key ? " picked" : "")}
-                    onClick={() => setNeighbourPick((v) => (v === r.key ? null : r.key))}
-                    aria-label={r.name}
-                  >
-                    {r.kind === "person" ? (
-                      <PixelIcon
-                        rows={(npcSheet[`npc${r.seed % 12}_S_i`] ?? youRows).slice(0, 14)}
-                        dot={2}
-                      />
-                    ) : (
-                      <PixelIcon rows={r.kind === "cat" ? SPRITES.cat_S_i : SPRITES.dog_S_i} dot={2} />
-                    )}
-                  </button>
-                ))}
+                {knownResidents.map((r, i) => {
+                  const twins = knownResidents.slice(0, i).filter((o) => o.name === r.name).length;
+                  const numeral = twins ? ` ${"Ⅱ Ⅲ Ⅳ Ⅴ".split(" ")[Math.min(3, twins - 1)]}` : "";
+                  return (
+                    <Fragment key={r.key}>
+                      <button
+                        type="button"
+                        className={"dex-tile found lit" + (neighbourPick === r.key ? " picked" : "")}
+                        onClick={() => setNeighbourPick((v) => (v === r.key ? null : r.key))}
+                        aria-label={r.name}
+                        aria-expanded={neighbourPick === r.key}
+                      >
+                        {r.kind === "person" ? (
+                          <PixelIcon
+                            rows={(npcSheet[`npc${r.seed % 12}_S_i`] ?? youRows).slice(0, 14)}
+                            dot={2}
+                          />
+                        ) : (
+                          <PixelIcon rows={r.kind === "cat" ? SPRITES.cat_S_i : SPRITES.dog_S_i} dot={2} />
+                        )}
+                      </button>
+                      {neighbourPick === r.key && (
+                        <p className="dex-caption" ref={revealRef}>
+                          <strong>{r.name}{numeral}</strong>
+                          {r.prof ? ` · ${t("prof." + r.prof)}` : ""} — {"\u25a0".repeat(r.tier)}
+                          {"\u25a1".repeat(4 - r.tier)} {tierName(r.tier, lang)}
+                        </p>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </div>
-              {(() => {
-                const i = knownResidents.findIndex((x) => x.key === neighbourPick);
-                if (i < 0) return null;
-                const r = knownResidents[i];
-                const numeral = knownResidents.some((o, j) => o.name === r.name && j < i)
-                  ? ` ${"Ⅱ Ⅲ Ⅳ Ⅴ".split(" ")[Math.min(3, knownResidents.filter((o, j) => o.name === r.name && j < i).length - 1)] ?? "Ⅴ"}`
-                  : "";
-                return (
-                  <p key={r.key} className="dex-caption" ref={revealRef}>
-                    <strong>{r.name}{numeral}</strong>
-                    {r.prof ? ` · ${t("prof." + r.prof)}` : ""} — {"\u25a0".repeat(r.tier)}
-                    {"\u25a1".repeat(4 - r.tier)} {tierName(r.tier, lang)}
-                  </p>
-                );
-              })()}
             </div>
           </>
         )}
@@ -3593,7 +3617,10 @@ export default function Home() {
         inert={!settingsOpen}
       >
         <div className="panel-heading">
-          <span>{t("topbar.settings")}</span>
+          <span className="panel-mark">
+            <PixelIcon rows={GEAR_PX} dot={2} pal={STAR_PAL} />
+            {t("topbar.settings")}
+          </span>
           <button type="button" onClick={() => setSettingsOpen(false)} aria-label={t("common.close")}>
             ×
           </button>

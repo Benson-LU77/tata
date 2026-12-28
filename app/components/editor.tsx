@@ -416,8 +416,13 @@ function tagClick(getOpen: () => ((tag: string) => void) | undefined) {
 
 /** Where a menu may open: what the keyboard and the status bar leave free.
     Measured against the whole page, it would open underneath the keys. */
-function visibleSpace() {
+function visibleSpace(view: EditorView) {
   const root = document.documentElement;
+  // With the keys up the open book has already been laid out in what is left.
+  // Its paper is the better answer: asked at the moment of a keystroke, a
+  // phone on iOS 27 gave a view that reached under its own keyboard.
+  const paper = root.classList.contains("kb-open") && view.dom.closest(".book-page-right")?.getBoundingClientRect();
+  if (paper) return { top: paper.top, left: paper.left, bottom: paper.bottom, right: paper.right };
   const vv = window.visualViewport;
   const top = vv?.offsetTop ?? 0;
   const inset = parseFloat(getComputedStyle(root).getPropertyValue("--safe-top")) || 0;

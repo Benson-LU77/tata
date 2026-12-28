@@ -13,45 +13,117 @@
   }
   :root { color-scheme: dark; }
   * { box-sizing: border-box; margin: 0; }
+  /* the pixel face is only sharp at multiples of 12px */
   body {
     background: #06070a;
     color: #c9ccd2;
-    font-family: "Cubic 11", monospace;
-    line-height: 1.9;
-    display: grid;
-    place-items: center;
-    min-height: 100vh;
-    padding: 24px;
-    image-rendering: pixelated;
+    font: 400 12px/24px "Cubic 11", monospace;
+    padding: 40px 24px 64px;
   }
-  main { max-width: 560px; display: grid; gap: 28px; }
-  h1 { font-size: 20px; color: #e8b464; font-weight: 400; letter-spacing: .08em; }
-  h2 { font-size: 14px; color: #e8b464; font-weight: 400; margin-bottom: 6px; }
-  p { font-size: 13px; }
-  section { border: 1px solid #2a2e36; padding: 18px 20px; }
+  main { max-width: 520px; margin: 0 auto; }
+  h1 { font-size: 24px; line-height: 36px; color: #f2f3f5; font-weight: 400; }
+  .date { color: #8b9099; margin-bottom: 24px; }
+  article + article { margin-top: 64px; }
+  section { border-top: 2px solid #2a2e36; padding: 16px 0 20px; }
+  h2 { font-size: 12px; color: #f2f3f5; font-weight: 400; margin-bottom: 4px; }
+  p + p { margin-top: 8px; }
   a { color: #e8b464; }
-  footer { font-size: 11px; color: #8b9099; }
+  nav { margin-bottom: 32px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Tata 隱私政策 · Privacy Policy</h1>
+  <nav><a href="#zh">中文</a> · <a href="#en">English</a></nav>
 
-  <section>
-    <h2>中文</h2>
-    <p>Tata 不收集任何資料。沒有帳號、沒有伺服器、沒有分析追蹤、沒有廣告。</p>
-    <p>你寫的每一個字都只存在你自己的裝置上:瀏覽器的本機書庫、你選的資料夾、你的 Obsidian 保管庫,或 iOS App 自己的文件夾。字不經過我們——我們根本沒有「經過」的地方。</p>
-    <p>App 不含第三方 SDK,不發出網路請求(除了你自己設定的本機 Obsidian 連線)。</p>
-  </section>
+  <article id="zh">
+    <h1>Tata 隱私政策</h1>
+    <p class="date">最後更新：2026-12-28</p>
+    <section>
+      <h2>寫在前面</h2>
+      <p>Tata 不收集任何資料。沒有帳號，沒有我們的伺服器，沒有廣告，也沒有分析或追蹤。</p>
+    </section>
+    <section>
+      <h2>你寫的字</h2>
+      <p>日記、城市和外觀設定都存在你自己的裝置上。iOS App 存在 App 自己的文件夾裡，打開「檔案」App 就看得到；網頁版存在瀏覽器裡、你選的資料夾，或你自己連接的 Obsidian。</p>
+    </section>
+    <section>
+      <h2>相機和照片</h2>
+      <p>只有打開拍照畫面時才會用到相機。從相簿挑照片時，Tata 只拿得到你挑的那一張。</p>
+      <p>放進日記的照片存在你的裝置上，不會上傳。存的時候會去掉拍攝地點、時間和相機型號。</p>
+    </section>
+    <section>
+      <h2>網路</h2>
+      <p>iOS App 寫日記、蓋城市、放照片都不需要網路，也不會自己連線。只有你點開隱私政策這類連結時，才會打開瀏覽器。</p>
+      <p>如果你在網頁版連接自己的 Obsidian，Tata 只會連到你填的那個位址。</p>
+    </section>
+    <section>
+      <h2>意見回饋</h2>
+      <p>從設定寄意見時，會打開你自己的郵件 App。寄出後，我們會收到你的 email 地址和信裡的內容，只用來回覆你和改進 Tata，不會交給別人。想刪掉那封信，來信說一聲就好。</p>
+    </section>
+    <section>
+      <h2>備份</h2>
+      <p>如果你開了 iCloud 備份，日記和照片會跟著手機一起備份到你自己的 Apple 帳號。那份備份由 Apple 保管，我們看不到。</p>
+    </section>
+    <section>
+      <h2>保留與刪除</h2>
+      <p>我們手上沒有你的日記和照片，所以沒有東西可以保留，也沒辦法替你找回來。</p>
+      <p>想刪掉照片，在那一頁拿掉就會刪掉。想全部刪掉，刪除 App，裡面的日記和照片會一起消失；想留著，先從「檔案」App 複製一份出來。網頁版則是清除瀏覽器裡 tata.page 的資料。</p>
+      <p>相機權限隨時可以在 iPhone 的「設定」裡關掉。</p>
+    </section>
+    <section>
+      <h2>tata.page 網站</h2>
+      <p>網站放在 GitHub Pages 上。打開網頁時，GitHub 可能會為了安全記錄你的 IP 位址，我們看不到這些紀錄。</p>
+    </section>
+    <section>
+      <h2>更新與聯絡</h2>
+      <p>內容有改會更新這一頁和上面的日期。有問題請寫信到 <a href="mailto:hello@tata.page">hello@tata.page</a>。</p>
+    </section>
+  </article>
 
-  <section>
-    <h2>English</h2>
-    <p>Tata collects nothing. No accounts, no servers, no analytics, no ads.</p>
-    <p>Every word you write stays on your own device: the browser's local bookcase, a folder you picked, your Obsidian vault, or the iOS app's own Documents folder. Your words never pass through us — there is no "us" for them to pass through.</p>
-    <p>The app contains no third-party SDKs and makes no network requests (other than the local Obsidian connection you configure yourself).</p>
-  </section>
-
-  <footer>Tata · <a href="https://tata.page">tata.page</a> · <a href="mailto:hello@tata.page">hello@tata.page</a> · 2026</footer>
+  <article id="en" lang="en">
+    <h1>Tata Privacy Policy</h1>
+    <p class="date">Last updated: 2026-12-28</p>
+    <section>
+      <h2>In short</h2>
+      <p>Tata collects nothing. No accounts, no servers of ours, no ads, no analytics, no tracking.</p>
+    </section>
+    <section>
+      <h2>What you write</h2>
+      <p>Your pages, your city and how you look in it stay on your own device. The iOS app keeps them in its own folder, which you can open in the Files app. The web version keeps them in your browser, in a folder you picked, or in the Obsidian vault you connected.</p>
+    </section>
+    <section>
+      <h2>Camera and photos</h2>
+      <p>The camera is used only while the camera screen is open. When you choose from your library, Tata receives only the picture you chose.</p>
+      <p>Photos on your pages are stored on your device and are never uploaded. Where and when a photo was taken, and on which camera, is removed as it is saved.</p>
+    </section>
+    <section>
+      <h2>Network</h2>
+      <p>In the iOS app, writing, building and adding photos need no connection, and the app makes none by itself. A browser opens only when you tap a link, such as this policy.</p>
+      <p>If you connect your own Obsidian in the web version, Tata talks only to the address you entered.</p>
+    </section>
+    <section>
+      <h2>Feedback</h2>
+      <p>Sending feedback from Settings opens your own mail app. Once you send it, we receive your email address and what you wrote. We use them only to answer you and to improve Tata, and pass them to no one. To have that message deleted, just write to us.</p>
+    </section>
+    <section>
+      <h2>Backups</h2>
+      <p>If iCloud Backup is on, your pages and photos are backed up with your phone to your own Apple account. Apple keeps that backup; we cannot see it.</p>
+    </section>
+    <section>
+      <h2>Keeping and deleting</h2>
+      <p>We do not hold your pages or photos, so there is nothing for us to keep, and nothing we could recover for you.</p>
+      <p>Removing a photo from its page deletes it. Deleting the app deletes every page and photo in it; to keep them, copy them out in the Files app first. For the web version, clear your browser's data for tata.page.</p>
+      <p>Camera access can be turned off at any time in the iPhone's Settings.</p>
+    </section>
+    <section>
+      <h2>The tata.page website</h2>
+      <p>The website is hosted on GitHub Pages. GitHub may log your IP address for security when you open it. We cannot see those logs.</p>
+    </section>
+    <section>
+      <h2>Changes and contact</h2>
+      <p>Any change is made on this page, with a new date above. Questions: <a href="mailto:hello@tata.page">hello@tata.page</a>.</p>
+    </section>
+  </article>
 </main>
 </body>
 </html>

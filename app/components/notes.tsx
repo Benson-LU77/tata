@@ -993,6 +993,8 @@ export function NotesPanel({
       )}
 
       {view === "edit" && notebookSkin && archiveOpen && !bookOpen && (
+        <>
+        <div className="sheet-veil" aria-hidden="true" onClick={handleClose} />
         <div className="archive-stand" role="dialog" aria-label={t("notes.archive")}>
           <div className="archive-head">
             <strong className="panel-mark">
@@ -1008,6 +1010,7 @@ export function NotesPanel({
               ×
             </button>
           </div>
+          <div className="archive-scroll">
           {(() => {
             // shelved by month, newest on top; pages with no date in
             // their name gather on the loose-pages shelf at the bottom
@@ -1052,7 +1055,9 @@ export function NotesPanel({
           <p className="archive-note">
             {t(nativeAvailable() ? "notes.sealed.native" : "notes.sealed")}
           </p>
+          </div>
         </div>
+        </>
       )}
       {view === "edit" && (!notebookSkin || bookOpen) && (
         <div className={"notes-editor size-" + fontSize}>
