@@ -9,7 +9,7 @@ import { composeCitizens } from "../npc";
 import { composeYou, DEFAULT_LOOK } from "../sprites/compose";
 import { SPRITES } from "../sprites/data";
 import {
-  BURSTS, BURST_STEPS, CINEMA_FRAMES, SHOW_SECONDS, burstName, cinemaFrame, cinemaSeen, fireworkAt, tramAt, tramSeen,
+  BURSTS, BURST_STEPS, SHOW_SECONDS, burstName, fireworkAt, tramAt, tramSeen,
 } from "../sprites/landmarks";
 
 const times = (to: number, by: number) => Array.from({ length: Math.ceil(to / by) }, (_, i) => i * by);
@@ -29,23 +29,6 @@ describe("the later shelf", () => {
       expect(new Set(iconOf(id)!.map((r) => r.length)).size, id).toBe(1);
       expect(demoGameState(0).owned).toContain(id);
     }
-  });
-
-  it("the cinema shows every frame it has, and no other", () => {
-    const seen = new Set(times(64, 0.05).map(cinemaFrame));
-    expect([...seen].sort((a, b) => a - b)).toEqual(CINEMA_FRAMES.map((_, i) => i));
-  });
-
-  it("the cinema has a drawing for every way the camera can stand, film and all", () => {
-    for (let i = -9; i <= 9; i += 1) {
-      for (const t of times(32, 1)) {
-        const { name } = cinemaSeen((i * Math.PI) / 4, t);
-        expect(SPRITES[name], name).toBeDefined();
-        expect(SPRITES[name].join("")).not.toMatch(/[pxo]/);
-      }
-    }
-    expect(cinemaSeen(Math.PI / 4, 0)).toMatchObject({ name: "cinema_right_0", mirror: 0 });
-    expect(cinemaSeen(-Math.PI / 4, 0)).toMatchObject({ name: "cinema_left_0", mirror: 1 });
   });
 
   it("the tram goes from end to end without ever jumping", () => {

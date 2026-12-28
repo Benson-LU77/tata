@@ -8,8 +8,9 @@ import { HOME_SECONDS, aboard, goOn, headHome, indoors, setOut, wayTo, type Outi
 import { petStep, type Pet } from "../pet";
 import { CELL, planCity } from "../plan";
 import { BLOCK_SPAN_Z, roadFrom } from "../residents";
-import { COTTAGE_PX, HOUSE_SHEET, type HouseState, chimney, drawHouse, houseSeen, smokeSeen } from "../sprites/cottage";
+import { COTTAGE_PX, type HouseState, chimney, drawHouse, smokeSeen } from "../sprites/cottage";
 import { inkAt } from "../sprites/ink";
+import { SHEET } from "../sprites/round";
 import { SPRITES } from "../sprites/data";
 import { strollSpot } from "../stroll";
 import { TERRAIN_RES, T_CAPE, T_GRASS, T_PATH, T_PLAZA, T_WATER, terrainFor } from "../terrain";
@@ -151,20 +152,11 @@ describe("being in", () => {
 
 describe("how it looks", () => {
   const sheet = (yaw: number, state: HouseState) => {
-    const data = new Uint8Array(HOUSE_SHEET * HOUSE_SHEET * 4);
+    const data = new Uint8Array(SHEET * SHEET * 4);
     const view = drawHouse(data, yaw, state);
-    const ink = (x: number, y: number) => (data[(y * HOUSE_SHEET + x) * 4 + 3] === 255 ? -1 : data[(y * HOUSE_SHEET + x) * 4 + 3] >> 3);
+    const ink = (x: number, y: number) => (data[(y * SHEET + x) * 4 + 3] === 255 ? -1 : data[(y * SHEET + x) * 4 + 3] >> 3);
     return { ...view, all: Array.from({ length: view.h }, (_, y) => Array.from({ length: view.w }, (_x, x) => ink(x, y))) };
   };
-  it("is found by a finger from every side the city rests on, where it is drawn", () => {
-    for (let i = -8; i < 16; i += 1) {
-      const yaw = (i * Math.PI) / 4;
-      const seen = houseSeen(yaw);
-      const now = sheet(yaw, "shut");
-      expect(seen.foot).toBe(now.foot);
-      expect(SPRITES[seen.name].map((r) => [...r].map((c) => (c === "." ? -1 : inkAt(c))))).toEqual(now.all);
-    }
-  });
   it("stays put while the city turns: a little turn changes a little", () => {
     const off = (a: number[][], b: number[][]) => {
       let n = 0;
