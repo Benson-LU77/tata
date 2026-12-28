@@ -1,11 +1,10 @@
 /**
- * The app icon, drawn the way the city draws itself: the amber figure
- * (top hat, the classic) in the foreground, grey towers behind, black
- * sky above. Everything sits on one coarse pixel grid so the icon reads
- * as a single piece of pixel art at every size.
+ * The app icon: the one who writes, in the top hat, and the cat beside them.
+ * The cat is the city's own (cat_S_i), a step lighter so it still reads as a
+ * cat at the size of a notification.
  *
- * Output: ios/.../AppIcon-512@2x.png (1024×1024, opaque — App Store
- * icons must carry no alpha).
+ * One 32×32 drawing, and every size it is written at is a whole multiple of
+ * 32, so no edge is ever blurred. All opaque: App Store icons carry no alpha.
  *
  *   node scripts/make-icon.mjs
  */
@@ -13,120 +12,68 @@
 import { deflateSync } from "node:zlib";
 import { writeFileSync } from "node:fs";
 
-/* ---------- the figure: you_S_i wearing hat.tophat, from parts.ts ---- */
-
-const FIGURE = [
-  ".....oooooooooo.....",
-  "....occcccccccco....",
-  "....occcccccccco....",
-  "....occcccccccco....",
-  "...oooooooooooooo...",
-  "..occcccccccccccco..",
-  "..oooooooooooooooo..",
-  "...offffffffffffo...",
-  "...offffffffffffo...",
-  "...offeeffffeeffo...",
-  "...offeeffffeeffo...",
-  "...offffffffffffo...",
-  "...offffffffffffo...",
-  "....offffffffffo....",
-  "...occcccccccccco...",
-  "..occcccccccccccco..",
-  ".occcccccccccccccco.",
-  "occcccccccccccccccco",
-  "cccccccccccccccccccc",
-];
-
-/* the Mirror's amber reading of the sprite charset */
-const FIGURE_COLORS = {
-  o: "#231a10", // warm-dark outline — night-black would dissolve it
-  c: "#b8894a", // the hat
-  f: "#e0a84f", // the face, plain amber
-  e: "#06070a", // the eyes keep true black
+const COLORS = {
+  ".": "#06070a", // the night, and the dark line round everyone
+  "t": "#2a2e36", // the tower
+  "r": "#4a4f59", // its roof
+  "d": "#6b707b", // a dim star; the cat's shaded side
+  "g": "#8b9099", // a bright star; the cat
+  "l": "#c9ccd2", // a lit window; the cat's ears and cheeks
+  "w": "#fbf5e6", // the cat's eyes; the coat's collar
+  "a": "#e0a84f", // amber: the hat's lit side, the scarf, one window
+  "m": "#c08a45", // the hat
+  "s": "#8a6431", // its shaded side
+  "b": "#4a3418", // the band
+  "h": "#6b4a20", // hair
+  "f": "#f2e3c8", // the face
+  "u": "#dcbd8e", // the brim's shadow
+  "c": "#e6b98a", // cheeks
+  "e": "#1f160b", // eyes
 };
 
-/* ---------- palette for the rest of the night ------------------------ */
+const ICON = [
+  "................................",
+  "................................",
+  "................................",
+  "...g.......................d....",
+  "................................",
+  ".....aaammmmmmmmmms.............",
+  "....aaaammmmmmmmmmss....g.......",
+  "....aaaammmmmmmmmmss............",
+  ".d..aaaammmmmmmmmmss............",
+  "....aaaammmmmmmmmmss............",
+  "....aaaammmmmmmmmmss.....rrrrrrr",
+  "....bbbbbbbbbbbbbbbb.....ttttttt",
+  "....bbbbbbbbbbbbbbbb.....ttttttt",
+  "....aaaaaammmmmmssss.....tttaatt",
+  "...aaaaaammmmmmmmssss....tttaatt",
+  ".aaaammmmmmmmmmmmmmsssss.ttttttt",
+  ".aaammmmmmmmmmmmmmmmssss.ttttttt",
+  "...huuuuuuuuuuuuuuuub....tttlltt",
+  "..hhffffffffffffffffbb...tttlltt",
+  "..hffffffffffffffffffb...tt.....",
+  "..ffffeeffffffffeeff............",
+  "..ffffeeffffffffeef.............",
+  "..ffffeeffffffffeef..lg......gl.",
+  "..ffffeeffffffffeef..lgg....ggg.",
+  "..ffccffffffffffffc..gggggggggg.",
+  "...fccffffffffffffc..gggggggggd.",
+  "......aaaauuuuaaaa...gw.gggg.wg.",
+  "......aaaaauuaaaaa...gw.gggg.wg.",
+  ".....awaaaaaaaaaaws..ggglwwlggd.",
+  "...aaawwwaaaaaawwss..dggl..lggd.",
+  "...aaaswwaaaaaawwsm..dgggllgggd.",
+  "..aaaasswwwaawwwssm..dgglwwlgd..",
+];
 
-const SKY = "#06070a";
-const STAR_DIM = "#4a4f59";
-const STAR_BRIGHT = "#8b9099";
-const TOWER_DARK = "#171a20";
-const TOWER_MID = "#2a2e36";
-const TOWER_LIGHT = "#4a4f59";
-const WINDOW_LIT = "#c9ccd2";
-const GROUND = "#0d0f13";
+const OUT = [
+  ["ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png", 1024],
+  ["public/icons/icon-512.png", 512],
+  ["public/icons/icon-192.png", 192],
+  ["public/favicon.png", 64],
+];
 
-/* ---------- compose on a 40×40 grid ---------------------------------- */
-
-const G = 44;
-const grid = Array.from({ length: G }, () => Array(G).fill(SKY));
-
-/* three dim stars — company, not a constellation */
-for (const [x, y] of [[6, 3], [36, 5], [22, 2], [12, 7]]) grid[y][x] = STAR_DIM;
-
-/* towers — silhouettes behind the figure, feet on the ground row */
-function tower(x0, w, top, tone, windows) {
-  for (let y = top; y < 40; y += 1) {
-    for (let x = x0; x < x0 + w; x += 1) grid[y][x] = tone;
-  }
-  for (const [wx, wy] of windows) grid[top + wy][x0 + wx] = WINDOW_LIT;
-}
-// the bust takes 10/11 of the width — towers peek past the hat
-tower(0, 4, 10, TOWER_LIGHT, [[1, 4], [2, 11], [1, 18], [2, 25]]);
-tower(2, 3, 20, TOWER_DARK, [[1, 5], [1, 13]]);
-tower(40, 4, 8, TOWER_MID, [[1, 3], [2, 12], [1, 20], [2, 27]]);
-/* one window burns amber: somewhere in this city, someone else is
-   writing tonight. Amber belongs to writers only — so does this. */
-grid[8 + 12][40 + 2] = "#e0a84f";
-tower(38, 3, 22, TOWER_DARK, [[1, 6], [1, 14]]);
-
-/* ground — a thin street under everything */
-for (let y = 40; y < G; y += 1) for (let x = 0; x < G; x += 1) grid[y][x] = GROUND;
-
-/* the portrait — 20×19 at ×2 = 40×38: the bust bleeds to the bottom
-   edge and the shoulders run off into both lower corners */
-const SCALE = 2;
-const FX = Math.floor((G - 20 * SCALE) / 2);
-// three cells lower than flush: the coat crops at the frame edge,
-// so the shoulders show a hint of themselves, not a landmass
-const FY = G - 19 * SCALE + 5;
-FIGURE.forEach((row, sy) => {
-  [...row].forEach((ch, sx) => {
-    if (ch === ".") return;
-    const color = FIGURE_COLORS[ch];
-    for (let dy = 0; dy < SCALE; dy += 1) {
-      const gy = FY + sy * SCALE + dy;
-      if (gy >= G) continue; // the crop happens here
-      for (let dx = 0; dx < SCALE; dx += 1) {
-        grid[gy][FX + sx * SCALE + dx] = color;
-      }
-    }
-  });
-});
-
-/* ---------- rasterise to 1024 and write a PNG ------------------------ */
-
-const SIZE = 1024;
-const CELL = SIZE / G; // 25.6 — accumulate in float, floor per pixel
-
-function hex(c) {
-  return [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
-}
-
-const raw = Buffer.alloc(SIZE * (SIZE * 3 + 1));
-for (let y = 0; y < SIZE; y += 1) {
-  const rowStart = y * (SIZE * 3 + 1);
-  raw[rowStart] = 0; // filter: none
-  const gy = Math.min(G - 1, Math.floor(y / CELL));
-  for (let x = 0; x < SIZE; x += 1) {
-    const gx = Math.min(G - 1, Math.floor(x / CELL));
-    const [r, g, b] = hex(grid[gy][gx]);
-    const o = rowStart + 1 + x * 3;
-    raw[o] = r;
-    raw[o + 1] = g;
-    raw[o + 2] = b;
-  }
-}
+/* ---------- writing a PNG by hand ------------------------------------ */
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -147,18 +94,34 @@ function chunk(type, data) {
   return Buffer.concat([len, body, crc]);
 }
 
-const ihdr = Buffer.alloc(13);
-ihdr.writeUInt32BE(SIZE, 0);
-ihdr.writeUInt32BE(SIZE, 4);
-ihdr[8] = 8; // bit depth
-ihdr[9] = 2; // colour type: truecolour, no alpha
-const png = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  chunk("IHDR", ihdr),
-  chunk("IDAT", deflateSync(raw, { level: 9 })),
-  chunk("IEND", Buffer.alloc(0)),
-]);
+const rgb = Object.fromEntries(
+  Object.entries(COLORS).map(([ch, c]) => [ch, [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))]),
+);
 
-const out = "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png";
-writeFileSync(out, png);
-console.log(`icon written: ${out} (${png.length} bytes)`);
+function pngAt(size) {
+  const cell = size / ICON.length;
+  if (!Number.isInteger(cell)) throw new Error(`${size} is not a multiple of ${ICON.length}`);
+  const stride = size * 3 + 1; // each row opens with its filter byte: none
+  const raw = Buffer.alloc(size * stride);
+  for (let y = 0; y < size; y += 1) {
+    const row = ICON[Math.floor(y / cell)];
+    for (let x = 0; x < size; x += 1) raw.set(rgb[row[Math.floor(x / cell)]], y * stride + 1 + x * 3);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // colour type: truecolour, no alpha
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw, { level: 9 })),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+for (const [path, size] of OUT) {
+  const png = pngAt(size);
+  writeFileSync(path, png);
+  console.log(`${size}  ${path} (${png.length} bytes)`);
+}
