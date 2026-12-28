@@ -29,8 +29,13 @@ export function grainFor(dh: number, dpr: number, view: number): number {
   return Math.min(baseGrain(dh), Math.max(finest, Math.floor(trueSize + 0.65)));
 }
 
-/** the scale a resting sprite is drawn at, given its true one: what
- *  SPRITE_VERT does, for the tests */
-export function spriteScale(kf: number): number {
-  return kf < HALVE_BELOW ? 1 / Math.floor(1 / Math.max(kf, 0.05) + 0.5) : Math.max(1, Math.floor(kf + 0.5));
+/** the scale a sprite is drawn at, given its true one: what SPRITE_VERT does.
+ *  Held to whole steps only while the camera rests */
+export function spriteScale(kf: number, resting = true): number {
+  return kf < HALVE_BELOW ? 1 / Math.floor(1 / Math.max(kf, 0.05) + 0.5) : Math.max(1, resting ? Math.floor(kf + 0.5) : kf);
 }
+
+/** how high a place on a drawing is shown, when the drawing is `r` times the
+ *  size the city would have it: it grows from its last row, `foot` below the
+ *  ground line, and that row stays where it is */
+export const shownUp = (up: number, foot: number, r: number) => (foot + up) * r - foot;

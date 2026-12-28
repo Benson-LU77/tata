@@ -5,6 +5,7 @@
  */
 
 import type { Perch } from "./landmarks";
+import { inkOf, put, text } from "./toys";
 
 /** world units to a drawn pixel; TEXEL, which lives where these are gathered */
 const PX = 1 / 15;
@@ -95,114 +96,141 @@ export function trimmed(rows: string[], ground: number): { rows: string[]; foot:
 /* ---------- the merry-go-round ---------- */
 
 const HORSE_SIDE = framed([
-  "..........7...",
-  ".........477..",
-  "........47777.",
-  "........477077",
-  ".......4777.66",
-  "6..777237777..",
-  "7677773336777.",
-  "7.77777277777.",
-  "6.6777777776..",
-  "..67.....67...",
-  ".67......6.7..",
-  ".4.......4..4.",
+  "..............7.....",
+  ".............477....",
+  "............47777...",
+  "............4777777.",
+  "............47770777",
+  "...........47777.677",
+  "...........4777..66.",
+  "6..........4777.....",
+  "77.777733377777.....",
+  "7767777333777777....",
+  "7.77777222777777....",
+  "7.77777777777776....",
+  "6.6777777777776.....",
+  "..677.666..6777.....",
+  "..67..67....6.67....",
+  "..6...6......6.7....",
+  "..4...4......4..4...",
 ]);
 const HORSE_SLANT = framed([
-  ".......7..",
-  "......477.",
-  ".....47777",
-  ".....47707",
-  "....477.66",
-  "6777237777",
-  "7777333677",
-  "7777727776",
-  ".67777776.",
-  ".67....67.",
-  ".6.....6.7",
-  ".4.....4.4",
+  "...........7....",
+  "..........47....",
+  "..........777...",
+  "..........77777.",
+  "..........770777",
+  ".........477.677",
+  ".........477.66.",
+  "6........477....",
+  "77.777337777....",
+  "776777337777....",
+  "7.7777227777....",
+  "7.7777777777....",
+  "6.6777777776....",
+  "..67.666.677....",
+  "..67.67....6....",
+  "..6..6....6.....",
+  "..4..4....4.4...",
 ]);
 const HORSE_FRONT = framed([
-  "..7.7..",
-  "..777..",
-  ".47774.",
-  "..070..",
-  "..777..",
-  "..666..",
-  ".73337.",
-  "7777777",
-  ".77777.",
-  ".67.76.",
-  ".6...6.",
-  ".4...4.",
+  "...7...7...",
+  "...77.77...",
+  "...47774...",
+  "...77777...",
+  "...07770...",
+  "...77777...",
+  "....777....",
+  "....676....",
+  "...77777...",
+  "..7777777..",
+  "..7777777..",
+  "..7777777..",
+  "..6777776..",
+  "..67...76..",
+  "..67...76..",
+  "..6.....6..",
+  "..4.....4..",
 ]);
 const HORSE_BACK = framed([
-  ".......",
-  "..444..",
-  "..474..",
-  "..747..",
-  ".72227.",
-  ".73337.",
-  "7774777",
-  ".77477.",
-  ".66466.",
-  ".67476.",
-  ".6...6.",
-  ".4...4.",
+  "....7.7....",
+  "....747....",
+  "....747....",
+  "....747....",
+  "....747....",
+  "....747....",
+  "...77477...",
+  "..7733377..",
+  "..7333337..",
+  "..7777777..",
+  "..7774777..",
+  "..7774777..",
+  "..6774776..",
+  "..67.4.76..",
+  "..67.4.76..",
+  "..6.....6..",
+  "..4.....4..",
 ]);
 
-const HORSES = 6;
-const RING = 17.5;
-const ROOF = 23;
+/** big enough to sit on, so there are only four */
+const HORSES = 4;
+const RING = 18.5;
+const DISC = 26;
+const ROOF = 25;
+/** how high the tent hangs: clear of a tall hat on the nearest horse */
+const EAVES = 47;
 /** drawings to one horse's worth of turn: after that the next horse is there */
-export const CAROUSEL_STEPS = 12;
+export const CAROUSEL_STEPS = 18;
 /** seconds to a full turn */
 const TURN = 18;
 const DECK = 4;
+/** the row of its sheet that stands on the ground */
+const GROUND = 86;
 
 /** how far round it is */
 export const carouselTurn = (t: number) => ((t / TURN) % 1) * 2 * Math.PI;
-/** each horse goes up and down on its own beat */
-const bob = (angle: number, horse: number) => Math.round(1.5 + 1.5 * Math.sin(angle * 3 + horse * Math.PI));
+/** up and down, once from each horse's place to the next */
+const bob = (angle: number) => Math.round(1.5 + 1.5 * Math.sin(angle * HORSES));
+/** which of the eight drawings: 0 going right on the near side, 2 away from
+ *  us, 4 left on the far side, 6 towards us */
+const heading = (angle: number) => ((Math.round(angle / (Math.PI / 4)) % 8) + 8) % 8;
 
 type Drawn = { rows: string[]; foot: number };
 function carousel(step: number): { base: Drawn; roof: Drawn } {
   const turn = (step / CAROUSEL_STEPS) * ((2 * Math.PI) / HORSES);
   const wedge = (angle: number, n: number) => Math.floor((((angle - turn) / (2 * Math.PI) + 2) % 1) * n);
-  const s = new Sheet(60, 90, 68);
+  const s = new Sheet(72, 110, GROUND);
   // the deck, boards running out from the middle, lights round its edge
-  s.turn([[24, 0], [24, DECK], [0, DECK]], (a, z, r, side) => {
-    if (z >= DECK - 0.01) return r > 22.6 ? "6" : wedge(a, 36) % 3 === 0 ? "8" : "5";
+  s.turn([[DISC, 0], [DISC, DECK], [0, DECK]], (a, z, r, side) => {
+    if (z >= DECK - 0.01) return r > DISC - 1.4 ? "6" : wedge(a, 36) % 3 === 0 ? "8" : "5";
     if (z < 1) return "3";
     return z < 2.6 && z > 1.2 && wedge(a, 24) % 2 === step % 2 ? "7" : side > 0.5 ? "4" : "8";
   });
   // the drum in the middle: mirrors between dark ribs
-  s.turn([[6, DECK], [6, 36]], (a, z, _r, side) => {
+  s.turn([[6, DECK], [6, EAVES + 1]], (a, z, _r, side) => {
     const k = wedge(a, 48) % 8;
     if (k === 0) return "3";
-    if (z < 7 || z > 31) return side > 0.4 ? "4" : "5";
-    return k > 1 && k < 7 && z > 9 && z < 29 ? (Math.floor(z + k) % 9 < 3 ? "7" : side > 0.3 ? "9" : "6") : "4";
+    if (z < 7 || z > EAVES - 4) return side > 0.4 ? "4" : "5";
+    return k > 1 && k < 7 && z > 9 && z < EAVES - 6 ? (Math.floor(z + k) % 9 < 3 ? "7" : side > 0.3 ? "9" : "6") : "4";
   });
   for (let i = 0; i < HORSES; i += 1) {
     const a = turn + (i / HORSES) * 2 * Math.PI;
     const x = Math.sin(a) * RING;
     const near = Math.cos(a) * RING;
-    const z = DECK + 2 + bob(a, i);
-    s.rod([x, near - 0.6, DECK], [x, near - 0.6, 36], "6");
+    const z = DECK + 2 + bob(a);
+    s.rod([x, near - 0.6, DECK], [x, near - 0.6, EAVES + 1], "6");
     // going round to the right as we see the near side
-    const eighth = ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8;
     const [art, flip] = (
       [
         [HORSE_SIDE, false], [HORSE_SLANT, false], [HORSE_BACK, false], [HORSE_SLANT, true],
         [HORSE_SIDE, true], [HORSE_SLANT, true], [HORSE_FRONT, false], [HORSE_SLANT, false],
       ] as [string[], boolean][]
-    )[eighth];
+    )[heading(a)];
     s.stamp(art, x, near, z, flip);
   }
   // the roof: a striped tent, a scalloped hem, bulbs along it. A sheet of its
   // own, laid over whoever is riding
-  const EAVES = 35;
-  const top = new Sheet(60, 90, 68);
+  const top = new Sheet(72, 110, GROUND);
   top.turn([[1, EAVES + 19], [6, EAVES + 13], [ROOF, EAVES + 1]], (a, z, r, side) => {
     const w = wedge(a, 12);
     const pale = w % 2 === 0;
@@ -225,26 +253,49 @@ function carousel(step: number): { base: Drawn; roof: Drawn } {
   ["77777.", "776677", "777766", "..7777"].forEach((r, y) => {
     [...r].forEach((ch, x) => top.put(1.5 + x, 1, EAVES + 28.5 - y - (x > 2 ? wave : 0), ch));
   });
-  return { base: trimmed(s.rows(), 68), roof: trimmed(top.rows(), 68) };
+  return { base: trimmed(s.rows(), GROUND), roof: trimmed(top.rows(), GROUND) };
 }
 
 /** where a rider sits: which horse is nearest us now, and where that one has
- *  got to since. Across, towards us, and up, in drawn pixels */
+ *  got to since. Across, towards us, and up to the shoes, in drawn pixels */
 export const nearestHorse = (t: number) =>
   ((Math.round(-carouselTurn(t) / ((2 * Math.PI) / HORSES)) % HORSES) + HORSES) % HORSES;
 export function saddle(t: number, horse: number): { across: number; near: number; up: number; angle: number } {
-  const step = Math.floor(((carouselTurn(t) / (2 * Math.PI)) * HORSES * CAROUSEL_STEPS)) % (HORSES * CAROUSEL_STEPS);
-  const base = (step / CAROUSEL_STEPS) * ((2 * Math.PI) / HORSES);
-  const angle = base + (horse / HORSES) * 2 * Math.PI;
-  // the drawings only know six places; which horse stands in which has moved on
-  const place = (Math.floor(step / CAROUSEL_STEPS) + horse) % HORSES;
-  const within = ((step % CAROUSEL_STEPS) / CAROUSEL_STEPS) * ((2 * Math.PI) / HORSES) + (place / HORSES) * 2 * Math.PI;
+  // from one drawing to the next, like the horse
+  const step = Math.floor((carouselTurn(t) / (2 * Math.PI)) * HORSES * CAROUSEL_STEPS);
+  const angle = ((step / CAROUSEL_STEPS + horse) / HORSES) * 2 * Math.PI;
   return {
     across: Math.sin(angle) * RING,
     near: Math.cos(angle) * RING,
-    up: DECK + 2 + bob(within, place) + 7,
-    angle: ((angle % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI),
+    up: DECK + 2 + bob(angle) + 4,
+    angle: angle % (2 * Math.PI),
   };
+}
+/** you on it, turned the way it goes. Round the far side you are `behind` the
+ *  drawing: the drum, the poles and the near horses pass in front of you */
+export function riderSeen(t: number, horse: number): { name: string; mirror: 0 | 1; behind: boolean } {
+  const h = heading(saddle(t, horse).angle);
+  const far = h > 2 && h < 6;
+  return { name: `hero_horse_${h === 2 ? "N" : h === 6 ? "S" : "E"}`, mirror: far ? 1 : 0, behind: far };
+}
+/** you in the saddle, cut from your own frames: a leg down its side, or one on
+ *  either side, and its head in front of you when it comes this way */
+export function riderPoses(you: Record<string, string[]>): Record<string, string[]> {
+  const side = you.you_E_i;
+  const L = inkOf(side[20]);
+  const S = inkOf(side[22]);
+  const seated = (dir: "E" | "N" | "S", room = 0) =>
+    [...you[`you_${dir}_i`].slice(0, 19), ...Array<string>(4).fill(".".repeat(side[0].length))].map((r) => [...r, ...".".repeat(room)]);
+  // sat back a little, so there is a neck to see
+  const E = seated("E", 4);
+  put(E, [`0${L}${L}0`, `0${L}${L}0`, `0${L}${L}0`, `.0${S}${S}0`, ".0000"], 5, 18);
+  const legs = [`0${L}0.......0${L}0`, `0${L}0.......0${L}0`, `0${S}0.......0${S}0`, "000.......000"];
+  const N = seated("N");
+  put(N, legs, 1, 18);
+  const front = seated("S");
+  put(front, legs, 1, 18);
+  put(front, [".07...70.", ".077.770.", ".0677760.", ".0777770.", ".0077700.", ".0777770.", "..07770..", "..06760.."], 3, 15);
+  return { hero_horse_E: text(E), hero_horse_N: text(N), hero_horse_S: text(front) };
 }
 export const carouselStep = (t: number) =>
   Math.floor((carouselTurn(t) / (2 * Math.PI)) * HORSES * CAROUSEL_STEPS) % CAROUSEL_STEPS;

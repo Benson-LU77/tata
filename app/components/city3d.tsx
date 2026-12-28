@@ -21,7 +21,7 @@ import {
 } from "../lib/city/sprites/landmarks";
 import {
   CAROUSEL_FRAMES, GANTRY_OFF, STEAM_FRAMES, type Seen,
-  carouselSeen, gantrySeen, horseBack, nearestHorse, porthole, rocketAt, rocketSeen, roofSeen, saddle,
+  carouselSeen, gantrySeen, horseBack, nearestHorse, porthole, riderSeen, rocketAt, rocketSeen, roofSeen,
 } from "../lib/city/sprites/turning";
 import {
   type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, letDown, headHome, inked, outingFrames, overhead, setOff, setOut, wayTo, YARD_SECONDS,
@@ -37,7 +37,7 @@ import {
 } from "../lib/city/sprites/aloft";
 import { across, behind, MEET_CLOSE, meetSpot } from "../lib/city/meet";
 import { chaseStep, idleChase } from "../lib/city/chase";
-import { HALVE_BELOW, baseGrain, grainFor } from "../lib/city/grain";
+import { HALVE_BELOW, baseGrain, grainFor, shownUp, spriteScale } from "../lib/city/grain";
 import type { ChaseState } from "../lib/city/chase";
 import { type Closeness, type Pet, petPhase, petStep, toysNear } from "../lib/city/pet";
 import { capeOf, homeGround, isHome, RAIL_STEP, yardAt } from "../lib/city/yard";
@@ -2208,6 +2208,11 @@ export function City3D({
       param.setXYZ(si, (worldH * n) / f.h, mirror, amber);
       si += 1;
     };
+    // drawings keep to whole pixels, so beside the city they are a little too
+    // big or too small: by this much
+    const su = h.spriteMat?.uniforms;
+    const trueSize = su ? su.uPxY.value * TEXEL : 1;
+    const drawn = spriteScale(trueSize, !su || su.uSnap.value > 0.5) / trueSize;
     /** somebody on a drawing that has a place for them: at the right pixel, and
      *  just this side of it (or just behind) */
     const perchAt = (thing: Handles["animSpots"][number], on: Perch, side: 1 | -1, above = 0) => {
@@ -2217,11 +2222,12 @@ export function City3D({
       // the drawing was picked for the angle the camera last rested at, but it
       // faces wherever the camera is now: your place on it goes round too
       const yaw = yawRef.current;
-      const at = turned(on, yaw - camYaw);
+      const foot = thing.seen?.(camYaw, t).foot ?? 0;
+      const at = turned({ x: on.x * drawn, z: on.z * drawn }, yaw - camYaw);
       const ax = Math.sin(yaw);
       const az = Math.cos(yaw);
-      const up = (on.up + above) * TEXEL;
-      const near = ((thing.seen?.(camYaw, t).foot ?? 0) * TEXEL) / s2;
+      const up = shownUp(on.up + above, foot, drawn) * TEXEL;
+      const near = (foot * TEXEL) / s2;
       // slid along the line of sight, which moves nothing in the picture
       const d = c2 * c2 * (near - at.x * ax - at.z * az) + c2 * 0.1 * side - up * s2;
       return {
@@ -2338,10 +2344,8 @@ export function City3D({
         } else if (out.id === "carousel") {
           // whichever horse was at the front when you got there
           const horse = nearestHorse(out.since);
-          const { angle } = saddle(t, horse);
-          const away = Math.sin(angle);
-          const look = away > 0.75 ? "N" : away < -0.75 ? "S" : "E";
-          seat = { name: `you_${look}_i`, on: horseBack(camYaw, t, horse), side: 1, mirror: look === "E" && Math.cos(angle) < 0 ? 1 : 0, over: 17, rows: 15 };
+          const { name, mirror: turnedRound, behind } = riderSeen(t, horse);
+          seat = { name, on: horseBack(camYaw, t, horse), side: behind ? -1 : 1, mirror: turnedRound, over: 24 };
         } else {
           // eyes on the screen: from its corners that is your back, like the rest
           const back = Math.abs(sx) > 0.9 ? "E" : sz > 0 ? "S" : "N";
@@ -2598,7 +2602,7 @@ export function City3D({
         place(
           v.name,
           sp.x + (d?.x ?? 0) + Math.sin(yawRef.current) * near,
-          sp.y + (d?.y ?? 0) + ((v.lift ?? 0) * TEXEL) / Math.cos(ELEVATION),
+          sp.y + (d?.y ?? 0) + ((v.lift ?? 0) * drawn * TEXEL) / Math.cos(ELEVATION),
           sp.z + (d?.z ?? 0) + Math.cos(yawRef.current) * near,
           spriteHeight(v.name), v.mirror, front,
         );

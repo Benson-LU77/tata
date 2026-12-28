@@ -102,11 +102,18 @@ export const STOOL_AT = { across: -4, up: -5 };
 
 /* ---------- the drawings ---------- */
 
-const put = (grid: string[][], rows: string[], x: number, y: number) =>
+/** one drawing laid over another */
+export const put = (grid: string[][], rows: string[], x: number, y: number) =>
   rows.forEach((r, j) => [...r].forEach((c, i) => {
     if (c !== "." && grid[y + j]?.[x + i] !== undefined) grid[y + j][x + i] = c;
   }));
-const text = (grid: string[][]) => grid.map((r) => r.join(""));
+export const text = (grid: string[][]) => grid.map((r) => r.join(""));
+
+/** what a row is mostly drawn in: whatever you have on your legs, or your feet */
+export const inkOf = (row: string) => {
+  const inks = [...row].filter((c) => c !== "." && c !== "0");
+  return [...new Set(inks)].sort((a, b) => inks.filter((c) => c === b).length - inks.filter((c) => c === a).length)[0] ?? "3";
+};
 
 /** the swings with the left seat out at every place it gets to, and the piano
  *  with its stool pulled up: cut from the ones that stand there idle */
@@ -150,13 +157,8 @@ export function toyFrames(idle: Record<string, string[]>): Record<string, string
 export function toyPoses(you: Record<string, string[]>): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   const side = you.you_E_i;
-  // whatever you have on your legs, and on your feet
-  const main = (row: string) => {
-    const inks = [...row].filter((c) => c !== "." && c !== "0");
-    return [...new Set(inks)].sort((a, b) => inks.filter((c) => c === b).length - inks.filter((c) => c === a).length)[0] ?? "3";
-  };
-  const L = main(side[20]);
-  const S = main(side[22]);
+  const L = inkOf(side[20]);
+  const S = inkOf(side[22]);
   const legs = [
     [0, [`0${L}${L}${L}0.`, `0${L}${L}${L}0.`, `0${S}${S}00.`]],
     [3, [`0${L}${L}${L}0.`, `.0${L}${L}${L}0`, `.0${S}${S}${S}0`]],

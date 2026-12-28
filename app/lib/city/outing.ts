@@ -9,7 +9,7 @@ import type { CityPlan } from "./plan";
 import { phaseToGo } from "./overture";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, roadFrom } from "./residents";
 import { fireworksOn, tramAt, tramLine } from "./sprites/landmarks";
-import { FLIGHT, RIDE_SECONDS, TOUCHDOWN, flightFrom } from "./sprites/turning";
+import { FLIGHT, RIDE_SECONDS, TOUCHDOWN, flightFrom, riderPoses } from "./sprites/turning";
 import { BALLOON_DOWN, WHEEL_TURN, wheelBoards } from "./sprites/aloft";
 import { SPRITES } from "./sprites/data";
 import { throughGate } from "./stroll";
@@ -357,7 +357,7 @@ export function outingFrames(you: Record<string, string[]>): Record<string, stri
     // the head comes down between the shoulders by a row
     out[`you_up_${dir}`] = [...rows.slice(0, 11), ...rows.slice(12)];
   }
-  return { ...out, ...toyPoses(you) };
+  return { ...out, ...toyPoses(you), ...riderPoses(you) };
 }
 
 /** does the drawing have anything at this pixel, counted from its top left */

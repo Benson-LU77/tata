@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { grainFor, spriteScale } from "../grain";
+import { grainFor, shownUp, spriteScale } from "../grain";
 import { TEXEL } from "../sprites/data";
 
 /** how much bigger than life a drawn thing stands beside the buildings */
@@ -43,5 +43,21 @@ describe("the grain of the picture", () => {
         last = g;
       }
     }
+  });
+
+  it("keeps whoever is on a drawing where the drawing has a place for them", () => {
+    for (const [dh, dpr] of [...PHONES, [1640, 2], [1800, 2], [900, 1]] as const)
+      for (const view of [28.6, 21.4, 14.3, 10.7])
+        for (const resting of [true, false]) {
+          const kf = (dh / grainFor(dh, dpr, view) / view) * TEXEL;
+          const k = spriteScale(kf, resting);
+          const [foot, up] = [15, 13];
+          // the drawing stands on its last row, `foot` below the ground line,
+          // and from there up it is as big as it is drawn, not as the city is
+          expect(shownUp(up, foot, k / kf) * kf, `${dh} at ${view}`).toBeCloseTo(-foot * kf + (foot + up) * k, 6);
+        }
+    // a zoom under way is not held to whole steps
+    expect(spriteScale(1.4, false)).toBe(1.4);
+    expect(spriteScale(1.4)).toBe(1);
   });
 });
