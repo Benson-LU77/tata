@@ -9,7 +9,7 @@
  */
 
 import { strideOf } from "./residents";
-import { byGate, type Yard } from "./yard";
+import { byGate, levelWith, type Yard } from "./yard";
 
 export type Spot = { x: number; z: number };
 /** just met; used to you; close; family */
@@ -194,7 +194,7 @@ export function petStep(was: Pet | null, w: PetWorld): Pet {
   // you. If you have been in there yourself, the way you came will do
   const here = trailAt(p.trail, p.c);
   const near = w.gate !== null && dist(here, { x: w.gate.x, z: w.gate.z0 }) < 5;
-  const inside = !to && w.gate !== null && dist(was.at, { x: w.gate.x, z: w.gate.z0 }) < 7 && (was.at.x - w.gate.x) * (here.x - w.gate.x) < 0;
+  const inside = !to && w.gate !== null && levelWith(w.gate, was.at) && dist(was.at, { x: w.gate.x, z: w.gate.z0 }) < 7 && (was.at.x - w.gate.x) * (here.x - w.gate.x) < 0;
   if (!to && !inside && behind > 0) p.c = Math.min(D - back, p.c + Math.min(6, 0.4 + behind * 2.6) * w.dt);
   const on = trailAt(p.trail, p.c);
   let want: Spot = { x: 0, z: 0 };

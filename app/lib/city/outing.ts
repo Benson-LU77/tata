@@ -14,11 +14,12 @@ import { BALLOON_DOWN, WHEEL_TURN, wheelBoards } from "./sprites/aloft";
 import { SPRITES } from "./sprites/data";
 import { throughGate } from "./stroll";
 import { HOP } from "./hop";
+import { GOING_IN, goingIn, homeOf } from "./home";
 import { SLIDE_SECONDS, type Toy, toyPoses } from "./sprites/toys";
 
 export type Spot = { x: number; z: number };
 export type OutingId = "cinema" | "tram" | "fireworks" | "carousel" | "rocket" | "aurora"
-  | "ferris" | "balloon" | "observatory" | "bench" | "stroll" | Toy;
+  | "ferris" | "balloon" | "observatory" | "bench" | "stroll" | "house" | Toy;
 export type Outing = {
   id: OutingId;
   /** wait: on the platform; there: sat down, aboard, or looking up */
@@ -54,6 +55,8 @@ export const BENCH_SECONDS = 60;
 export const STARS_SECONDS = 40;
 export const SWING_SECONDS = 30;
 export const PIANO_SECONDS = 35;
+/** at home, before you are off again */
+export const HOME_SECONDS = 60;
 /** where somebody sent you: a while on a street, longer in the cat's yard */
 export const STROLL_SECONDS = 25;
 export const YARD_SECONDS = 60;
@@ -63,7 +66,7 @@ export const BALLOON_SECONDS = BALLOON_DOWN * 2 + 26;
 const STAY: Record<OutingId, number> = {
   cinema: FILM_SECONDS, carousel: RIDE_SECONDS, rocket: FLIGHT, aurora: GAZE_SECONDS, fireworks: Infinity, tram: Infinity,
   ferris: WHEEL_TURN * 2, balloon: BALLOON_SECONDS, observatory: STARS_SECONDS, bench: BENCH_SECONDS,
-  stroll: STROLL_SECONDS, swing: SWING_SECONDS, slide: HOP + SLIDE_SECONDS, piano: PIANO_SECONDS,
+  stroll: STROLL_SECONDS, house: HOME_SECONDS, swing: SWING_SECONDS, slide: HOP + SLIDE_SECONDS, piano: PIANO_SECONDS,
 };
 /** things you look up at from wherever you are */
 export const overhead = (id: OutingId) => id === "fireworks" || id === "aurora";
@@ -87,6 +90,8 @@ export function letDown(o: Outing, t: number): Outing {
  *  nearly time to get out */
 export const balloonDown = (o: Outing | null, t: number) =>
   o?.id === "balloon" && (o.phase === "walk" || o.phase === "wait" || (o.phase === "there" && t >= (o.until ?? Infinity) - BALLOON_DOWN));
+/** in your own house, out of sight */
+export const indoors = (o: Outing | null, t: number) => o?.id === "house" && o.phase === "there" && t - o.since >= GOING_IN;
 /** part of the picture: in a seat, on a horse, at a window */
 export const aboard = (o: Outing) => o.phase === "there" && !overhead(o.id) && o.id !== "stroll";
 
@@ -330,6 +335,13 @@ export function goOn(
     const where = tramAt(t);
     const n = { ...o, at: footOf(plan, where, o.side) };
     return still(Math.abs(where + o.end) < 1e-6 ? headHome(n, plan, things, home, t) : n);
+  }
+  const house = o.id === "house" ? homeOf(plan.blocks) : null;
+  if (house && t <= (o.until ?? Infinity)) {
+    // up the step and in at the door
+    const age = t - o.since;
+    const n = { ...o, at: goingIn(house, age), facing: Math.PI };
+    return { outing: n, pose: { ...n.at, y: 0, facing: n.facing, moving: age < GOING_IN, phase: phaseToGo(n.at.z - house.sill.z) }, done: false };
   }
   const over = t > (o.until ?? o.since + STAY[o.id]) || (o.id === "fireworks" && !fireworksOn(t));
   return still(over ? headHome(o, plan, things, home, t) : o);

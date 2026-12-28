@@ -24,7 +24,7 @@ import {
   carouselSeen, gantrySeen, horseBack, nearestHorse, porthole, riderSeen, rocketAt, rocketSeen, roofSeen,
 } from "../lib/city/sprites/turning";
 import {
-  type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, letDown, headHome, inked, outingFrames, overhead, setOff, setOut, wayTo, YARD_SECONDS,
+  type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, indoors, letDown, headHome, inked, outingFrames, overhead, setOff, setOut, wayTo, YARD_SECONDS,
 } from "../lib/city/outing";
 import { type Ground, type Room, cellMap, cellUnder, nearestCell, openCells, tether } from "../lib/city/moving";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
@@ -40,7 +40,9 @@ import { chaseStep, idleChase } from "../lib/city/chase";
 import { HALVE_BELOW, baseGrain, grainFor, shownUp, spriteScale } from "../lib/city/grain";
 import type { ChaseState } from "../lib/city/chase";
 import { type Closeness, type Pet, petPhase, petStep, toysNear } from "../lib/city/pet";
-import { capeOf, homeGround, isHome, RAIL_STEP, yardAt } from "../lib/city/yard";
+import { capeOf, homeGround, isHome, plotOf, RAIL_STEP, yardAt } from "../lib/city/yard";
+import { beforeHouse, homeLawn, homeOf, inDoorway, within } from "../lib/city/home";
+import { type HouseState, chimney, houseSeen, smokeSeen } from "../lib/city/sprites/cottage";
 import { composePet, type PetWear } from "../lib/city/sprites/pet";
 import { PET_KEY } from "../lib/game/cat";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
@@ -766,14 +768,16 @@ float vn(vec2 p) {
 }
 uniform vec4 uCape;     // your cat's land: its middle, which way the sea is (0: none), where its neck begins
 uniform vec2 uCapeSize;
-bool onCape(vec2 p) {
+uniform vec3 uPlot;     // and yours, beside it on the same shore: its middle along that, and its size
+bool onLand(vec2 p, float mid, vec2 size) {
   float o = (p.x - uCape.x) * uCape.z;
-  float dz = p.y - uCape.y;
+  float dz = p.y - mid;
   if (o < 0.0 && (p.x - uCape.w) * uCape.z >= 0.0 && abs(dz) < 2.0) return true;
   float w = 1.0 + 0.03 * sin(dz * 1.9 + 1.0) + 0.03 * sin(o * 2.3);
-  return pow(abs(o / (uCapeSize.x * w)), 3.2) + pow(abs(dz / (uCapeSize.y * w)), 3.2) < 1.0;
+  return pow(abs(o / (size.x * w)), 3.2) + pow(abs(dz / (size.y * w)), 3.2) < 1.0;
 }
-bool byCape(vec2 p) { return uCape.z != 0.0 && abs(p.x - uCape.x) < 4.5 && abs(p.y - uCape.y) < 4.5; }
+bool onCape(vec2 p) { return onLand(p, uCape.y, uCapeSize) || onLand(p, uPlot.x, uPlot.yz); }
+bool byCape(vec2 p) { return uCape.z != 0.0 && abs(p.x - uCape.x) < 4.5 && min(abs(p.y - uCape.y), abs(p.y - uPlot.x)) < 4.5; }
 float idAt(vec2 xz) {
   float id = floor(texture2D(uMap, (xz - uMin) * uInv).r * 255.0 + 0.5);
   if (id > 3.5 && byCape(xz)) {
@@ -1332,6 +1336,8 @@ export function City3D({
   const onKeyRef = useRef(onKey);
   onKeyRef.current = onKey;
   /** getting on and off things: you, and your cat */
+  /** your front door, and whether you are in */
+  const houseRef = useRef<HouseState>("shut");
   const hopRef = useRef<Hop>({ ...grounded });
   const petHopRef = useRef<Hop>({ ...grounded });
   const creatureTapRef = useRef(onCreatureTap);
@@ -2150,6 +2156,7 @@ export function City3D({
     // your cat, after everybody knows where they are
     const youAt = h.creatures.findIndex((c) => c.kind === "you");
     const care = petLookRef.current;
+    const house = h.animSpots.some((s) => s.id === "house") ? homeOf(pl.blocks) : null;
     const nest = ornamentsRef.current.find((o) => o.id === "nest") ?? null;
     const yard = nest && yardAt(nest, pl.blocks);
     const petted = stateRef.current.emote?.key === PET_KEY;
@@ -2169,13 +2176,14 @@ export function City3D({
         abreast: !standing && !encRef.current && !staged,
         held: petted,
         // the first evening, and whenever you look up at something: so does it
-        look: mine ? (overhead(mine.id) ? yp.facing : camYaw + Math.PI) : standing && !yp.moving ? yp.facing : null,
+        look: mine?.id === "house" ? null : mine ? (overhead(mine.id) ? yp.facing : camYaw + Math.PI) : standing && !yp.moving ? yp.facing : null,
         front: standing && !outingRef.current && !setOffRef.current,
-        toys: standing || encRef.current || staged || heldRef.current?.id === "nest" ? [] : toysNear(yp, nest, yard, care),
+        toys: standing || encRef.current || staged || heldRef.current?.id === "nest" || (house && homeLawn(pl.blocks)!.has(yp)) ? [] : toysNear(yp, nest, yard, care),
         gate: care.close === 3 ? yard?.gate ?? null : null,
         cost: (q) => {
           let c = other && Math.hypot(other.x - q.x, other.z - q.z) < 1.3 ? 20 : 0;
           if ([...pl.lots, ...(pl.tonight ? [{ ...pl.tonight, half: 1.2 }] : [])].some((l) => Math.abs(l.x - q.x) < l.half + 0.5 && Math.abs(l.z - q.z) < l.half + 0.5)) c += 50;
+          if (house && within(house, q, 0.3)) c += 50;
           if (things.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 0.9)) c += 6;
           const off = Math.min(...pl.blocks.map((b) => Math.max(b.x - q.x, q.x - b.x - BLOCK_SPAN_X, b.z - q.z, q.z - b.z - BLOCK_SPAN_Z)));
           return c + (off > SHORE ? 20 : 0);
@@ -2183,6 +2191,7 @@ export function City3D({
       });
     }
     petPrevTRef.current = t;
+    houseRef.current = indoors(outingRef.current, t) && !encRef.current ? "home" : house && youAt >= 0 && inDoorway(house, poses[youAt]) ? "open" : "shut";
 
     // pass 2: one pixel-snapped quad per creature (+ umbrella overlays)
     let si = 0;
@@ -2243,6 +2252,11 @@ export function City3D({
     const toCamera = {
       x: Math.sin(yawRef.current) * Math.cos(ELEVATION), y: Math.sin(ELEVATION), z: Math.cos(yawRef.current) * Math.cos(ELEVATION),
     };
+    /** drawn in front of your house, when that is where they are */
+    const clear = <T extends { x: number; y: number; z: number }>(p: T): T => {
+      const k = house ? beforeHouse(house, p, yawRef.current, ELEVATION) : 0;
+      return k > 0 ? { ...p, x: p.x + toCamera.x * k, y: p.y + toCamera.y * k, z: p.z + toCamera.z * k } : p;
+    };
     /** which way across the screen */
     const leftward = (from: Ground, to: Ground) =>
       (to.x - from.x) * Math.cos(camYaw) - (to.z - from.z) * Math.sin(camYaw) < 0 ? 1 : 0;
@@ -2279,7 +2293,7 @@ export function City3D({
       }
       const beat = Math.floor(p.phase / Math.PI) % 2 === 0 ? "a" : "b";
       const out = c.kind === "you" && !enc ? outingRef.current : null;
-      const venue: Handles["animSpots"][number] | undefined = out?.phase !== "there" ? undefined
+      const venue: Handles["animSpots"][number] | undefined = out?.phase !== "there" || out.id === "house" ? undefined
         : out.bench ? { ...out.bench, y: 0, frames: [], pick: () => 0 }
         : h.animSpots.find((s) => s.id === out.id);
       if (c.kind === "you") hopRef.current = hopStep(hopRef.current, Boolean(out && venue && !overhead(out.id)), t);
@@ -2398,6 +2412,8 @@ export function City3D({
           frame = "a";
         }
         hopRef.current.last = { x: p.x, y: p.y, z: p.z };
+        if (houseRef.current === "home") continue; // in there somewhere
+        p = clear(p);
       }
       // wardrobe variety: each resident keeps one of twelve looks for life
       const look2 = c.kind === "person" ? `npc${c.seed % CITIZENS.length}` : c.kind;
@@ -2510,7 +2526,7 @@ export function City3D({
           : cat.moving ? `pet_${dir}_${walkFrame("cat", true, petPhase(cat))}`
           : `pet_${dir}_${flick && dir !== "N" ? "f" : "i"}`;
         const down = hopAt(hop, { x: cat.at.x, y: 0, z: cat.at.z }, t, toCamera);
-        const by = down ?? { x: cat.at.x, y: 0, z: cat.at.z };
+        const by = down ?? clear({ x: cat.at.x, y: 0, z: cat.at.z });
         const shown = down ? `pet_${dir}_a` : name;
         place(shown, by.x, by.y, by.z, tall(shown), at || petted ? 0 : side && Math.sin(rel) < 0 ? 1 : 0, 0);
         hop.last = by;
@@ -2610,6 +2626,8 @@ export function City3D({
       }
       place(sp.frames[fi] ?? sp.frames[0], sp.x + (d?.x ?? 0), sp.y + (d?.y ?? 0), sp.z + (d?.z ?? 0), spriteHeight(sp.frames[0]), 0, front);
     }
+    const mineAt = h.animSpots.find((s) => s.id === "house");
+    if (mineAt) perch(smokeSeen(t, houseRef.current === "home"), mineAt, chimney, 1, 0);
     for (; si < h.spriteMesh.count; si += 1) rect.setXYZW(si, 0, 0, 0, 0);
     h.spriteMesh.instanceMatrix.needsUpdate = true;
     rect.needsUpdate = true;
@@ -3343,6 +3361,7 @@ export function City3D({
           uGoal: { value: new THREE.Vector3() },
           uCape: { value: new THREE.Vector4() },
           uCapeSize: { value: new THREE.Vector2(1, 1) },
+          uPlot: { value: new THREE.Vector3(0, 1, 1) },
         },
         vertexShader: GROUND_VERT,
         fragmentShader: GROUND_FRAG,
@@ -3999,6 +4018,10 @@ export function City3D({
       });
     }
 
+    // your own house, from the first evening: it turns with the city
+    const house = hasPet ? homeOf(plan.blocks) : null;
+    if (house) spots.push({ id: "house", x: house.x, y: 0, z: house.z, frames: ["cottage_1_shut"], pick: () => 0, seen: (yaw) => houseSeen(yaw, houseRef.current) });
+
     // the island itself: a terrain-mapped plane with an organic coastline
     {
       const terr = terrainFor(plan, plots, hasPet);
@@ -4017,6 +4040,8 @@ export function City3D({
       const cape = hasPet ? capeOf(plan.blocks) : null;
       (gm.uniforms.uCape.value as THREE.Vector4).set(cape?.x ?? 0, cape?.z ?? 0, cape?.side ?? 0, cape?.root ?? 0);
       if (cape) (gm.uniforms.uCapeSize.value as THREE.Vector2).set(cape.rx, cape.rz);
+      const plot = hasPet ? plotOf(plan.blocks) : null;
+      if (plot) (gm.uniforms.uPlot.value as THREE.Vector3).set(plot.z, plot.rx, plot.rz);
       gm.uniforms.uWx.value = weather === "rain" ? 1 : weather === "snow" ? 2 : weather === "fog" ? 3 : 0;
       if (h.ground) {
         h.scene.remove(h.ground);
@@ -4589,6 +4614,7 @@ export function City3D({
       : id === "tram" ? { x: spot.x, z: spot.z + near }
       : id === "observatory" ? { x: spot.x - 0.4, z: spot.z + 1.7 }
       : id === "bench" ? { x: spot.x, z: spot.z - 0.7 } // from the pavement
+      : id === "house" ? homeOf(pl.blocks)?.step ?? spot
       : foot ? { x: spot.x + foot.x, z: spot.z + foot.z }
       : { x: spot.x, z: spot.z };
     const things = [...h.trees, ...h.animSpots, ...ornamentsRef.current];

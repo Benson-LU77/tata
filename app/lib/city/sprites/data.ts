@@ -19,6 +19,7 @@ import { LANDMARKS_PX } from "./landmarks";
 import { TURNING_PX } from "./turning";
 import { ALOFT_PX } from "./aloft";
 import { toyFrames } from "./toys";
+import { COTTAGE_PX } from "./cottage";
 
 export const SPRITES: Record<string, string[]> = {
   /* cat · slate coat, tabby stripes, pale bib and socks. Idle is the sit, so
@@ -2652,7 +2653,7 @@ const MOVING_PX: Record<string, string[]> = {
     ".............0000000000.............",
   ],
 };
-for (const [k, v] of Object.entries({ ...MOVING_PX, ...LANDMARKS_PX, ...TURNING_PX, ...ALOFT_PX, ...PET_THINGS_PX })) SPRITES[k] = v;
+for (const [k, v] of Object.entries({ ...MOVING_PX, ...LANDMARKS_PX, ...TURNING_PX, ...ALOFT_PX, ...PET_THINGS_PX, ...COTTAGE_PX })) SPRITES[k] = v;
 
 /**
  * World units one drawn pixel spans. Everything in the cast shares it, so at

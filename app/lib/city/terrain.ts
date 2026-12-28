@@ -12,7 +12,7 @@
 
 import type { CityPlan } from "./plan";
 import { CELL } from "./plan";
-import { capeOf, onCape } from "./yard";
+import { capeOf, onCape, plotOf } from "./yard";
 
 export const TERRAIN_RES = 2; // texels per world unit
 
@@ -91,6 +91,7 @@ export type Plot = { x0: number; z0: number; x1: number; z1: number; doorX: numb
 
 export function terrainFor(plan: CityPlan, plots: Plot[] = [], yard = false): TerrainMap {
   const cape = yard ? capeOf(plan.blocks) : null; // your cat's
+  const plot = yard ? plotOf(plan.blocks) : null; // and yours
   const b = plan.bounds;
   let minX = b.minX;
   let maxX = b.maxX;
@@ -108,9 +109,10 @@ export function terrainFor(plan: CityPlan, plots: Plot[] = [], yard = false): Te
     minZ = Math.min(minZ, p.z0);
     maxZ = Math.max(maxZ, p.z1);
   }
-  if (cape) {
-    minX = Math.min(minX, cape.x - cape.rx);
-    maxX = Math.max(maxX, cape.x + cape.rx);
+  for (const c of [cape, plot]) {
+    if (!c) continue;
+    minX = Math.min(minX, c.x - c.rx);
+    maxX = Math.max(maxX, c.x + c.rx);
   }
   const span = Math.max(maxX - minX, maxZ - minZ);
   const margin = Math.min(20, Math.max(6, span * 0.16));
@@ -160,10 +162,11 @@ export function terrainFor(plan: CityPlan, plots: Plot[] = [], yard = false): Te
       // beyond the shore: night sea, thinning to open space at the rim
       const sea = Math.min(margin, 3.4 * CELL) * (0.55 + 0.75 * vnoise(x + 57, z - 31, 13));
       if (d < coast + sea) data[tz * w + tx] = T_WATER;
-      if (!cape) continue;
-      if (onCape(cape, x, z)) data[tz * w + tx] = T_CAPE;
-      // the sea goes round it, as wide as anywhere else
-      else if (Math.max(Math.abs(x - cape.x) - cape.rx, Math.abs(z - cape.z) - cape.rz) < sea) data[tz * w + tx] = T_WATER;
+      if (!cape || !plot) continue;
+      const past = (c: typeof cape) => Math.max(Math.abs(x - c.x) - c.rx, Math.abs(z - c.z) - c.rz);
+      if (onCape(cape, x, z) || onCape(plot, x, z)) data[tz * w + tx] = T_CAPE;
+      // the sea goes round them, as wide as anywhere else
+      else if (Math.min(past(cape), past(plot)) < sea) data[tz * w + tx] = T_WATER;
     }
   }
 

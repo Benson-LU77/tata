@@ -3,6 +3,7 @@
  * nearest to it. The way there is the same as on any other errand.
  */
 import type { CityPlan } from "./plan";
+import { homeLawn, within } from "./home";
 import { capeOf, nestHome, onCape, yardAt } from "./yard";
 
 type Spot = { x: number; z: number };
@@ -35,13 +36,22 @@ function lawnOf(plan: CityPlan) {
   };
 }
 
-/** in and out of the yard is by its gate. `road` finds the way anywhere else */
+/** in and out of the yard is by its gate, and of your own ground by its neck.
+ *  `road` finds the way anywhere else */
 export function throughGate(plan: CityPlan, from: Spot, to: Spot, road: (from: Spot, to: Spot) => Spot[]): Spot[] {
-  const lawn = lawnOf(plan);
-  const [a, b] = [lawn?.has(from) ?? false, lawn?.has(to) ?? false];
-  if (!lawn || (!a && !b)) return road(from, to);
-  if (a && b) return lawn.clear(from, to) ? [to] : [lawn.inside, to];
-  return a ? [lawn.inside, lawn.outside, ...road(lawn.outside, to)] : [...road(from, lawn.outside), lawn.inside, to];
+  const yard = lawnOf(plan);
+  const lawns = [
+    ...(yard ? [{ ...yard, way: (a: Spot, b: Spot) => (b === yard.inside || a === yard.inside || yard.clear(a, b) ? [b] : [yard.inside, b]) }] : []),
+    ...[homeLawn(plan.blocks)].filter((l) => l !== null),
+  ];
+  const a = lawns.find((l) => l.has(from));
+  const b = lawns.find((l) => l.has(to));
+  if (a && a === b) return a.way(from, to);
+  return [
+    ...(a ? [...a.way(from, a.inside), a.outside] : []),
+    ...road(a?.outside ?? from, b?.outside ?? to),
+    ...(b ? [b.inside, ...b.way(b.inside, to)] : []),
+  ];
 }
 
 /** the clear spot nearest to a touch, or none: that was the open sea */
@@ -67,9 +77,23 @@ export function strollSpot(
     }
     return best && { ...best, yard: true };
   }
+  const mine = yard ? homeLawn(plan.blocks) : null;
+  if (mine?.has(at)) {
+    const { land: plot, home, inside } = mine;
+    let best: Spot | null = null;
+    for (let x = plot.x - plot.rx; x <= plot.x + plot.rx; x += 0.2) {
+      for (let z = plot.z - plot.rz; z <= plot.z + plot.rz; z += 0.2) {
+        const p = { x, z };
+        if ((best && dist(p, at) >= dist(best, at)) || (x - inside.x) * plot.side < -0.05 || within(home, p, 0.6)) continue;
+        if ([[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]].every(([i, j]) => onCape(plot, x + i, z + j))) best = p;
+      }
+    }
+    return best && { ...best, yard: true };
+  }
   const good = (p: Spot) =>
     [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].every(([i, j]) => land({ x: p.x + i, z: p.z + j })) &&
     !(lawn?.has(p) ?? false) &&
+    !(mine?.has(p) ?? false) &&
     !plan.lots.some((l) => Math.max(Math.abs(l.x - p.x), Math.abs(l.z - p.z)) < l.half + 0.4) &&
     !things.some((o) => dist(o, p) < 0.9);
   // a finger in the water means the shore, if there is one at hand

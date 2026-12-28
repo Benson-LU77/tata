@@ -26,6 +26,13 @@ export function capeOf(blocks: Ground[]): Cape | null {
   return { x: edge + 6.15 * side, z: here.z + 17.5, rx: 2.7, rz: 2.8, side, root: edge + 2.55 * side };
 }
 
+/** the next one along the same shore, north of it and a little larger: that
+ *  one is yours (home.ts) */
+export function plotOf(blocks: Ground[]): Cape | null {
+  const c = capeOf(blocks);
+  return c && { ...c, z: c.z - 6.9, rx: 3.2, rz: 3.1 };
+}
+
 /** a rounded square, a little out of true, and the neck that joins it on. The
  *  ground shader works out the same line pixel by pixel: change both */
 export function onCape(c: Cape, x: number, z: number): boolean {
@@ -108,10 +115,14 @@ export function yardAt(nest: Ground, blocks: Ground[]): Yard {
   };
 }
 
+/** level with the fence. Your own ground is north of all this */
+export const levelWith = (gate: Yard["gate"], p: Ground): boolean => gate !== null && p.z > gate.z0 - 2;
+
 /** the first leg of the way from here to there: by the gate, when the fence
  *  line is between them and the straight way would go through it */
 export function byGate(from: Ground, to: Ground, gate: Yard["gate"]): Ground {
   if (!gate || (from.x - gate.x) * (to.x - gate.x) >= 0) return to;
+  if (!levelWith(gate, from) && !levelWith(gate, to)) return to;
   const z = from.z + ((to.z - from.z) * (gate.x - from.x)) / (to.x - from.x);
   const [lo, hi] = [gate.z0 + 0.3, gate.z1 - 0.3]; // clear of the posts
   if (z >= lo && z <= hi) return to;
