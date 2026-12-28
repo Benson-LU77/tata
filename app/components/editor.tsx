@@ -17,7 +17,6 @@ import { tooltips } from "@codemirror/view";
 import type { CompletionContext, Completion } from "@codemirror/autocomplete";
 import { markdown, markdownLanguage, markdownKeymap } from "@codemirror/lang-markdown";
 import { stampRows, stampMenu } from "../lib/city/sprites/stamps";
-import { TOOL_PAL, TOOL_PX } from "../lib/game/icons";
 import { tags } from "@lezer/highlight";
 import { sentenceAt } from "../lib/notes/sentence";
 
@@ -33,8 +32,8 @@ export type EditorApi = {
   sentence: () => string;
   focus: () => void;
   cursorToEnd: () => void;
-  /** open the menu "/" opens, without the "/" */
-  tools: () => void;
+  /** open the tray "/" opens, without the "/" */
+  stamps: () => void;
   /** insert text at the cursor */
   insert: (text: string) => void;
 };
@@ -455,100 +454,53 @@ function visibleSpace(view: EditorView) {
   return { ...paper, top: Math.max(seen.top, paper.top), bottom: Math.min(seen.bottom, paper.bottom) };
 }
 
-/* ---------- slash commands ---------- */
+/* ---------- the tray of stamps, and templates ---------- */
 
-/** which menu a button asked for. The "/" and "::" menus open on what was
+/** the tray was asked for by its button. "/" and "::" open it on what was
  *  typed; asked for by hand there is nothing typed, and nothing left behind
  *  on the page when it is closed again */
-const ask = StateEffect.define<"tools" | "stamps">();
-const askedFor = StateField.define<"tools" | "stamps" | null>({
-  create: () => null,
-  update(was, tr) {
-    for (const e of tr.effects) if (e.is(ask)) return e.value;
-    return tr.docChanged || tr.selection ? null : was;
-  },
+const ask = StateEffect.define<true>();
+const askedFor = StateField.define<boolean>({
+  create: () => false,
+  update: (was, tr) => tr.effects.some((e) => e.is(ask)) || (was && !tr.docChanged && !tr.selection),
 });
-function openMenu(view: EditorView, which: "tools" | "stamps") {
+function openStamps(view: EditorView) {
   view.focus();
-  view.dispatch({ effects: [ask.of(which), EditorView.scrollIntoView(view.state.selection.main.head, { yMargin: 28 })] });
+  view.dispatch({ effects: [ask.of(true), EditorView.scrollIntoView(view.state.selection.main.head, { yMargin: 28 })] });
   startCompletion(view);
 }
 
-/** a line of the menu with the drawing that stands for it */
-type Drawn = Completion & { px?: string[]; pal?: string[] };
+/** an entry of the tray with the drawing that stands for it */
+type Drawn = Completion & { px?: string[] };
 
-const SLASH_DEFS: { label: string; en: string; zh: string; px: string[]; prefix?: string }[] = [
-  { label: "/todo", en: "To-do", zh: "待辦事項", px: TOOL_PX.todo, prefix: "- [ ] " },
-  { label: "/list", en: "List", zh: "項目清單", px: TOOL_PX.list, prefix: "- " },
-  { label: "/numbered", en: "Numbered list", zh: "編號清單", px: TOOL_PX.numbered, prefix: "1. " },
-  { label: "/h2", en: "Heading", zh: "大標題", px: TOOL_PX.heading, prefix: "## " },
-  { label: "/h3", en: "Small heading", zh: "小標題", px: TOOL_PX.small, prefix: "### " },
-  { label: "/stamp", en: "Stamps", zh: "印章", px: TOOL_PX.stamp },
-];
+/** a slash is a key only at the head of a word: 1/2 and and/or are writing */
+const slashBefore = (context: CompletionContext, re: RegExp) => {
+  const match = context.matchBefore(re);
+  const before = match && context.state.doc.sliceString(Math.max(0, match.from - 1), match.from);
+  return match && /^\s?$/.test(before!) ? match : null;
+};
 
-/** the mark goes to the head of the line, wherever on it the menu was opened */
-const markLine =
-  (prefix: string) =>
-  (view: EditorView, _completion: Completion, from: number, to: number) => {
-    const line = view.state.doc.lineAt(from);
-    const old = line.text.match(PREFIX_RE)!;
-    const start = line.from + old[1].length;
-    const end = Math.min(from, line.from + old[0].length);
-    const set = view.state.changes([
-      { from: start, to: end, insert: prefix },
-      { from, to, insert: "" },
-    ]);
-    view.dispatch({ changes: set, selection: { anchor: set.mapPos(to, 1) } });
-  };
-
-function slashSource(
+/** the vault's own Templates folder: a slash and the first letters of a name */
+function templateSource(
   getLang: () => "en" | "zh",
   getTemplates: () => { name: string; content: string }[],
 ) {
   return (context: CompletionContext) => {
-    const match = context.matchBefore(/\/\w*$/);
-    const asked = context.state.field(askedFor) === "tools";
-    if (!match && !asked) return null;
-    if (match) {
-      const before = context.state.doc.sliceString(
-        Math.max(0, match.from - 1),
-        match.from,
-      );
-      if (before !== "" && before !== "\n" && before !== " ") return null;
-    }
-
-    const lang = getLang();
-    // boost keeps the menu in most-used order (CM sorts alphabetically
-    // otherwise) — and makes /todo, not a template, the Enter default
-    const options: Drawn[] = [
-      ...SLASH_DEFS.map(({ label, en, zh, px, prefix }, i) => ({
-        label,
-        displayLabel: lang === "zh" ? zh : en,
-        detail: label,
-        px,
-        pal: TOOL_PAL,
-        boost: 9 - i,
-        apply: prefix
-          ? markLine(prefix)
-          : (view: EditorView, _completion: Completion, from: number, to: number) => {
-              view.dispatch({ changes: { from, to, insert: "" } });
-              window.setTimeout(() => openMenu(view, "stamps"), 30);
-            },
-      })),
-      ...getTemplates().map((tpl) => ({
-        label: `/${tpl.name}`,
-        detail: lang === "zh" ? "自訂模板" : "your template",
-        apply: (view: EditorView, _completion: Completion, from: number, to: number) => {
-          view.dispatch({
-            changes: { from, to, insert: tpl.content },
-            selection: { anchor: from + tpl.content.length },
-          });
-        },
-      })),
-    ];
-    return match
-      ? { from: match.from, options, validFor: /^\/\w*$/ }
-      : { from: context.pos, options, filter: false };
+    const templates = getTemplates();
+    if (!templates.length || context.view?.composing) return null;
+    const match = slashBefore(context, /\/[\p{L}\p{N}_][\p{L}\p{N}_ -]*$/u);
+    if (!match) return null;
+    const options: Completion[] = templates.map((tpl) => ({
+      label: `/${tpl.name}`,
+      detail: getLang() === "zh" ? "自訂模板" : "your template",
+      apply: (view: EditorView, _completion: Completion, from: number, to: number) => {
+        view.dispatch({
+          changes: { from, to, insert: tpl.content },
+          selection: { anchor: from + tpl.content.length },
+        });
+      },
+    }));
+    return { from: match.from, options, validFor: /^\/[\p{L}\p{N}_ -]*$/u };
   };
 }
 
@@ -560,8 +512,8 @@ function stampSource(lang: () => "en" | "zh" | undefined) {
     if (context.view?.composing) return null;
     // fullwidth colons count: a Chinese IME types :: without switching
     const match = context.matchBefore(/[:\uff1a]{2}[\p{L}\p{N}_]*$/u);
-    const asked = context.state.field(askedFor) === "stamps";
-    if (!match && !asked) return null;
+    const typed = match ?? slashBefore(context, /\/$/);
+    if (!typed && !context.state.field(askedFor)) return null;
     // the colons that close a name typed by hand do not open another
     const line = context.state.doc.lineAt(context.pos);
     const name = match && line.text.slice(0, match.from - line.from).match(/::([\p{L}\p{N}_]+)$/u);
@@ -582,7 +534,7 @@ function stampSource(lang: () => "en" | "zh" | undefined) {
     }));
     return match
       ? { from: match.from, options, validFor: /^[:\uff1a]{2}[\p{L}\p{N}_]*$/u }
-      : { from: context.pos, options, filter: false };
+      : { from: typed ? typed.from : context.pos, options, filter: false };
   };
 }
 
@@ -676,15 +628,13 @@ function toggleLines(view: EditorView, kind: "list" | "todo" | "heading") {
   const firstPrefix =
     state.doc.line(fromLine).text.match(PREFIX_RE)?.[2] ?? "";
 
-  let mode: "bullet" | "ordered" | "todo" | "h2" | "h3" | "none";
+  let mode: "bullet" | "ordered" | "todo" | "heading" | "none";
   if (kind === "list") {
     if (firstPrefix === "- ") mode = "ordered";
     else if (/^\d+\. $/.test(firstPrefix)) mode = "none";
     else mode = "bullet";
   } else if (kind === "heading") {
-    if (firstPrefix === "## ") mode = "h3";
-    else if (firstPrefix === "### ") mode = "none";
-    else mode = "h2";
+    mode = /^#+ $/.test(firstPrefix) ? "none" : "heading";
   } else {
     const isTodo = firstPrefix === "- [ ] " || firstPrefix === "- [x] ";
     mode = isTodo ? "none" : "todo";
@@ -705,9 +655,7 @@ function toggleLines(view: EditorView, kind: "list" | "todo" | "heading") {
             ? `${index}. `
             : mode === "todo"
               ? "- [ ] "
-              : mode === "h2"
-                ? "## "
-                : "### ";
+              : "## ";
     index += 1;
     changes.push({
       from: line.from,
@@ -756,7 +704,7 @@ export function MarkdownEditor({
   pages?: string[];
   /** UI language for command descriptions */
   lang?: "en" | "zh";
-  /** vault templates joining the slash menu */
+  /** vault templates, called up by a slash and their name */
   templates?: { name: string; content: string }[];
   /** how large the writing is set; the sheet does the work, the caret has to be told */
   size?: string;
@@ -827,7 +775,7 @@ export function MarkdownEditor({
           stampKeys, // before the menu's own keys, or they are never asked
           autocompletion({
             override: [
-              slashSource(
+              templateSource(
                 () => langRef.current,
                 () => templatesRef.current,
               ),
@@ -840,7 +788,7 @@ export function MarkdownEditor({
             addToOptions: [
               {
                 render: (completion: Drawn) =>
-                  completion.px ? pixels(completion.px, "cm-option-px", completion.pal) : null,
+                  completion.px ? pixels(completion.px, "cm-option-px") : null,
                 position: 10,
               },
             ],
@@ -884,7 +832,7 @@ export function MarkdownEditor({
         view.dispatch({ selection: { anchor: end }, effects: EditorView.scrollIntoView(end, { yMargin: 28 }) });
         view.focus();
       },
-      tools: () => openMenu(view, "tools"),
+      stamps: () => openStamps(view),
       insert: (text: string) => {
         const { from, to } = view.state.selection.main;
         view.dispatch({

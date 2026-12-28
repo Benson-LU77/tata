@@ -41,6 +41,8 @@ import { fill, hintFor } from "./lib/game/registry";
 import { PET_ACTIONS, QUEST_LINES } from "./lib/game/bonds-lines";
 import { repliesFor, closerFor, type ReplyDef } from "./lib/game/replies";
 import { nativeAvailable } from "./lib/bridge/native";
+import { setTextSize, textSizes, useTextSize } from "./lib/notes/text-size";
+import { APP_VERSION } from "./lib/version";
 import { useSheetPull } from "./lib/sheet";
 import { allShadows } from "./lib/bridge/shadow";
 import { ARCHIVE_PX, BAG_PX, DIAL_PX, GEAR_PX, MIRROR_PX, MORE_PX, PLATE_CORE_PX, PLATE_PX, ROLL_PX, SHOP_PX, STAR_PAL, STAR_PX } from "./lib/game/star";
@@ -90,6 +92,8 @@ const ARCH_PINS: Record<string, number> = (() => {
 
 const HUM_KEY = "yeyufm.hum";
 const CHIME_KEY = "yeyufm.chime";
+/** the city hall: where feedback goes */
+const MAILBOX = "hello@tata.page";
 const HOLD_KEY = "tata.holdknown";
 
 export default function Home() {
@@ -130,7 +134,9 @@ export default function Home() {
     el?.scrollIntoView({ block: "nearest" });
   }, []);
   const [fbText, setFbText] = useState("");
-  const [fbNote, setFbNote] = useState<string | null>(null);
+  /* handed to the mail app, and whether a copy really reached the clipboard */
+  const [fbSent, setFbSent] = useState<"mail" | "copied" | null>(null);
+  const textSize = useTextSize();
   // boot from the synchronous cache: the async load still runs and
   // wins, but the first frame already wears your clothes
   const [game, setGame] = useState<GameState>(() => cachedGameState());
@@ -3078,18 +3084,8 @@ export default function Home() {
           </button>
         </div>
         <div className="panel-scroll">
-        <div className="dex-actions">
-          <button
-            type="button"
-            className="dex-mirror"
-            onClick={() => {
-              setDexOpen(false);
-              setMirrorOpen(true);
-            }}
-          >
-            {t("registry.mirror")}
-          </button>
-          {metrics.length > 0 && (
+        {metrics.length > 0 && (
+          <div className="dex-actions">
             <button
               type="button"
               className="dex-mirror"
@@ -3106,8 +3102,8 @@ export default function Home() {
             >
               {t("registry.rings")}
             </button>
-          )}
-        </div>
+          </div>
+        )}
         <div className="dex-items">
           <p className="dex-ask">
             <span>{dex.some((d) => d.n === 0) && t("registry.ask")}</span>
@@ -3687,16 +3683,24 @@ export default function Home() {
               </button>
             </span>
           </label>
-          <button
-            type="button"
-            className="panel-export"
-            onClick={() => {
-              window.location.search = "?demo=year&roam=1";
-            }}
-          >
-            {t("settings.demo.replay")}
-          </button>
           <p className="settings-sec">{t("settings.sec.pages")}</p>
+          <label>
+            <span>{t("settings.size")}</span>
+            <span className="lang-switch">
+              {settingsOpen &&
+                textSizes().map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className={"mirror-opt" + (textSize === s ? " active" : "")}
+                    aria-pressed={textSize === s}
+                    onClick={() => setTextSize(s)}
+                  >
+                    {t(`settings.size.${s}`)}
+                  </button>
+                ))}
+            </span>
+          </label>
           {nativeAvailable() && (
             // the fact, where a person looks for it: every page is a real
             // file on this device, reachable without us
@@ -3725,7 +3729,10 @@ export default function Home() {
             <div className="feedback-box" ref={revealRef}>
               <textarea
                 value={fbText}
-                onChange={(e) => setFbText(e.target.value)}
+                onChange={(e) => {
+                  setFbText(e.target.value);
+                  setFbSent(null);
+                }}
                 rows={4}
                 maxLength={2000}
                 placeholder={t("feedback.placeholder")}
@@ -3737,31 +3744,34 @@ export default function Home() {
                 disabled={!fbText.trim()}
                 onClick={() => {
                   // no server of ours in between: the words ride the
-                  // visitor's own mail, addressed to the city hall.
+                  // visitor's own mail, and are only sent from there.
                   // mailto fails SILENTLY where no mail app is set up, so
-                  // the clipboard always gets a copy and the desk says so.
-                  const text = fbText.trim();
-                  // the receipt prints before the courier leaves — a blocked
-                  // mailto must not also swallow the acknowledgement
-                  setFbNote(t("feedback.handed"));
-                  window.setTimeout(() => setFbNote(null), 7000);
+                  // the address stays in sight and the clipboard gets a
+                  // copy — which is only claimed once it is true.
+                  const text = `${fbText.trim()}\n\n${["Tata", APP_VERSION, nativeAvailable() ? "iOS" : "web"].filter(Boolean).join(" ")}`;
+                  setFbSent("mail");
+                  void navigator.clipboard?.writeText(text).then(
+                    () => setFbSent((was) => was && "copied"),
+                    () => {},
+                  );
                   try {
-                    void navigator.clipboard?.writeText(`${text}\n\n→ hello@tata.page`);
-                  } catch {
-                    /* no clipboard, no ceremony */
-                  }
-                  try {
-                    window.location.href = `mailto:hello@tata.page?subject=${encodeURIComponent(
-                      "Tata",
+                    window.location.href = `mailto:${MAILBOX}?subject=${encodeURIComponent(
+                      t("feedback.subject"),
                     )}&body=${encodeURIComponent(text)}`;
                   } catch {
-                    /* some webviews refuse the scheme — the clipboard copy stands */
+                    /* some webviews refuse the scheme — the address stands */
                   }
                 }}
               >
                 {t("feedback.send")}
               </button>
-              {fbNote && <em className="feedback-note">{fbNote}</em>}
+              <p key={fbSent ?? "to"} className="feedback-note" ref={fbSent ? revealRef : undefined}>
+                {fbSent && <em>{t("feedback.handed")}</em>}
+                {fbSent === "copied" && <span>{t("feedback.copied")}</span>}
+                <span>
+                  {t("feedback.to")} <b>{MAILBOX}</b>
+                </span>
+              </p>
             </div>
           )}
           {/* guideline 5.1.1(i): the policy must be reachable from inside */}
@@ -3773,6 +3783,16 @@ export default function Home() {
           >
             {t("settings.privacy")}
           </a>
+          <button
+            type="button"
+            className="panel-export"
+            onClick={() => {
+              window.location.search = "?demo=year&roam=1";
+            }}
+          >
+            {t("settings.demo.replay")}
+          </button>
+          {APP_VERSION && <p className="settings-where settings-version">Tata {APP_VERSION}</p>}
         </div>
         <div className="panel-shortcuts">
           <span><b>← → ↑ ↓</b> {t("shortcuts.pan")}</span>

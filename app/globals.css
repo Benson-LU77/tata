@@ -814,10 +814,15 @@ a.panel-export { display: grid; place-items: center; text-decoration: none; }
 
 /* the desk answers back after Send */
 .feedback-note {
-  font: 400 12px/1.5 var(--mono);
-  font-style: normal;
-  color: var(--amber);
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  scroll-margin: 16px;
+  font: 400 12px/1.5 var(--ui);
+  color: var(--v5);
 }
+.feedback-note em { font-style: normal; color: var(--amber); }
+.feedback-note b { font-weight: 400; color: var(--v6); user-select: text; -webkit-user-select: text; }
 
 /* feedback: a small desk that unfolds under its row */
 .feedback-box { display: grid; gap: 8px; scroll-margin: 16px; }
@@ -1260,15 +1265,13 @@ label.panel-export {
   line-height: 28px !important;
   color: #14171d;
 }
-/* the drawing that stands for the line, one pixel to a dot like the tools */
+/* a stamp's drawing, over its name */
 .cm-option-px {
   flex: none;
   width: calc(var(--w) * var(--dot, 1px));
   height: calc(var(--h) * var(--dot, 1px));
-  margin-right: 10px;
   image-rendering: pixelated;
 }
-.cm-tooltip-autocomplete ul li[aria-selected] .cm-option-px { filter: invert(1); }
 .cm-tooltip-autocomplete ul li[aria-selected] {
   background: #14171d !important;
   color: #f2f3f5 !important;
@@ -1298,9 +1301,7 @@ label.panel-export {
   padding: 6px 0 4px !important;
   line-height: 12px !important;
 }
-.cm-stamps ul li .cm-option-px { margin: 0; }
 .cm-stamps ul li[aria-selected] { background: #c9ccd2 !important; color: #14171d !important; }
-.cm-stamps ul li[aria-selected] .cm-option-px { filter: none; }
 .cm-stamps .cm-completionLabel { white-space: nowrap; }
 html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); letter-spacing: 0; }
 /* they are laid out six to a row: on the narrowest phone too, where the names allow */
@@ -4346,20 +4347,10 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
   .kb-open .notebook .book-page-left { padding: 8px 16px 0; gap: 6px; }
   .kb-open .notebook .book-page-right { padding: 4px 16px 12px; }
 }
-/* no room for half a hint: what the key opens is said on the line above it,
-   where a blank page has only its blankness to report */
+/* no room for half a hint */
 @media (max-width: 340px) {
-  .notebook .notes-tools { position: relative; }
-  .notebook .notes-tools .tools-hint:not(.past, .slash) { visibility: hidden; }
+  .notebook .notes-tools .tools-hint:not(.past) { visibility: hidden; }
   .notebook .notes-tools .page-gear { margin-left: auto; }
-  .notebook .notes-tools .tools-hint.slash {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 6px);
-    margin: 0 !important;
-  }
-  .notebook .notes-tools .tools-hint.slash::before { content: "/"; margin-right: 6px; }
-  .notebook .book-page-left:has(.tools-hint.slash) .notes-editor-bar em { visibility: hidden; }
 }
 /* the open book has a page to itself for the tools: what they say goes under them */
 @media (min-width: 901px) {
@@ -4367,9 +4358,6 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
   .notebook .notes-tools .page-gear { margin-left: auto; }
   .notebook .notes-tools .tools-hint { order: 1; flex: 1 0 100%; margin: 8px 0 0 2px; }
 }
-/* the name of the key beside it, until the page has its first word */
-.notebook .notes-tools .tools-hint.slash { justify-content: flex-start; cursor: pointer; }
-@media (max-width: 900px) { .notebook .notes-tools .tools-hint.slash:has(+ .page-gear) { margin-left: 6px; } }
 .notebook .notes-tools .tools-hint.past { color: var(--p3); }
 .notebook .notes-tools .tools-hint.nudged { animation: past-nudge .6s steps(1); }
 @keyframes past-nudge {

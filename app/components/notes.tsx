@@ -28,6 +28,7 @@ import { MarkdownEditor } from "./editor";
 import type { EditorApi } from "./editor";
 import { createDocStore, isFilling, isSealed, newNoteName, todayStamp } from "../lib/notes/doc-store";
 import { dayTabs, pageNumber } from "../lib/notes/day-tabs";
+import { useTextSize } from "../lib/notes/text-size";
 import { PageTurn } from "./page-turn";
 import { BookArt } from "./book-art";
 import { DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
@@ -53,9 +54,6 @@ const isIOS =
    https port is the road that actually opens */
 const SAFARI_OBSIDIAN_URL = "https://127.0.0.1:27124";
 
-type FontSize = "s" | "m" | "l";
-const SIZE_KEY = "yeyufm.notesize";
-const SIZE_ORDER: FontSize[] = ["s", "m", "l"];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -187,7 +185,9 @@ export function NotesPanel({
   /** connection/setup errors live here (already translated); document
    *  errors live in the store as keys — the render merges the two */
   const [error, setError] = useState<string | null>(null);
-  const [fontSize, setFontSize] = useState<FontSize>("m");
+  const textSize = useTextSize();
+  /** the line over the head of the page: what a press has just done, or why it did nothing */
+  const [tip, setTip] = useState<{ text: string; n: number } | null>(null);
 
   /* Everything that opens, edits, saves or rescues a page lives in the
      doc store — one atomic tuple, one in-flight lock, one debounce. The
@@ -221,10 +221,13 @@ export function NotesPanel({
   }, [activeFile, open, onActiveFile]);
 
 
+  /* templates and [[links]] are Obsidian's ways: offered beside a vault, and
+     left alone on the phone, where what is already written still reads */
+  const linkable = nativeAvailable() ? undefined : pages;
   const [templates, setTemplates] = useState<{ name: string; content: string }[]>([]);
   useEffect(() => {
     const client = clientRef.current;
-    if (!connected || !client) return;
+    if (!connected || !client || nativeAvailable()) return;
     let dead = false;
     void (async () => {
       try {
@@ -279,25 +282,6 @@ export function NotesPanel({
     setupSeenRef.current = requestSetup;
     setView("setup");
   }, [requestSetup]);
-
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(SIZE_KEY) as FontSize | null;
-      if (saved === "s" || saved === "m" || saved === "l") {
-        window.setTimeout(() => setFontSize(saved), 0);
-      }
-    } catch {}
-  }, []);
-
-  const cycleFontSize = useCallback(() => {
-    setFontSize((current) => {
-      const next = SIZE_ORDER[(SIZE_ORDER.indexOf(current) + 1) % SIZE_ORDER.length];
-      try {
-        window.localStorage.setItem(SIZE_KEY, next);
-      } catch {}
-      return next;
-    });
-  }, []);
 
   const makeClient = useCallback(
     (config: ObsidianConfig) => {
@@ -386,6 +370,7 @@ export function NotesPanel({
 
   const openTonight = useCallback(async () => {
     setView("edit");
+    setTip(null); // it lies over the date, and the date is what has just changed
     await store.openToday();
     cursorSoon(250);
   }, [store, cursorSoon]);
@@ -401,6 +386,7 @@ export function NotesPanel({
   const openNote = useCallback(
     async (name: string) => {
       setView("edit");
+      setTip(null);
       await store.open(name);
       // back on a page that can still be written: ready to go on, like the
       // book is when it opens
@@ -583,9 +569,6 @@ export function NotesPanel({
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [store]);
 
-  /* one line over the head of the page, where the keyboard never reaches:
-     what a press has just done, or why it did nothing */
-  const [tip, setTip] = useState<{ text: string; n: number } | null>(null);
   const say = useCallback((text: string) => setTip((was) => ({ text, n: (was?.n ?? 0) + 1 })), []);
   useEffect(() => {
     if (!tip) return;
@@ -594,7 +577,7 @@ export function NotesPanel({
   }, [tip]);
   /** a tool says what it is for the first time it is used, then no more */
   const introduce = useCallback(
-    (tool: "list" | "todo" | "heading" | "size" | "slash") => {
+    (tool: "list" | "todo" | "heading" | "stamp") => {
       let told: string[] = [];
       try {
         told = (window.localStorage.getItem(TOLD_KEY) ?? "").split(",").filter(Boolean);
@@ -777,9 +760,9 @@ export function NotesPanel({
     editorRef.current?.toggle(tool);
     introduce(tool);
   };
-  const openTools = () => {
-    editorRef.current?.tools();
-    introduce("slash");
+  const openStamps = () => {
+    editorRef.current?.stamps();
+    introduce("stamp");
   };
   const pin = () => {
     const picked = withoutStamps(editorRef.current?.getSelection() ?? "");
@@ -1069,7 +1052,7 @@ export function NotesPanel({
         </>
       )}
       {view === "edit" && (!notebookSkin || bookOpen) && (
-        <div className={"notes-editor size-" + fontSize}>
+        <div className={"notes-editor size-" + textSize}>
           {notebookSkin && (
             <BookArt
               tabs={Math.min(5, 1 + (tabs ?? recent ?? []).length)}
@@ -1235,7 +1218,7 @@ export function NotesPanel({
             aria-label="Formatting"
             onMouseDown={(e) => e.preventDefault()}
           >
-            {/* a past day keeps the two that change nothing on it */}
+            {/* a past day keeps the one that changes nothing on it */}
             {!past && (
               <>
                 <button type="button" onClick={() => pressTool("list")} aria-label={t("notes.tool.list")}>
@@ -1261,16 +1244,6 @@ export function NotesPanel({
                 <PixelIcon rows={TOOL_PX.heading} dot={1} pal={TOOL_PAL} />
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                cycleFontSize();
-                introduce("size");
-              }}
-              aria-label={t("notes.tool.size")}
-            >
-              <PixelIcon rows={TOOL_PX.size} dot={1} pal={TOOL_PAL} />
-            </button>
             {photoBox && !past && (
               <button
                 type="button"
@@ -1283,16 +1256,15 @@ export function NotesPanel({
               </button>
             )}
             {!past && (
-              <button type="button" className="tool-slash" onClick={openTools} aria-label={t("notes.tool.hint")}>
-                <PixelIcon rows={TOOL_PX.slash} dot={1} pal={TOOL_PAL} />
+              <button type="button" className="tool-stamp" onClick={openStamps} aria-label={t("notes.tool.stamps")}>
+                <PixelIcon rows={TOOL_PX.stamp} dot={1} pal={TOOL_PAL} />
               </button>
             )}
-            {/* on a past day: that it is one. Before the first word: what the
-                key beside it opens. Then what tonight is worth */}
+            {/* on a past day: that it is one. Otherwise,
+                once there is a word, what tonight is worth */}
             <span
               key={past ? `past${nudge}` : "hint"}
-              className={"tools-hint" + (past ? " past" + (nudge ? " nudged" : "") : !photo.busy && written <= 0 ? " slash" : "")}
-              onClick={!past && !photo.busy && written <= 0 ? openTools : undefined}
+              className={"tools-hint" + (past ? " past" + (nudge ? " nudged" : "") : "")}
             >
               {/* in whole pieces: the last one is left out where the row is too short for it */}
               {(past
@@ -1300,7 +1272,7 @@ export function NotesPanel({
                 : photo.busy
                   ? [t("photo.busy")]
                   : written <= 0
-                    ? [t("notes.tool.hint")]
+                    ? []
                     : [statusLabel, sealed ? "" : `${t(filling ? "notes.fill.pay" : "notes.tonight")}${Math.floor(Math.min(105, wordWatts(written)) + 28)}W`].filter(Boolean)
               ).map((piece, i) => (
                 <span key={i}>{(i ? " · " : "") + piece}</span>
@@ -1385,7 +1357,7 @@ export function NotesPanel({
           <MarkdownEditor
             lang={lang}
             templates={templates}
-            size={fontSize}
+            size={textSize}
             onOpenTag={onOpenTag}
             onOpenPage={(name) => {
               const file = name.endsWith(".md") ? name : `${name}.md`;
@@ -1394,7 +1366,7 @@ export function NotesPanel({
             value={content}
             readOnly={sealed}
             docVersion={snap.docVersion}
-            pages={pages}
+            pages={linkable}
             placeholder={t(
               filling
                 ? "notes.editor.placeholder.past"
