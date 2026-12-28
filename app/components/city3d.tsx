@@ -7,7 +7,8 @@ import { FLOOR_H } from "../lib/city/plan";
 import { massing, partOf } from "../lib/city/voxel";
 import type { VoxBox } from "../lib/city/voxel";
 import { PALETTE } from "../lib/city/palette";
-import { terrainFor, type Plot } from "../lib/city/terrain";
+import { T_GRASS, T_PATH, T_PLAZA, terrainFor, type Plot, type TerrainMap } from "../lib/city/terrain";
+import { nearer, strollSpot, throughGate } from "../lib/city/stroll";
 import { buildAtlas } from "../lib/city/sprites/atlas";
 import { SPRITE_WORLD_H, TEXEL, spriteHeight } from "../lib/city/sprites/data";
 import {
@@ -19,7 +20,7 @@ import {
   carouselSeen, gantrySeen, horseBack, nearestHorse, porthole, rocketAt, rocketSeen, roofSeen, saddle,
 } from "../lib/city/sprites/turning";
 import {
-  type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, letDown, headHome, inked, outingFrames, overhead, setOut,
+  type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, letDown, headHome, inked, outingFrames, overhead, setOff, setOut, wayTo, YARD_SECONDS,
 } from "../lib/city/outing";
 import { type Ground, type Room, cellMap, cellUnder, nearestCell, openCells, tether } from "../lib/city/moving";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
@@ -743,6 +744,7 @@ uniform float uYaw;
 uniform float uTime;
 uniform float uAurora; // the northern lights are up, and the water has them
 uniform vec4 uMat;     // your cat's mat: its middle, and half its size
+uniform vec3 uGoal;    // where you are off to: the middle and the size of its ring; none: 0
 
 float hash21(vec2 p) {
   p = mod(p, 512.0);
@@ -916,6 +918,14 @@ void main() {
   }
   if (lo < 0.5) L = 3.0; // the island's own edge, against open space
   if (rain && id < 3.5) L = max(0.0, L - 0.6);
+  if (uGoal.z > 0.0 && id < 3.5) {
+    // drawn in amber: that is you, or about to be
+    float r = length(floor((p - uGoal.xy) * 15.0 + 0.5) / 15.0);
+    if (abs(r - uGoal.z) < 0.17) {
+      gl_FragColor = vec4(0.0, 0.0, 0.0, (10.0 + (abs(r - uGoal.z) < 0.09 ? 5.0 : 0.0) + 0.5) / 32.0);
+      return;
+    }
+  }
   gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + clamp(floor(L + 0.5), 0.0, 9.0) + 0.5) / 32.0);
 }
 `;
@@ -1131,6 +1141,7 @@ export function City3D({
   onMove,
   placing,
   onPlace,
+  onStroll,
   onOutingTap,
   onNestTap,
   encounterKey,
@@ -1181,7 +1192,10 @@ export function City3D({
   /** `later`: you are up in the rocket, and will go over once you are down */
   onCreatureTap: (hit: { key: string; kind: string; seed: number; x: number; y: number }, later?: boolean) => void;
   /** tapped the island itself — world coords, for the calendar inverse */
-  onGroundTap?: (x: number, z: number) => void;
+  /** true: nothing to open there, so it is somewhere to go */
+  onGroundTap?: (x: number, z: number) => boolean;
+  /** and you did set off */
+  onStroll?: () => void;
   /** a long press picked something up, or it is out of your hand again */
   onHold?: (id: string | null) => void;
   /** it was set down on an open day. Without this nothing can be picked up */
@@ -1278,6 +1292,8 @@ export function City3D({
   const homedRef = useRef(false);
   /** out for the evening: at the pictures, on the tram, watching the sky */
   const outingRef = useRef<Outing | null>(null);
+  /** what the ground is, where */
+  const terrainRef = useRef<TerrainMap | null>(null);
   /** the camera goes along on the tram, until a finger moves it */
   const alongRef = useRef(false);
   /** what the camera went to look at: a mark hangs over it for a moment */
@@ -1289,6 +1305,9 @@ export function City3D({
   const domeRef = useRef<Glide>({ from: 0, since: 0, to: 0, dur: 2.4 });
   /** somebody you waved to from up there: you go over once you are down */
   const calledRef = useRef<{ key: string; kind: string; seed: number; x: number; y: number } | null>(null);
+  /** and a street you pointed at from up there */
+  const thenRef = useRef<(Ground & { since: number }) | null>(null);
+  const strollToRef = useRef<(at: Ground) => boolean>(() => false);
   const creatureTapRef = useRef(onCreatureTap);
   creatureTapRef.current = onCreatureTap;
   /** your first evening ends: you have seen it go up, and you walk on */
@@ -1696,7 +1715,7 @@ export function City3D({
         // put away while you were there
         const gone = o.bench
           ? !benchesOf(h.trees, ornamentsRef.current).some((b) => Math.hypot(b.x - o.bench!.x, b.z - o.bench!.z) < 0.1)
-          : o.id !== "aurora" && !h.animSpots.some((s) => s.id === o.id);
+          : o.id !== "aurora" && o.id !== "stroll" && !h.animSpots.some((s) => s.id === o.id);
         if (o.phase !== "home" && gone) o = headHome(o, pl, things, you1.block, t);
         const landed = balloonRef.current.to === 1 && glideAt(balloonRef.current, t) === 1;
         const next = goOn(o, pl, things, you1.block, t, Math.max(0, Math.min(0.1, t - offsetPrevTRef.current)), landed);
@@ -1755,6 +1774,11 @@ export function City3D({
       const who = calledRef.current;
       calledRef.current = null;
       creatureTapRef.current(who);
+    }
+    if (thenRef.current && !(outingRef.current && airborne(outingRef.current, t))) {
+      const to = thenRef.current;
+      thenRef.current = null;
+      strollToRef.current(to);
     }
     const poses = h.creatures.map((c) => (leaving && c === you1 ? leaving : poseAt(c, pl, t + (shifts.get(c.key) ?? 0))));
     // the opening: you are on the newest month's front street — the camera
@@ -1946,7 +1970,11 @@ export function City3D({
           // the stop point is decided once — recomputing it every frame
           // makes you orbit the target forever when you start close
           enc.stopAt ??= meetSpot(enc.target, enc.you, camYaw, badGround);
-          const mv = step(enc.you, enc.stopAt, YOUR_SPEED);
+          // out of the cat's yard is by its gate
+          enc.way ??= throughGate(pl, enc.you, enc.stopAt, (_, to) => [to]);
+          const leg = step(enc.you, enc.way[0], YOUR_SPEED);
+          if (leg.done && enc.way.length > 1) enc.way.shift();
+          const mv = { ...leg, done: leg.done && enc.way.length === 1 && leg.x === enc.stopAt.x && leg.z === enc.stopAt.z };
           enc.you = { x: mv.x, z: mv.z };
           poses[yIdx] = {
             x: mv.x,
@@ -2085,12 +2113,13 @@ export function City3D({
     const nest = ornamentsRef.current.find((o) => o.id === "nest") ?? null;
     const yard = nest && yardAt(nest, pl.blocks);
     const petted = stateRef.current.emote?.key === PET_KEY;
-    const mine = youAt >= 0 && outingRef.current?.phase === "there" ? outingRef.current : null;
+    const mine = youAt >= 0 && outingRef.current?.phase === "there" && outingRef.current.id !== "stroll" ? outingRef.current : null;
     if (youAt < 0) {
       petRef.current = null;
     } else {
       const yp = poses[youAt];
-      const standing = h.creatures[youAt].stand !== undefined;
+      // sent somewhere on the street you are as much out for a walk as ever
+      const standing = h.creatures[youAt].stand !== undefined && outingRef.current?.id !== "stroll";
       const staged = overtureStopRef.current !== null || overtureHoldRef.current || wonderRef.current;
       const other = encRef.current && encRef.current.phase !== "leave" ? encRef.current.target : null;
       const things = [...h.trees, ...h.animSpots.filter((o) => o.y < 1), ...ornamentsRef.current];
@@ -2351,6 +2380,14 @@ export function City3D({
       const over = petHeadRef.current as { x: number; y: number; z: number } | null;
       if (em && petted && over) place(em.icon, over.x, over.y + 0.1, over.z, spriteHeight(em.icon), 0, 0);
     }
+    // the ring where you are going: it closes in on the spot, and is there
+    // until you are
+    const goal = outingRef.current?.id === "stroll" && outingRef.current.phase === "walk" ? outingRef.current : null;
+    const ring = goal?.path[goal.path.length - 1] ?? thenRef.current;
+    const since = goal?.since ?? thenRef.current?.since ?? t;
+    (h.groundMat!.uniforms.uGoal.value as THREE.Vector3).set(
+      ring?.x ?? 0, ring?.z ?? 0, ring ? 0.5 + 0.55 * Math.max(0, 1 - Math.floor((t - since) * 12) / 4) : 0,
+    );
     const matAt = h.groundMat!.uniforms.uMat.value as THREE.Vector4;
     matAt.set(0, 0, 0, 0);
     if (nest && yard) {
@@ -2882,6 +2919,8 @@ export function City3D({
     you: { x: number; z: number };
     meetAt: { x: number; z: number } | null;
     stopAt: { x: number; z: number } | null;
+    /** and the turns before it, when there is a gate to go by */
+    way?: { x: number; z: number }[];
     blend: number;
     blendV: number;
     notified: boolean;
@@ -3161,6 +3200,7 @@ export function City3D({
           uOpen: { value: null },
           uOpenAt: { value: new THREE.Vector4() },
           uMat: { value: new THREE.Vector4() },
+          uGoal: { value: new THREE.Vector3() },
           uCape: { value: new THREE.Vector4() },
           uCapeSize: { value: new THREE.Vector2(1, 1) },
         },
@@ -3822,6 +3862,7 @@ export function City3D({
     // the island itself: a terrain-mapped plane with an organic coastline
     {
       const terr = terrainFor(plan, plots, hasPet);
+      terrainRef.current = terr;
       const tex = new THREE.DataTexture(terr.data, terr.w, terr.h, THREE.RedFormat, THREE.UnsignedByteType);
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
@@ -4292,6 +4333,15 @@ export function City3D({
     return null;
   }, [groundPoint, underFinger]);
 
+  /** the cat's bed, or the gatepost with its face on it when nobody is passing */
+  const pickNest = useCallback((clientX: number, clientY: number, building: string | null, alone: boolean): boolean => {
+    const bed = ornamentsRef.current.find((o) => o.id === "nest");
+    if (!bed || encRef.current || overtureStopRef.current || overtureHoldRef.current || wonderRef.current) return false;
+    const under = underFinger(clientX, clientY, building === "__billboard__" ? null : building);
+    return under !== null && (under.onSmall(ornArt(bed), bed) ||
+      (alone && petLookRef.current.close === 3 && under.onSmall("pet_sign", yardAt(bed, stateRef.current.plan.blocks).sign)));
+  }, [underFinger]);
+
   /** something of yours that may be picked up: the nearest one the finger is on */
   const pickMovable = useCallback((clientX: number, clientY: number): string | null => {
     const h = hRef.current;
@@ -4369,6 +4419,13 @@ export function City3D({
     loopRef.current?.();
   }, [aimHeld, lightCells, onHold, onMove]);
 
+  const whereYouAre = useCallback((you: Creature, t: number): Ground => {
+    if (you.stand) return { x: you.stand.x, z: you.stand.z };
+    const off = offsetRef.current.get(you.key);
+    const p = poseAt(you, stateRef.current.plan, t + (shiftRef.current.get(you.key) ?? 0));
+    return { x: p.x + (off?.x ?? 0), z: p.z + (off?.z ?? 0) };
+  }, []);
+
   /** off you go: from wherever you are standing, if you are free to */
   const startOuting = useCallback((id: OutingId, bench?: { x: number; z: number }) => {
     const h = hRef.current;
@@ -4377,9 +4434,7 @@ export function City3D({
     if (!h || !you || (!spot && id !== "aurora")) return;
     const { plan: pl } = stateRef.current;
     const t = lastDrawRef.current / 1000;
-    const off = offsetRef.current.get(you.key);
-    const p = poseAt(you, pl, t + (shiftRef.current.get(you.key) ?? 0));
-    const from = you.stand ? { ...you.stand } : { x: p.x + (off?.x ?? 0), z: p.z + (off?.z ?? 0) };
+    const from = whereYouAre(you, t);
     const seat = cinemaSeat(settledYawRef.current);
     const yaw = settledYawRef.current;
     const goal = !spot
@@ -4415,7 +4470,61 @@ export function City3D({
       }
     }
     loopRef.current?.();
-  }, []);
+  }, [whereYouAre]);
+
+  /** what you would walk round */
+  const inTheWay = () => {
+    const h = hRef.current;
+    return h ? [...h.trees, ...h.animSpots.filter((o) => o.y < 1), ...ornamentsRef.current] : [];
+  };
+
+  /** where a touch of the street would put you, if you are free to go */
+  const standAt = useCallback((at: Ground) => {
+    const terr = terrainRef.current;
+    const busy = overtureStopRef.current || overtureHoldRef.current || wonderRef.current || encRef.current || stateRef.current.replay;
+    if (!terr || busy) return null;
+    const { plan: pl } = stateRef.current;
+    // a tram line is to cross, not to stand on
+    const tram = decor.tram && pl.blocks.length > 0 ? tramLine(pl.blocks[pl.blocks.length - 1]) : null;
+    const land = (p: Ground) => {
+      if (tram && Math.abs(p.z - tram.z) < 0.6 && Math.abs(p.x - tram.mid) < tram.reach + 2) return false;
+      const i = Math.floor(((p.x - terr.minX) / terr.worldW) * terr.w);
+      const j = Math.floor(((p.z - terr.minZ) / terr.worldH) * terr.h);
+      const id = i < 0 || j < 0 || i >= terr.w || j >= terr.h ? 0 : terr.data[j * terr.w + i];
+      return id === T_GRASS || id === T_PATH || id === T_PLAZA;
+    };
+    return strollSpot(pl, inTheWay(), at, land, ornamentsRef.current.some((o) => o.id === "nest"));
+  }, [decor.tram]);
+
+  /** a touch of the street: go there, if there is ground to stand on */
+  const strollTo = useCallback((at: Ground): boolean => {
+    const h = hRef.current;
+    const you = h?.creatures.find((c) => c.kind === "you");
+    const to = standAt(at);
+    if (!h || !you || !to) return false;
+    const { plan: pl } = stateRef.current;
+    const things = inTheWay();
+    const t = lastDrawRef.current / 1000;
+    const shows = (p: Ground) => {
+      const v = new THREE.Vector3(p.x, 0.8, p.z).project(h.camera);
+      return Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15;
+    };
+    const start = whereYouAre(you, t);
+    const { from, path } = nearer(start, wayTo(pl, things, start, to), shows);
+    outingRef.current = {
+      ...setOff("stroll", from, path, t),
+      facing: settledYawRef.current, // and then you look round
+      ...(to.yard && { stay: YARD_SECONDS }),
+    };
+    you.stand = from;
+    setOffRef.current = true;
+    leaveAtRef.current = null;
+    offsetRef.current.delete(you.key);
+    alongRef.current = false;
+    loopRef.current?.();
+    return true;
+  }, [whereYouAre, standAt]);
+  strollToRef.current = strollTo;
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
     if (stateRef.current.replay) return; // it is being shown to you: nothing here to tap or drag
@@ -4536,6 +4645,7 @@ export function City3D({
         const dy = event.clientY - drag.y;
         if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
         if (drag.moved) {
+          event.currentTarget.style.cursor = "";
           if (drag.pan) {
             panTargetRef.current = null;
             alongRef.current = false;
@@ -4568,8 +4678,14 @@ export function City3D({
       } else if (hit) {
         onHover(hit, event.clientX, event.clientY);
       }
+      // a mouse can be told beforehand what answers to it
+      const answers = event.pointerType === "mouse" && !placingRef.current && (hit !== null ||
+        pickCreature(event.clientX, event.clientY) !== null ||
+        pickOuting(event.clientX, event.clientY, null) !== null ||
+        pickNest(event.clientX, event.clientY, null, true));
+      event.currentTarget.style.cursor = answers ? "pointer" : "";
     },
-    [loop, onHover, raycast, clampView, turnTo, endPress, panTo],
+    [loop, onHover, raycast, clampView, turnTo, endPress, panTo, pickCreature, pickOuting, pickNest],
   );
 
   const onPointerUp = useCallback(
@@ -4618,15 +4734,7 @@ export function City3D({
       // the cat's bed: what passes in front of it does not count, unless the
       // finger is right on it
       const under = raycast(event.clientX, event.clientY);
-      const nest = ornamentsRef.current.find((o) => o.id === "nest");
-      // the bed, or the gatepost with its face on it when nobody is passing
-      const onYard = (finger: ReturnType<typeof underFinger>, bed: Ornament) =>
-        finger !== null && (finger.onSmall(ornArt(bed), bed) ||
-          (creature === null && petLookRef.current.close === 3 && finger.onSmall("pet_sign", yardAt(bed, stateRef.current.plan.blocks).sign)));
-      const onBed = nest !== undefined && !up && !encRef.current &&
-        !(overtureStopRef.current || overtureHoldRef.current || wonderRef.current) &&
-        onYard(underFinger(event.clientX, event.clientY, under === "__billboard__" ? null : under), nest);
-      if (onBed) {
+      if (!up && pickNest(event.clientX, event.clientY, under, creature === null)) {
         const rect = event.currentTarget.getBoundingClientRect();
         const off = creature ? Math.hypot(creature.x - event.clientX + rect.left, creature.y + 8 - event.clientY + rect.top) : Infinity;
         if (off > 14 && onNestTap?.()) return;
@@ -4635,6 +4743,7 @@ export function City3D({
         // from up there you can only wave: the visit waits for the ground
         if (up) {
           calledRef.current = creature;
+          thenRef.current = null;
           outingRef.current = letDown(out!, t);
         }
         onCreatureTap(creature, up);
@@ -4663,6 +4772,7 @@ export function City3D({
         return;
       }
       if (venue && up) {
+        thenRef.current = null;
         outingRef.current = letDown(out, t); // one thing at a time: down first
         return;
       }
@@ -4679,20 +4789,26 @@ export function City3D({
         return;
       }
       if (!hit && onGroundTap) {
+        const g = groundPoint(event.clientX, event.clientY);
+        const day = g !== null && stateRef.current.plan.blocks.some((b) => g.x >= b.x && g.x < b.x + BLOCK_SPAN_X && g.z >= b.z && g.z < b.z + BLOCK_SPAN_Z);
         if (up) {
           calledRef.current = null; // never mind
+          // down first, and then over there
+          const to = g && !day && onGroundTap(g.x, g.z) ? standAt(g) : null;
+          thenRef.current = to && { ...to, since: t };
+          if (to) onStroll?.();
           outingRef.current = letDown(out, t);
           return;
         }
-        if (out && out.phase !== "home") {
-          comeAway(out); // the open street calls it off, as it does a visit
+        if (out && out.phase !== "home" && out.id !== "stroll" && day) {
+          comeAway(out); // the open ground calls it off, as it does a visit
           return;
         }
-        const g = groundPoint(event.clientX, event.clientY);
-        if (g) onGroundTap(g.x, g.z);
+        // nobody else wants that touch: you walk there
+        if (g && onGroundTap(g.x, g.z) && strollTo(g)) onStroll?.();
       }
     },
-    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, onBillboardTap, pickOuting, startOuting, onOutingTap, onNestTap, underFinger, endPress, letGo, onPlace],
+    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, standAt, strollTo, onStroll, onBillboardTap, pickOuting, pickNest, startOuting, onOutingTap, onNestTap, endPress, letGo, onPlace],
   );
 
   /** pan in camera-relative screen axes → world */

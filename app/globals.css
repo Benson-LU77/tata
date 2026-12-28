@@ -752,9 +752,10 @@ a.panel-export { display: grid; place-items: center; text-decoration: none; }
 .dpad--tour .dpad-btn .depot-thumb { transition: transform .35s ease, filter .35s ease; }
 .dpad--tour .dpad-btn { filter: brightness(.55); }
 .dpad--tour .dpad-btn.tour-hi { filter: drop-shadow(0 0 8px rgba(224, 168, 79, .8)); }
+.dpad--tour .dpad-name { opacity: 0; }
 .dpad--tour .tour-hi .dpad-name { color: var(--amber); opacity: 1; }
 @media (max-height: 700px) {
-  .dpad--tour { top: 37% !important; } /* clear of the talk below it */
+  .dpad--tour { top: 37% !important; transform: translate(-50%, -50%) !important; } /* clear of the talk below it */
 }
 
 /* the sealed letter that opens the whole city */
@@ -2181,14 +2182,6 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
 .letter-actions button:first-child { border: 2px solid #06070a; color: #06070a; }
 
 /* a small amber pulse on the registry button when a letter waits */
-.unread-dot {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 6px;
-  height: 6px;
-  background: var(--amber);
-}
 
 
 /* touch: type at 16px so iOS stops zooming the page; hit targets at 44px */
@@ -3113,8 +3106,8 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
   z-index: 10;
   left: clamp(64px, 5vw, 88px);
   bottom: calc(clamp(40px, 6vh, 60px) + env(safe-area-inset-bottom, 0px));
-  width: 184px;
-  height: 184px;
+  width: 208px;
+  height: 208px;
 }
 .dpad > .depot-thumb { inset: 0; transform: none; opacity: 1; }
 /* a seat is a round plate with a drawing on it: both share one centre */
@@ -3137,15 +3130,30 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
 .dpad-btn:hover .depot-thumb { filter: brightness(1.18); }
 .dpad-btn:active .depot-thumb { filter: brightness(1.35); translate: 0 2px; }
 .dpad-btn:focus-visible { outline: 2px solid var(--amber, #e0a84f); outline-offset: 2px; }
-/* 70px from the middle: the seats sit on the ring itself */
-.dpad-up { top: -4px; left: 66px; }
-.dpad-down { top: 136px; left: 66px; }
-.dpad-left { top: 66px; left: -4px; }
-.dpad-right { top: 66px; left: 136px; }
-.dpad-core { top: 64px; left: 64px; width: 56px; height: 56px; }
-.dpad-core .unread-dot { position: absolute; z-index: 1; top: 4px; right: 4px; border-radius: 0; }
-/* a seat says its name only while the guide is pointing at it; the rest of
-   the time the drawing is enough, and the city shows through */
+/* 82px from the middle: the seats sit on the ring itself */
+.dpad-up { top: -4px; left: 78px; }
+.dpad-down { top: 160px; left: 78px; }
+.dpad-left { top: 78px; left: -4px; }
+.dpad-right { top: 78px; left: 160px; }
+.dpad-core { top: 76px; left: 76px; width: 56px; height: 56px; }
+/* a letter is waiting: it leans on the star, and gives a hop now and then */
+.star-mail { position: absolute; z-index: 1; top: -14px; left: 28px; line-height: 0; pointer-events: none; animation: mail-hop 4s step-end infinite; }
+.star-mail .depot-thumb { position: static; inset: auto; transform: none; opacity: 1; }
+.dpad-core .star-mail { top: -14px; left: 38px; }
+/* pressed, it comes up close and opens */
+.star-mail--open { animation: none; transform: scale(2); transform-origin: 50% 100%; }
+.dpad-summon.has-mail { opacity: 1 !important; }
+.talking .dpad-summon.has-mail { opacity: .12 !important; }
+@keyframes mail-hop {
+  0%, 100% { translate: 0 0; }
+  90% { translate: 0 -2px; }
+  93% { translate: 0 -4px; }
+  97% { translate: 0 -2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .star-mail { animation: none; }
+}
+/* a seat says its name; under the guide's finger only the one it points at */
 .dpad-name {
   position: absolute;
   left: 50%;
@@ -3156,13 +3164,15 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
   white-space: nowrap;
   color: var(--v7);
   pointer-events: none;
-  opacity: 0;
   text-shadow:
     1px 0 var(--v0), -1px 0 var(--v0), 0 1px var(--v0), 0 -1px var(--v0),
     1px 1px var(--v0), -1px 1px var(--v0), 1px -1px var(--v0), -1px -1px var(--v0);
 }
 .dpad-up .dpad-name { top: auto; bottom: calc(100% + 3px); }
-.dpad-core .dpad-name { top: calc(100% - 1px); }
+.dpad-core .dpad-name { top: calc(100% + 4px); }
+/* at the sides there is room beside the ring; the guide's dial is too wide */
+.dpad:not(.dpad--tour) .dpad-left .dpad-name { top: 20px; left: auto; right: calc(100% + 5px); transform: none; }
+.dpad:not(.dpad--tour) .dpad-right .dpad-name { top: 20px; left: calc(100% + 5px); transform: none; }
 @media (max-width: 900px) {
   /* The dial anchors bottom-center, the phone's thumb row. */
   .dpad {
@@ -3478,7 +3488,6 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
 /* the compass gains its NE point; the lit dot goes home to the corner */
 .dpad-ne { top: 4px; right: 4px; }
 .topbar-actions button { position: relative; }
-.topbar-actions .unread-dot { position: absolute; top: 2px; right: 2px; }
 
 @media (max-width: 900px) {
   .notebook .notes-tabs-row { position: static; width: auto; }

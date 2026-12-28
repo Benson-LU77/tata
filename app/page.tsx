@@ -47,7 +47,7 @@ import { setTextSize, textSizes, useTextSize } from "./lib/notes/text-size";
 import { APP_VERSION } from "./lib/version";
 import { useSheetPull } from "./lib/sheet";
 import { allShadows } from "./lib/bridge/shadow";
-import { ARCHIVE_PX, BAG_PX, DIAL_PX, GEAR_PX, MIRROR_PX, MORE_PX, PLATE_CORE_PX, PLATE_PX, ROLL_PX, SHOP_PX, STAR_PAL, STAR_PX } from "./lib/game/star";
+import { ARCHIVE_PX, BAG_PX, DIAL_PX, GEAR_PX, MAIL_PX, MIRROR_PX, MORE_PX, PLATE_CORE_PX, PLATE_PX, ROLL_PX, SHOP_PX, STAR_PAL, STAR_PX } from "./lib/game/star";
 import { mailFrameAt, mailFrames } from "./lib/game/letter";
 import { iconOf, PAGE_TO_BUILDING } from "./lib/game/icons";
 import { AMBER_PAL, PixelIcon } from "./components/pixel-icon";
@@ -60,6 +60,9 @@ import type { Lang } from "./lib/i18n";
    greys, then three ambers for the wax seal and the pencil. */
 /** rows a search lists before it asks for a longer word */
 const SEARCH_ROWS = 40;
+
+/** the small letter by the star, sealed first and then opening */
+const SMALL_MAIL = Array.from({ length: MAIL_PX.length / 14 }, (_, k) => MAIL_PX.slice(k * 14, k * 14 + 14));
 
 const MAIL_PAL = [...INK.slice(0, 10), "#e0a84f", "#9a6a2a", "#f6d08a"];
 
@@ -97,6 +100,7 @@ const CHIME_KEY = "yeyufm.chime";
 /** the city hall: where feedback goes */
 const MAILBOX = "hello@tata.page";
 const HOLD_KEY = "tata.holdknown";
+const WALK_KEY = "tata.walkknown";
 
 export default function Home() {
   const [metrics, setMetrics] = useState<NoteMetric[]>([]);
@@ -245,6 +249,16 @@ export default function Home() {
       return; // it could never remember having said it
     }
     setLearnHold(id);
+  }, []);
+  /** nor does anything say that you walk where the street is touched */
+  const [learnWalk, setLearnWalk] = useState(false);
+  const walkKnown = useCallback(() => {
+    setLearnWalk(false);
+    try {
+      window.localStorage.setItem(WALK_KEY, "1");
+    } catch {
+      // no storage: it may be said again next time
+    }
   }, []);
   const [idOpen, setIdOpen] = useState(false);
   const [dexPick, setDexPick] = useState<string | null>(null);
@@ -2133,6 +2147,48 @@ export default function Home() {
     return () => window.clearTimeout(timer);
   }, [learnShown, holdKnown]);
 
+  /** a letter nobody has opened */
+  const unopened = (game.letters ?? []).some((l) => !l.read);
+  const starMail = unopened && !tourStar && !compassOpen;
+  /** pressed on the dial, it opens before the registry does */
+  const [mailAt, setMailAt] = useState(0);
+  const opensMail =
+    unopened && !tourShowcase && !dexOpen &&
+    typeof window !== "undefined" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  useEffect(() => {
+    if (mailAt === 0) return;
+    const last = mailAt === SMALL_MAIL.length - 1;
+    const id = window.setTimeout(() => {
+      if (compassOpen && !last) {
+        setMailAt(mailAt + 1);
+        return;
+      }
+      setMailAt(0);
+      if (!compassOpen) return; // put away before it was open: never mind
+      setCompassOpen(false);
+      setDexOpen(true);
+    }, !compassOpen ? 0 : last ? 240 : 80);
+    return () => window.clearTimeout(id);
+  }, [mailAt, compassOpen]);
+
+  // once there is a city to walk in, and nothing else is being said
+  const walkWaits = catWaits || learnShown || held || compassOpen || isDemoCity || metrics.length === 0;
+  useEffect(() => {
+    if (walkWaits) return;
+    const timer = window.setTimeout(() => {
+      if (learnWalk) {
+        walkKnown(); // it has been up long enough to read
+        return;
+      }
+      try {
+        if (window.localStorage.getItem(WALK_KEY) !== "1") setLearnWalk(true);
+      } catch {
+        // it could never remember having said it
+      }
+    }, learnWalk ? 9000 : 4000);
+    return () => window.clearTimeout(timer);
+  }, [walkWaits, learnWalk, walkKnown]);
+
   const onHold = useCallback((id: string | null) => {
     if (id) {
       hum().click();
@@ -2142,12 +2198,12 @@ export default function Home() {
   }, [hum, holdKnown]);
 
   const onGroundTap = useCallback(
-    (x: number, z: number) => {
+    (x: number, z: number): boolean => {
       // a notice — or the guide's tour — goes away at a touch of the
       // street, and that touch does nothing else
       if (!encounterKey && bubble) {
         setBubble(null);
-        return;
+        return false;
       }
       if (encounterKey) {
         // still walking over? a tap on open ground calls the visit off —
@@ -2165,17 +2221,23 @@ export default function Home() {
           // notebook here — the notebook stays behind the conversation)
           advanceEncounter();
         }
-        return;
+        return false;
       }
       const CELL = 3;
       const block = cityPlan.blocks.find(
         (b) => x >= b.x && x < b.x + 7 * CELL && z >= b.z && z < b.z + 6 * CELL,
       );
-      if (!block) return;
+      // no day of anybody's: that is a street, and you can walk there
+      const street = () => {
+        if (writeOpenRef.current || moveMode || replayOn) return false;
+        setTouchPick(null);
+        return true;
+      };
+      if (!block) return street();
       const col = Math.floor((x - block.x) / CELL);
       const row = Math.floor((z - block.z) / CELL);
       const date = dateAtCell(block.month, col, row);
-      if (!date || !today || date > today) return; // the future stays empty
+      if (!date || !today || date > today) return street(); // the future stays empty
       const existing = metrics.filter((m) => m.date === date);
       const file =
         existing.length > 0
@@ -2188,13 +2250,14 @@ export default function Home() {
       if (metrics.length > 0 && window.matchMedia("(pointer: coarse)").matches && touchPick !== file) {
         hum().click();
         setTouchPick(file);
-        return;
+        return false;
       }
       setTouchPick(null);
       hum().click();
       openWrite(file);
+      return false;
     },
-    [cityPlan.blocks, metrics, today, openWrite, hum, encounterKey, clearEncounterTimers, advanceEncounter, bubble, touchPick],
+    [cityPlan.blocks, metrics, today, openWrite, hum, encounterKey, clearEncounterTimers, advanceEncounter, bubble, touchPick, moveMode, replayOn],
   );
 
 
@@ -2328,7 +2391,9 @@ export default function Home() {
           encStageRef.current = null;
           setBubble(null);
           setEncounterKey(null);
-        } else if (replayOn) {
+        } else if (idOpen) setIdOpen(false); // these two lie on top of everything
+        else if (letterOpen) setLetterOpen(null);
+        else if (replayOn) {
           setReplayOn(false);
         } else if (searchOpen) {
           setSearchOpen(false);
@@ -2338,6 +2403,8 @@ export default function Home() {
         else if (shopOpen) setShopOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
         else if (writeOpenRef.current) closeWrite();
+        else if (moveMode) setMoveMode(null);
+        else if (compassOpen) setCompassOpen(false);
         return;
       }
       const target = event.target as HTMLElement | null;
@@ -2379,7 +2446,7 @@ export default function Home() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closeWrite, dexOpen, hum, jumpMonth, mirrorOpen, openWrite, registerActivity, replayOn, searchOpen, settingsOpen, shopOpen, encounterKey, clearEncounterTimers]);
+  }, [closeWrite, dexOpen, hum, jumpMonth, mirrorOpen, openWrite, registerActivity, replayOn, searchOpen, settingsOpen, shopOpen, encounterKey, clearEncounterTimers, idOpen, letterOpen, moveMode, compassOpen]);
 
   /* ---------- render ---------- */
 
@@ -2456,6 +2523,10 @@ export default function Home() {
             }}
             onCreatureTap={onCreatureTap}
             onGroundTap={onGroundTap}
+            onStroll={() => {
+              hum().click();
+              walkKnown();
+            }}
             onHold={onHold}
             placing={moveMode}
             onPlace={onPlace}
@@ -2517,6 +2588,14 @@ export default function Home() {
               {t("move.learn.post")}
             </span>
             <button type="button" onClick={holdKnown} aria-label={t("common.close")}>
+              ×
+            </button>
+          </div>
+        )}
+        {learnWalk && !walkWaits && (
+          <div className="move-banner move-learn" role="status">
+            <span>{t("walk.learn")}</span>
+            <button type="button" onClick={walkKnown} aria-label={t("common.close")}>
               ×
             </button>
           </div>
@@ -2867,7 +2946,7 @@ export default function Home() {
         <>
         <button
           type="button"
-          className={"dpad-summon immersion-ui" + (tourStar ? " tour-glow" : "")}
+          className={"dpad-summon immersion-ui" + (tourStar ? " tour-glow" : "") + (starMail ? " has-mail" : "")}
           onClick={() => {
             hum().click();
             registerActivity();
@@ -2877,6 +2956,11 @@ export default function Home() {
           aria-expanded={compassOpen}
         >
           <PixelIcon rows={STAR_PX} dot={2} pal={STAR_PAL} />
+          {starMail && (
+            <span className="star-mail" aria-hidden="true">
+              <PixelIcon rows={SMALL_MAIL[0]} dot={2} pal={STAR_PAL} />
+            </span>
+          )}
         </button>
         {isDemoCity && !demoExitVisible && (
           <div
@@ -2905,7 +2989,11 @@ export default function Home() {
             (tourFold ? " dpad--tour-out" : "")
           }
           aria-label={t("topbar.settings")}
-          onClickCapture={() => setCompassOpen(false)}
+          onClickCapture={(e) => {
+            // the letter opens first, and the dial waits for it
+            if (mailAt > 0) e.stopPropagation();
+            else if (!opensMail || !(e.target as HTMLElement).closest(".dpad-core")) setCompassOpen(false);
+          }}
         >
           <PixelIcon rows={DIAL_PX} dot={2} pal={STAR_PAL} />
           <button
@@ -2969,15 +3057,18 @@ export default function Home() {
             className={"dpad-btn dpad-core" + (tourHi === 4 ? " tour-hi" : "")}
             onClick={() => {
               hum().click();
-              setDexOpen(!dexOpen);
+              if (opensMail) setMailAt(1);
+              else setDexOpen(!dexOpen);
             }}
             aria-label={t("topbar.registry")}
             title={t("topbar.registry")}
           >
             {/* the lesson draws the ring at double size; a badge there floats
                 off the core and points at nothing */}
-            {!tourShowcase && (game.letters ?? []).some((l) => !l.read) && (
-              <span className="unread-dot" aria-hidden="true" />
+            {!tourShowcase && unopened && (
+              <span className={"star-mail" + (mailAt > 0 ? " star-mail--open" : "")} aria-hidden="true">
+                <PixelIcon rows={SMALL_MAIL[mailAt]} dot={2} pal={STAR_PAL} />
+              </span>
             )}
             <PixelIcon rows={PLATE_CORE_PX} dot={2} pal={STAR_PAL} />
             <PixelIcon rows={ROLL_PX} dot={2} pal={STAR_PAL} />

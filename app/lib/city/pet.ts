@@ -190,15 +190,18 @@ export function petStep(was: Pet | null, w: PetWorld): Pet {
     p.seat = null;
   }
 
-  // still in its yard when you set off: out by the gate first, and then after you
-  const inside = !to && w.gate !== null && (was.at.x - w.gate.x) * (w.you.x - w.gate.x) < 0;
+  // still in its yard when you set off: out by the gate first, and then after
+  // you. If you have been in there yourself, the way you came will do
+  const here = trailAt(p.trail, p.c);
+  const near = w.gate !== null && dist(here, { x: w.gate.x, z: w.gate.z0 }) < 5;
+  const inside = !to && w.gate !== null && dist(was.at, { x: w.gate.x, z: w.gate.z0 }) < 7 && (was.at.x - w.gate.x) * (here.x - w.gate.x) < 0;
   if (!to && !inside && behind > 0) p.c = Math.min(D - back, p.c + Math.min(6, 0.4 + behind * 2.6) * w.dt);
   const on = trailAt(p.trail, p.c);
   let want: Spot = { x: 0, z: 0 };
   if (to || inside) {
     const leg = byGate({ x: on.x + p.off.x, z: on.z + p.off.z }, to ?? on, w.gate);
     want = { x: leg.x - on.x, z: leg.z - on.z };
-  } else if (w.abreast && LANE[w.close] > 0) {
+  } else if (w.abreast && !near && LANE[w.close] > 0) { // one at a time through a gate
     // to the side that shows: straight behind you it would be hidden
     const fx = Math.sin(w.you.facing);
     const fz = Math.cos(w.you.facing);

@@ -40,8 +40,8 @@ export const CATALOG: ShopItem[] = [
   { id: "ferris", name: "Ferris wheel", line: "Tap it to go up and round.", cost: 900, kind: "decor", minLevel: 8, movable: true },
   { id: "cinema", name: "Open-air cinema", line: "Tap it to sit down and watch.", cost: 480, kind: "decor", minLevel: 3, movable: true },
   { id: "tram", name: "Tram", line: "Tap it to ride along the shore.", cost: 750, kind: "decor", minLevel: 5 },
-  { id: "fireworks", name: "Fireworks", line: "A short show every few minutes.", cost: 1000, kind: "decor", minLevel: 6 },
-  { id: "aurora", name: "Aurora", line: "Lights in the sky and on the sea.", cost: 1300, kind: "decor", minLevel: 7 },
+  { id: "fireworks", name: "Fireworks", line: "Tap them while they burst to go and watch.", cost: 1000, kind: "decor", minLevel: 6 },
+  { id: "aurora", name: "Aurora", line: "Tap the sky to stop and watch.", cost: 1300, kind: "decor", minLevel: 7 },
   { id: "carousel", name: "Carousel", line: "Tap it to ride a horse.", cost: 1500, kind: "decor", minLevel: 8, movable: true },
   { id: "rocket", name: "Rocket", line: "Tap it to fly into space.", cost: 1800, kind: "decor", minLevel: 9, movable: true },
   // ---- the daily shelf: street ornaments, three in stock per day ----

@@ -12,10 +12,11 @@ import { fireworksOn, tramAt, tramLine } from "./sprites/landmarks";
 import { FLIGHT, RIDE_SECONDS, TOUCHDOWN, flightFrom } from "./sprites/turning";
 import { BALLOON_DOWN, WHEEL_TURN, wheelBoards } from "./sprites/aloft";
 import { SPRITES } from "./sprites/data";
+import { throughGate } from "./stroll";
 
 export type Spot = { x: number; z: number };
 export type OutingId = "cinema" | "tram" | "fireworks" | "carousel" | "rocket" | "aurora"
-  | "ferris" | "balloon" | "observatory" | "bench";
+  | "ferris" | "balloon" | "observatory" | "bench" | "stroll";
 export type Outing = {
   id: OutingId;
   /** wait: on the platform; there: sat down, aboard, or looking up */
@@ -31,6 +32,8 @@ export type Outing = {
   facing: number;
   /** when it is over, once you are there */
   until?: number;
+  /** how long that is, when it is not the usual */
+  stay?: number;
   /** when you asked to get off, up where you cannot just step out */
   asked?: number;
   /** which bench: there are many */
@@ -45,12 +48,16 @@ export const FILM_SECONDS = 45;
 export const GAZE_SECONDS = 20;
 export const BENCH_SECONDS = 60;
 export const STARS_SECONDS = 40;
+/** where somebody sent you: a while on a street, longer in the cat's yard */
+export const STROLL_SECONDS = 25;
+export const YARD_SECONDS = 60;
 /** up, a while over the roofs, and down again */
 export const BALLOON_SECONDS = BALLOON_DOWN * 2 + 26;
 /** how long each one lasts, if you let it */
 const STAY: Record<OutingId, number> = {
   cinema: FILM_SECONDS, carousel: RIDE_SECONDS, rocket: FLIGHT, aurora: GAZE_SECONDS, fireworks: Infinity, tram: Infinity,
   ferris: WHEEL_TURN * 2, balloon: BALLOON_SECONDS, observatory: STARS_SECONDS, bench: BENCH_SECONDS,
+  stroll: STROLL_SECONDS,
 };
 /** things you look up at from wherever you are */
 export const overhead = (id: OutingId) => id === "fireworks" || id === "aurora";
@@ -70,7 +77,7 @@ export function letDown(o: Outing, t: number): Outing {
 export const balloonDown = (o: Outing | null, t: number) =>
   o?.id === "balloon" && (o.phase === "walk" || o.phase === "wait" || (o.phase === "there" && t >= (o.until ?? Infinity) - BALLOON_DOWN));
 /** part of the picture: in a seat, on a horse, at a window */
-export const aboard = (o: Outing) => o.phase === "there" && !overhead(o.id);
+export const aboard = (o: Outing) => o.phase === "there" && !overhead(o.id) && o.id !== "stroll";
 
 const dist = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 const lengthOf = (from: Spot, path: Spot[]) =>
@@ -130,7 +137,10 @@ function footing(plan: CityPlan, things: Spot[], from: Spot, to: Spot): (p: Spot
 
 /** the way from here to there: round the buildings, along the streets when
  *  there is one going that way */
-export function wayTo(plan: CityPlan, things: Spot[], from: Spot, to: Spot): Spot[] {
+export const wayTo = (plan: CityPlan, things: Spot[], from: Spot, to: Spot): Spot[] =>
+  throughGate(plan, from, to, (a, b) => roadTo(plan, things, a, b));
+
+function roadTo(plan: CityPlan, things: Spot[], from: Spot, to: Spot): Spot[] {
   const cost = footing(plan, things, from, to);
   const xs = [from.x, to.x, ...plan.blocks.flatMap((b) => [b.x, b.x + BLOCK_SPAN_X])];
   const zs = [from.z, to.z, ...plan.blocks.flatMap((b) => [b.z, b.z + BLOCK_SPAN_Z])];
@@ -243,6 +253,10 @@ export function setOut(id: OutingId, plan: CityPlan, things: Spot[], from: Spot,
   return { ...base, phase: "walk", end: soonest.end, path: soonest.path, speed: soonest.speed, facing: 0 };
 }
 
+/** to some spot on the street, by a way already found */
+export const setOff = (id: OutingId, from: Spot, path: Spot[], t: number): Outing =>
+  ({ id, phase: "walk", at: { ...from }, path, speed: paceFor(from, path), since: t, end: 1, facing: 0 });
+
 /** enough for tonight: back to your own round, from wherever you are */
 export function headHome(o: Outing, plan: CityPlan, things: Spot[], home: number, t: number): Outing {
   const path = wayTo(plan, things, o.at, roadFrom(plan, home, o.at));
@@ -289,7 +303,7 @@ export function goOn(
     }
     if (o.phase === "home") return { outing: { ...o, at, path }, pose: { ...at, y: 0, facing, moving: false, phase: 0 }, done: true };
     const waits = o.id === "tram" || o.id === "rocket" || o.id === "ferris" || o.id === "balloon";
-    return still({ ...o, at, path, phase: waits ? "wait" : "there", since: t, until: t + STAY[o.id] });
+    return still({ ...o, at, path, phase: waits ? "wait" : "there", since: t, until: t + (o.stay ?? STAY[o.id]) });
   }
   // the rocket may be out on its own round: it is back in a moment
   if (o.phase === "wait") {
