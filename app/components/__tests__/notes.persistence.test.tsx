@@ -29,11 +29,15 @@ vi.mock("../editor", () => ({
   // textarea with the same contract stands in for it
   MarkdownEditor: ({
     value,
+    readOnly,
+    placeholder,
     onChange,
     onBlur,
     onReady,
   }: {
     value: string;
+    readOnly: boolean;
+    placeholder: string;
     onChange: (next: string) => void;
     onBlur: () => void;
     onReady: (api: unknown) => void;
@@ -43,6 +47,8 @@ vi.mock("../editor", () => ({
       <textarea
         data-testid="page"
         value={value}
+        readOnly={readOnly}
+        placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
         onBlur={onBlur}
       />
@@ -335,5 +341,36 @@ describe("the 8/21 incident shape", () => {
     expect(vault.contentOf(todayName())).toContain("今天寫的新句子。");
     // and the open page was not hijacked by the landing write
     expect(page().value).toContain("八月十八的字。");
+  });
+});
+
+describe("a past day opened from the city", () => {
+  // only the notebook seals a page; the plain panel the rest run in does not
+  beforeEach(() => window.history.replaceState(null, "", "/"));
+  afterEach(() => window.history.replaceState(null, "", "/?oldnotes"));
+
+  const past = (n: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() - n);
+    return { name: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.md`, short: `${d.getMonth() + 1}/${d.getDate()}` };
+  };
+
+  it("can be filled in when nothing was written on it, and says that is what this is", async () => {
+    const day = past(8);
+    openPanel({ requestOpen: { file: day.name, n: 1 } });
+    await settle();
+    expect(page().readOnly).toBe(false);
+    expect(page().placeholder).toBe("notes.editor.placeholder.past");
+    expect(screen.getByText(`notes.fill ${day.short}`)).toBeTruthy();
+  });
+
+  it("is for reading when it was", async () => {
+    const day = past(8);
+    vault.files.set(day.name, { content: "寫過了", mtime: 1 });
+    openPanel({ requestOpen: { file: day.name, n: 1 }, pages: [day.name] });
+    await settle();
+    expect(page().value).toContain("寫過了");
+    expect(page().readOnly).toBe(true);
+    expect(screen.queryByText(`notes.fill ${day.short}`)).toBeNull();
   });
 });

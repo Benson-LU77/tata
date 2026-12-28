@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, RangeSetBuilder } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, RangeSet, RangeSetBuilder } from "@codemirror/state";
 import {
   EditorView,
   keymap,
@@ -12,11 +12,12 @@ import {
 import type { DecorationSet } from "@codemirror/view";
 import { history, defaultKeymap, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { syntaxHighlighting, HighlightStyle, syntaxTree } from "@codemirror/language";
-import { autocompletion, closeCompletion, startCompletion } from "@codemirror/autocomplete";
+import { autocompletion, closeCompletion, completionStatus, currentCompletions, moveCompletionSelection, startCompletion } from "@codemirror/autocomplete";
 import { tooltips } from "@codemirror/view";
 import type { CompletionContext, Completion } from "@codemirror/autocomplete";
 import { markdown, markdownLanguage, markdownKeymap } from "@codemirror/lang-markdown";
 import { stampRows, stampMenu } from "../lib/city/sprites/stamps";
+import { TOOL_PAL, TOOL_PX } from "../lib/game/icons";
 import { tags } from "@lezer/highlight";
 import { sentenceAt } from "../lib/notes/sentence";
 
@@ -32,7 +33,9 @@ export type EditorApi = {
   sentence: () => string;
   focus: () => void;
   cursorToEnd: () => void;
-  /** insert text at the cursor (the toolbar's stamps use this) */
+  /** open the menu "/" opens, without the "/" */
+  tools: () => void;
+  /** insert text at the cursor */
   insert: (text: string) => void;
 };
 
@@ -103,6 +106,36 @@ const taskField = StateField.define<DecorationSet>({
 
 const STAMP_PAL = ["#06070a", "#0d0f13", "#171a20", "#2a2e36", "#4a4f59", "#8b9099", "#c9ccd2", "#f2f3f5"];
 
+/** a drawing as an <img>, one pixel to a dot; the sheet says how big a dot is.
+ *  Not a canvas: a GPU reset blanks those, and nobody would draw it again */
+const drawn = new Map<string[], string>();
+function pixels(rows: string[], className: string, pal: string[] = STAMP_PAL): HTMLImageElement {
+  let src = drawn.get(rows);
+  if (!src) {
+    const canvas = document.createElement("canvas");
+    canvas.width = rows[0].length;
+    canvas.height = rows.length;
+    const ctx = canvas.getContext("2d");
+    rows.forEach((row, y) =>
+      Array.from(row).forEach((ch, x) => {
+        if (!ctx || ch === ".") return;
+        ctx.fillStyle = pal[Number(ch)] ?? pal[0];
+        ctx.fillRect(x, y, 1, 1);
+      }),
+    );
+    src = canvas.toDataURL();
+    drawn.set(rows, src);
+  }
+  const img = document.createElement("img");
+  img.className = className;
+  img.src = src;
+  img.alt = "";
+  img.draggable = false;
+  img.style.setProperty("--w", String(rows[0].length));
+  img.style.setProperty("--h", String(rows.length));
+  return img;
+}
+
 class StampWidget extends WidgetType {
   constructor(readonly name: string) {
     super();
@@ -111,29 +144,9 @@ class StampWidget extends WidgetType {
     return other.name === this.name;
   }
   toDOM() {
-    const rows = stampRows(this.name);
-    const canvas = document.createElement("canvas");
-    canvas.className = "cm-stamp";
-    if (!rows) return canvas;
-    const w = rows[0].length;
-    const h = rows.length;
-    canvas.width = w;
-    canvas.height = h;
-    const scale = Math.max(1, Math.round(18 / h));
-    canvas.style.width = `${w * scale}px`;
-    canvas.style.height = `${h * scale}px`;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      for (let y = 0; y < h; y += 1) {
-        for (let x = 0; x < w; x += 1) {
-          const ch = rows[y][x];
-          if (ch === ".") continue;
-          ctx.fillStyle = STAMP_PAL[ch.charCodeAt(0) - 48] ?? STAMP_PAL[4];
-          ctx.fillRect(x, y, 1, 1);
-        }
-      }
-    }
-    return canvas;
+    const img = pixels(stampRows(this.name) ?? ["."], "cm-stamp");
+    img.alt = this.name;
+    return img;
   }
   ignoreEvent() {
     return true;
@@ -142,15 +155,13 @@ class StampWidget extends WidgetType {
 
 const STAMP_RE = /::([\p{L}\p{N}_]+)::/gu;
 
+/** a stamp is a drawing from the moment it is made, the line being written
+ *  included: its text is for the file, and showing it taught nobody anything */
 function buildStampDecorations(state: EditorState): DecorationSet {
-  const cursorLine = state.doc.lineAt(state.selection.main.head).number;
   const builder = new RangeSetBuilder<Decoration>();
   for (let lineNo = 1; lineNo <= state.doc.lines; lineNo += 1) {
-    if (lineNo === cursorLine) continue; // stay editable under the cursor
     const line = state.doc.line(lineNo);
-    STAMP_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = STAMP_RE.exec(line.text)) !== null) {
+    for (const m of line.text.matchAll(STAMP_RE)) {
       if (!stampRows(m[1])) continue;
       builder.add(
         line.from + m.index,
@@ -165,9 +176,13 @@ function buildStampDecorations(state: EditorState): DecorationSet {
 const stampField = StateField.define<DecorationSet>({
   create: buildStampDecorations,
   update(deco, tr) {
-    return tr.docChanged || tr.selection ? buildStampDecorations(tr.state) : deco;
+    return tr.docChanged ? buildStampDecorations(tr.state) : deco;
   },
-  provide: (field) => EditorView.decorations.from(field),
+  // one press of the delete key takes the whole drawing, and the caret steps over it
+  provide: (field) => [
+    EditorView.decorations.from(field),
+    EditorView.atomicRanges.of((view) => view.state.field(field, false) ?? RangeSet.empty),
+  ],
 });
 
 /* ---------- what to begin with: gone at the first word ---------- */
@@ -195,6 +210,7 @@ class PromptWidget extends WidgetType {
  *  own placeholder would wait for ever */
 const UNTOUCHED = /^(?:#{6} \d{2}:\d{2})?\s*$/;
 const promptComp = new Compartment();
+const sizeComp = new Compartment();
 const prompt = (text: string) => [
   EditorView.contentAttributes.of({ "aria-placeholder": text }),
   EditorView.decorations.compute(["doc"], (state) =>
@@ -418,103 +434,125 @@ function tagClick(getOpen: () => ((tag: string) => void) | undefined) {
     Measured against the whole page, it would open underneath the keys. */
 function visibleSpace(view: EditorView) {
   const root = document.documentElement;
-  // With the keys up the open book has already been laid out in what is left.
-  // Its paper is the better answer: asked at the moment of a keystroke, a
-  // phone on iOS 27 gave a view that reached under its own keyboard.
-  const paper = root.classList.contains("kb-open") && view.dom.closest(".book-page-right")?.getBoundingClientRect();
-  if (paper) return { top: paper.top, left: paper.left, bottom: paper.bottom, right: paper.right };
   const vv = window.visualViewport;
   const top = vv?.offsetTop ?? 0;
   const inset = parseFloat(getComputedStyle(root).getPropertyValue("--safe-top")) || 0;
-  return {
+  const seen = {
     top: top + inset,
     left: 0,
     bottom: vv ? top + vv.height : root.clientHeight,
     right: root.clientWidth,
   };
+  // a menu belongs to the page it writes on: it opens over the paper, and
+  // turns upward where the paper ends
+  const page = view.dom.closest(".book-page-right")?.getBoundingClientRect();
+  if (!page) return seen;
+  const paper = { top: page.top, left: page.left, bottom: page.bottom - 4, right: page.right - 4 };
+  // With the keys up the open book has already been laid out in what is left.
+  // Its paper is the better answer: asked at the moment of a keystroke, a
+  // phone on iOS 27 gave a view that reached under its own keyboard.
+  if (root.classList.contains("kb-open")) return paper;
+  return { ...paper, top: Math.max(seen.top, paper.top), bottom: Math.min(seen.bottom, paper.bottom) };
 }
 
 /* ---------- slash commands ---------- */
 
-/** command metadata: bilingual name + what it actually inserts */
-const SLASH_DEFS: { label: string; en: string; zh: string; preview: string }[] = [
-  { label: "/todo", en: "to-do checkbox", zh: "待辦核取方塊", preview: "- [ ] …" },
-  { label: "/list", en: "bullet list", zh: "項目符號清單", preview: "- …" },
-  { label: "/numbered", en: "numbered list", zh: "編號清單", preview: "1. …" },
-  { label: "/h2", en: "section heading", zh: "大標題", preview: "## …" },
-  { label: "/h3", en: "small heading", zh: "小標題", preview: "### …" },
-  { label: "/quote", en: "quote block", zh: "引言區塊", preview: "> …" },
-  { label: "/stamp", en: "pixel stamp picker", zh: "像素印章（也可直接輸入 ::）", preview: "::貓:: → 🐱" },
+/** which menu a button asked for. The "/" and "::" menus open on what was
+ *  typed; asked for by hand there is nothing typed, and nothing left behind
+ *  on the page when it is closed again */
+const ask = StateEffect.define<"tools" | "stamps">();
+const askedFor = StateField.define<"tools" | "stamps" | null>({
+  create: () => null,
+  update(was, tr) {
+    for (const e of tr.effects) if (e.is(ask)) return e.value;
+    return tr.docChanged || tr.selection ? null : was;
+  },
+});
+function openMenu(view: EditorView, which: "tools" | "stamps") {
+  view.focus();
+  view.dispatch({ effects: [ask.of(which), EditorView.scrollIntoView(view.state.selection.main.head, { yMargin: 28 })] });
+  startCompletion(view);
+}
+
+/** a line of the menu with the drawing that stands for it */
+type Drawn = Completion & { px?: string[]; pal?: string[] };
+
+const SLASH_DEFS: { label: string; en: string; zh: string; px: string[]; prefix?: string }[] = [
+  { label: "/todo", en: "To-do", zh: "待辦事項", px: TOOL_PX.todo, prefix: "- [ ] " },
+  { label: "/list", en: "List", zh: "項目清單", px: TOOL_PX.list, prefix: "- " },
+  { label: "/numbered", en: "Numbered list", zh: "編號清單", px: TOOL_PX.numbered, prefix: "1. " },
+  { label: "/h2", en: "Heading", zh: "大標題", px: TOOL_PX.heading, prefix: "## " },
+  { label: "/h3", en: "Small heading", zh: "小標題", px: TOOL_PX.small, prefix: "### " },
+  { label: "/stamp", en: "Stamps", zh: "印章", px: TOOL_PX.stamp },
 ];
 
+/** the mark goes to the head of the line, wherever on it the menu was opened */
+const markLine =
+  (prefix: string) =>
+  (view: EditorView, _completion: Completion, from: number, to: number) => {
+    const line = view.state.doc.lineAt(from);
+    const old = line.text.match(PREFIX_RE)!;
+    const start = line.from + old[1].length;
+    const end = Math.min(from, line.from + old[0].length);
+    const set = view.state.changes([
+      { from: start, to: end, insert: prefix },
+      { from, to, insert: "" },
+    ]);
+    view.dispatch({ changes: set, selection: { anchor: set.mapPos(to, 1) } });
+  };
+
 function slashSource(
-  getChannel: () => string,
   getLang: () => "en" | "zh",
   getTemplates: () => { name: string; content: string }[],
 ) {
   return (context: CompletionContext) => {
     const match = context.matchBefore(/\/\w*$/);
-    if (!match) return null;
-    const before = context.state.doc.sliceString(
-      Math.max(0, match.from - 1),
-      match.from,
-    );
-    if (before !== "" && before !== "\n" && before !== " ") return null;
-
-    const stamp = () => {
-      const now = new Date();
-      const pad = (n: number) => String(n).padStart(2, "0");
-      const ch = getChannel();
-      return `> ${pad(now.getHours())}:${pad(now.getMinutes())}${ch ? ` · ${ch}` : ""}\n\n`;
-    };
-    const insert = (text: string): Completion["apply"] =>
-      (view, _completion, from, to) => {
-        view.dispatch({
-          changes: { from, to, insert: text },
-          selection: { anchor: from + text.length },
-        });
-      };
+    const asked = context.state.field(askedFor) === "tools";
+    if (!match && !asked) return null;
+    if (match) {
+      const before = context.state.doc.sliceString(
+        Math.max(0, match.from - 1),
+        match.from,
+      );
+      if (before !== "" && before !== "\n" && before !== " ") return null;
+    }
 
     const lang = getLang();
-    const meta = (label: string) => {
-      const d = SLASH_DEFS.find((x) => x.label === label);
-      return d
-        ? { detail: lang === "zh" ? d.zh : d.en, info: d.preview }
-        : { detail: "", info: "" };
-    };
     // boost keeps the menu in most-used order (CM sorts alphabetically
-    // otherwise) — and makes /todo, not /divider, the Enter default
-    const options: Completion[] = [
-      { label: "/todo", ...meta("/todo"), boost: 9, apply: insert("- [ ] ") },
-      { label: "/list", ...meta("/list"), boost: 8, apply: insert("- ") },
-      { label: "/numbered", ...meta("/numbered"), boost: 7, apply: insert("1. ") },
-      { label: "/h2", ...meta("/h2"), boost: 6, apply: insert("## ") },
-      { label: "/h3", ...meta("/h3"), boost: 5, apply: insert("### ") },
-      { label: "/quote", ...meta("/quote"), boost: 4, apply: insert("> ") },
-      {
-        label: "/stamp",
-        ...meta("/stamp"),
-        boost: 4.5,
-        apply: (view, _completion, from, to) => {
-          view.dispatch({
-            changes: { from, to, insert: "::" },
-            selection: { anchor: from + 2 },
-          });
-          window.setTimeout(() => startCompletion(view), 30);
-        },
-      },
+    // otherwise) — and makes /todo, not a template, the Enter default
+    const options: Drawn[] = [
+      ...SLASH_DEFS.map(({ label, en, zh, px, prefix }, i) => ({
+        label,
+        displayLabel: lang === "zh" ? zh : en,
+        detail: label,
+        px,
+        pal: TOOL_PAL,
+        boost: 9 - i,
+        apply: prefix
+          ? markLine(prefix)
+          : (view: EditorView, _completion: Completion, from: number, to: number) => {
+              view.dispatch({ changes: { from, to, insert: "" } });
+              window.setTimeout(() => openMenu(view, "stamps"), 30);
+            },
+      })),
       ...getTemplates().map((tpl) => ({
         label: `/${tpl.name}`,
         detail: lang === "zh" ? "自訂模板" : "your template",
-        info: tpl.content.split("\n")[0] || tpl.name,
-        apply: insert(tpl.content),
+        apply: (view: EditorView, _completion: Completion, from: number, to: number) => {
+          view.dispatch({
+            changes: { from, to, insert: tpl.content },
+            selection: { anchor: from + tpl.content.length },
+          });
+        },
       })),
     ];
-    return { from: match.from, options, validFor: /^\/\w*$/ };
+    return match
+      ? { from: match.from, options, validFor: /^\/\w*$/ }
+      : { from: context.pos, options, filter: false };
   };
 }
 
-/* ---------- ::stamp:: autocomplete ---------- */
+/* ---------- ::stamp:: picker ---------- */
 
 function stampSource(lang: () => "en" | "zh" | undefined) {
   return (context: CompletionContext) => {
@@ -522,10 +560,18 @@ function stampSource(lang: () => "en" | "zh" | undefined) {
     if (context.view?.composing) return null;
     // fullwidth colons count: a Chinese IME types :: without switching
     const match = context.matchBefore(/[:\uff1a]{2}[\p{L}\p{N}_]*$/u);
-    if (!match) return null;
-    const options: Completion[] = stampMenu(lang() === "zh" ? "zh" : "en").map(({ insert, id }) => ({
+    const asked = context.state.field(askedFor) === "stamps";
+    if (!match && !asked) return null;
+    // the colons that close a name typed by hand do not open another
+    const line = context.state.doc.lineAt(context.pos);
+    const name = match && line.text.slice(0, match.from - line.from).match(/::([\p{L}\p{N}_]+)$/u);
+    if (name && stampRows(name[1])) return null;
+    const menu = stampMenu(lang() === "zh" ? "zh" : "en");
+    const options: Drawn[] = menu.map(({ insert, id }, i) => ({
       label: `::${insert}::`,
-      detail: id,
+      displayLabel: insert,
+      px: stampRows(id)!,
+      boost: 99 - i, // the order they were laid out in, not the alphabet's
       apply: (view: EditorView, _c: Completion, from: number, to: number) => {
         const text = `::${insert}:: `;
         view.dispatch({
@@ -534,9 +580,30 @@ function stampSource(lang: () => "en" | "zh" | undefined) {
         });
       },
     }));
-    return { from: match.from, options, validFor: /^[:\uff1a]{2}[\p{L}\p{N}_]*$/u };
+    return match
+      ? { from: match.from, options, validFor: /^[:\uff1a]{2}[\p{L}\p{N}_]*$/u }
+      : { from: context.pos, options, filter: false };
   };
 }
+
+/** the stamps lie in rows and columns, so the arrows go by both */
+const inStamps = (state: EditorState) =>
+  completionStatus(state) === "active" && Boolean(currentCompletions(state)[0]?.label.startsWith("::"));
+const stampStep = (forward: boolean, byRow: boolean) => (view: EditorView) => {
+  if (!inStamps(view.state)) return false;
+  const list = document.querySelector(".cm-stamps ul");
+  const across = byRow && list ? getComputedStyle(list).gridTemplateColumns.split(" ").length : 1;
+  for (let i = 0; i < across; i += 1) moveCompletionSelection(forward)(view);
+  return true;
+};
+const stampKeys = Prec.highest(
+  keymap.of([
+    { key: "ArrowRight", run: stampStep(true, false) },
+    { key: "ArrowLeft", run: stampStep(false, false) },
+    { key: "ArrowDown", run: stampStep(true, true) },
+    { key: "ArrowUp", run: stampStep(false, true) },
+  ]),
+);
 
 /* ---------- [[wikilink]] autocomplete ---------- */
 
@@ -663,7 +730,6 @@ export function MarkdownEditor({
   value,
   docVersion,
   readOnly = false,
-  channelName,
   placeholder,
   pages = [],
   onChange,
@@ -672,6 +738,7 @@ export function MarkdownEditor({
   onOpenPage,
   lang,
   templates,
+  size,
   onOpenTag,
   photo,
   onOpenPhoto,
@@ -684,7 +751,6 @@ export function MarkdownEditor({
   docVersion?: number;
   /** sealed pages show their words but take no new ones */
   readOnly?: boolean;
-  channelName: string;
   placeholder: string;
   /** vault page names for [[wikilink]] autocomplete */
   pages?: string[];
@@ -692,6 +758,8 @@ export function MarkdownEditor({
   lang?: "en" | "zh";
   /** vault templates joining the slash menu */
   templates?: { name: string; content: string }[];
+  /** how large the writing is set; the sheet does the work, the caret has to be told */
+  size?: string;
   /** a #tag was clicked */
   onOpenTag?: (tag: string) => void;
   /** the photo lying on top of the page, if it has one */
@@ -705,7 +773,6 @@ export function MarkdownEditor({
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const channelRef = useRef(channelName);
   const pagesRef = useRef(pages);
   const openPageRef = useRef(onOpenPage);
   const langRef = useRef(lang ?? "en");
@@ -715,7 +782,6 @@ export function MarkdownEditor({
   const callbacksRef = useRef({ onChange, onBlur, onReady });
 
   useEffect(() => {
-    channelRef.current = channelName;
     pagesRef.current = pages;
     openPageRef.current = onOpenPage;
     langRef.current = lang ?? "en";
@@ -723,7 +789,7 @@ export function MarkdownEditor({
     openTagRef.current = onOpenTag;
     openPhotoRef.current = onOpenPhoto;
     callbacksRef.current = { onChange, onBlur, onReady };
-  }, [channelName, pages, onChange, onBlur, onReady, onOpenPage, lang, templates, onOpenTag, onOpenPhoto]);
+  }, [pages, onChange, onBlur, onReady, onOpenPage, lang, templates, onOpenTag, onOpenPhoto]);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -758,10 +824,10 @@ export function MarkdownEditor({
           // coordinates measured against the viewport land thousands of
           // pixels away once an ancestor transform is in play.
           tooltips({ parent: document.body, position: "fixed", tooltipSpace: visibleSpace }),
+          stampKeys, // before the menu's own keys, or they are never asked
           autocompletion({
             override: [
               slashSource(
-                () => channelRef.current,
                 () => langRef.current,
                 () => templatesRef.current,
               ),
@@ -770,7 +836,17 @@ export function MarkdownEditor({
             ],
             icons: false,
             defaultKeymap: true,
+            tooltipClass: (state) => (inStamps(state) ? "cm-stamps" : ""),
+            addToOptions: [
+              {
+                render: (completion: Drawn) =>
+                  completion.px ? pixels(completion.px, "cm-option-px", completion.pal) : null,
+                position: 10,
+              },
+            ],
           }),
+          askedFor,
+          sizeComp.of([]),
           promptComp.of(prompt(placeholder)),
           editableComp.of(EditorView.editable.of(!readOnly)),
           inlineKeys,
@@ -808,6 +884,7 @@ export function MarkdownEditor({
         view.dispatch({ selection: { anchor: end }, effects: EditorView.scrollIntoView(end, { yMargin: 28 }) });
         view.focus();
       },
+      tools: () => openMenu(view, "tools"),
       insert: (text: string) => {
         const { from, to } = view.state.selection.main;
         view.dispatch({
@@ -902,6 +979,12 @@ export function MarkdownEditor({
   useEffect(() => {
     viewRef.current?.dispatch({ effects: promptComp.reconfigure(prompt(placeholder)) });
   }, [placeholder]);
+
+  // the paper is as tall as before, so nothing else says its lines are not:
+  // without this the caret stays where the old size had it
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: sizeComp.reconfigure(EditorView.theme({})) });
+  }, [size]);
 
   const dots = photo?.dots;
   const label = photo?.label;

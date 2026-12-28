@@ -31,6 +31,8 @@ export type DocSnapshot = {
    *  the editor accepts external content on version change and at no
    *  other time, so ordinary typing can never be interrupted */
   docVersion: number;
+  /** the day on which this past page may be filled in, null if on none */
+  fillingOn: string | null;
 };
 
 type WriteResult =
@@ -67,11 +69,57 @@ const pad = (n: number) => String(n).padStart(2, "0");
  * "2026-08-25.md". Matching only the first shape left every backfilled page
  * editable forever, which put two kinds of past under two different rules
  * for no reason but a space.
+ *
+ * A name cannot say whether the day was left dark, so the store does:
+ * `fillingOn` is the day this page may be filled in. `pages` are the ones
+ * that exist, since a day with a page of its own is not a dark one.
  */
-export function isSealed(file: string | null, today: string): boolean {
+export function isSealed(
+  file: string | null,
+  today: string,
+  fillingOn: string | null = null,
+  pages: readonly string[] = [],
+): boolean {
   if (!file) return false;
   if (!/^\d{4}-\d{2}-\d{2}[ .]/.test(file)) return false;
-  return file.slice(0, 10) < today;
+  return file.slice(0, 10) < today && !isFilling(file, today, fillingOn, pages);
+}
+
+/** a past day being written after the fact, rather than read */
+export function isFilling(
+  file: string | null,
+  today: string,
+  fillingOn: string | null,
+  pages: readonly string[] = [],
+): boolean {
+  if (!file || !BARE_DAY.test(file) || fillingOn !== today) return false;
+  const day = file.slice(0, 10);
+  return day < today && !pages.some((p) => p !== file && p.startsWith(day));
+}
+
+/** the name a past day gets when it is written later: its date, nothing else */
+const BARE_DAY = /^\d{4}-\d{2}-\d{2}\.md$/;
+
+/* Which past days were begun today, so that closing the book does not seal a
+   page half written. Kept on the device and not read off the file's date,
+   which a sync or a backup coming home can make anything at all. */
+const FILLED_KEY = "tata.filled";
+
+function begunToday(): string[] {
+  try {
+    const was = JSON.parse(window.localStorage.getItem(FILLED_KEY) ?? "null");
+    return was?.day === todayStamp() && Array.isArray(was.files) ? was.files : [];
+  } catch {
+    return [];
+  }
+}
+
+function markBegun(file: string) {
+  const files = begunToday();
+  if (files.includes(file)) return;
+  try {
+    window.localStorage.setItem(FILLED_KEY, JSON.stringify({ day: todayStamp(), files: [...files, file] }));
+  } catch {}
 }
 
 export function todayStamp() {
@@ -117,6 +165,7 @@ export function createDocStore() {
   let errorKey: string | null = null;
   let conflict: DocConflict | null = null;
   let docVersion = 0;
+  let fillingOn: string | null = null;
 
   /* one write at a time: overlapping flushes carried the same stale base
      and raised a conflict against the user's own words */
@@ -145,10 +194,11 @@ export function createDocStore() {
     conflict: null,
     dirty: false,
     docVersion: 0,
+    fillingOn: null,
   };
 
   function emit() {
-    snapshot = { file: doc.file, content: doc.content, status, errorKey, conflict, dirty, docVersion };
+    snapshot = { file: doc.file, content: doc.content, status, errorKey, conflict, dirty, docVersion, fillingOn };
     for (const fn of listeners) fn();
   }
 
@@ -165,6 +215,8 @@ export function createDocStore() {
     doc = { file, content: text, baseMtime, baseContent };
     dirty = isDirty;
     docVersion += 1;
+    const dark = baseMtime === null && text === ""; // there is no such page yet
+    fillingOn = file && BARE_DAY.test(file) && (dark || begunToday().includes(file)) ? todayStamp() : null;
     if (isDirty) armSave(); // a resumed draft flushes on its own, like typing
     emit();
   }
@@ -473,6 +525,7 @@ export function createDocStore() {
     // the tuple always travels together — text belongs to this file
     doc = { ...doc, file, content: next };
     dirty = true;
+    if (fillingOn === todayStamp()) markBegun(file);
     if (status === "saved") status = "idle";
     emit();
     callbacks.onWords?.(file, countWords(next), leadOf(next));

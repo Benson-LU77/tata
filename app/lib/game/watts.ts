@@ -146,6 +146,19 @@ function prevDate(date: string): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 
+/** filled in on `date`: a day three back or more, under the bare name the app
+ *  gives a page born after its day. The time on the file alone would count
+ *  every old page somebody only corrected */
+function filledOn(m: NoteMetric, date: string): boolean {
+  if (!/(^|\/)\d{4}-\d{2}-\d{2}\.md$/.test(m.file) || localDay(m.mtime) !== date) return false;
+  return new Date(date + "T00:00:00Z").getTime() - new Date(m.date + "T00:00:00Z").getTime() > 2 * DAY;
+}
+
+function localDay(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 type OrderDef = {
   id: string;
   name: string;
@@ -162,7 +175,7 @@ const ORDER_POOL: OrderDef[] = [
   { id: "twonights", name: "Two nights in a row", bonus: 8,
     done: (d, all, date) => d.length >= 1 && all.some((m) => m.date === prevDate(date)) },
   { id: "backfill", name: "Fill a past empty day", bonus: 12,
-    done: (d) => d.some((m) => Math.floor(m.mtime / DAY) * DAY - new Date(m.date + "T00:00:00Z").getTime() > 2 * DAY) },
+    done: (_, all, date) => all.some((m) => filledOn(m, date)) },
   { id: "settle", name: "Reach 150 words", bonus: 8, done: (d) => d.reduce((s, m) => s + m.words, 0) >= 150 },
   { id: "threenights", name: "Three nights running", bonus: 12,
     done: (d, all, date) =>
@@ -211,7 +224,9 @@ export function favourOrderId(metrics: NoteMetric[], date: string): string | nul
 }
 
 export function orderBonus(metrics: NoteMetric[]): number {
-  const dates = [...new Set(metrics.map((m) => m.date))];
+  const dates = new Set(metrics.map((m) => m.date));
+  // an evening spent on a past day may have no page of its own
+  for (const m of metrics) if (filledOn(m, localDay(m.mtime))) dates.add(localDay(m.mtime));
   let total = 0;
   for (const date of dates) {
     const orders = workOrders(metrics, date);

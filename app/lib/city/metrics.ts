@@ -10,6 +10,7 @@ import type { ObsidianClient } from "../obsidian";
 import { cityCache, drafts } from "../drafts";
 import { logDebug } from "../debuglog";
 import type { NoteMetric } from "./layout";
+import { withoutStamps } from "./sprites/stamps";
 
 export type { NoteMetric };
 
@@ -46,7 +47,7 @@ export function snippetOf(text: string, query: string): string {
   const q = query.trim().toLowerCase();
   if (!q) return "";
   for (const raw of bodyOf(text).split("\n")) {
-    const line = bare(raw);
+    const line = bare(raw).replace(/::([\p{L}\p{N}_]+)::/gu, "$1"); // a stamp is found by its name
     const at = line.toLowerCase().indexOf(q);
     if (at < 0) continue;
     // start a few characters before the word, never inside a surrogate pair
@@ -62,7 +63,7 @@ export function snippetOf(text: string, query: string): string {
 export function leadOf(text: string): string {
   for (const raw of bodyOf(text).split("\n")) {
     if (raw.includes("[!")) continue; // a callout's label is not a sentence
-    const line = bare(raw);
+    const line = withoutStamps(bare(raw));
     if (/[\p{L}\p{N}]/u.test(line)) return Array.from(line).slice(0, 60).join("");
   }
   return "";

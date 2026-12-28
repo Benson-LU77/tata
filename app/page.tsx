@@ -2956,7 +2956,7 @@ export default function Home() {
                 }}
               >
                 <span>{m.date.slice(8)}</span>
-                <strong>{displayFile(m.file).replace(/\.md$/, "")}</strong>
+                <strong>{prettyName(m.file, lang)}</strong>
                 <em>{m.words}{t("notes.wordunit")}</em>
               </button>
             ))}

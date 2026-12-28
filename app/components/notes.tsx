@@ -26,11 +26,12 @@ import { nextFloor } from "../lib/city/plan";
 import { wordWatts } from "../lib/game/watts";
 import { MarkdownEditor } from "./editor";
 import type { EditorApi } from "./editor";
-import { createDocStore, isSealed, newNoteName, todayStamp } from "../lib/notes/doc-store";
+import { createDocStore, isFilling, isSealed, newNoteName, todayStamp } from "../lib/notes/doc-store";
 import { dayTabs, pageNumber } from "../lib/notes/day-tabs";
 import { PageTurn } from "./page-turn";
 import { BookArt } from "./book-art";
 import { DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
+import { withoutStamps } from "../lib/city/sprites/stamps";
 import { PageCamera } from "./page-camera";
 import { PhotoView, usePagePhoto } from "./page-photo";
 import type { DocStore } from "../lib/notes/doc-store";
@@ -79,7 +80,8 @@ const TOLD_KEY = "tata.tools.told";
 
 export function prettyName(raw: string, lang?: "en" | "zh") {
   const file = displayFile(raw);
-  const daily = file.match(/^(\d{4})-(\d{2})-(\d{2}) (Today|Tonight)\.md$/);
+  // a day filled in later is named by its date alone, and is a day like any other
+  const daily = file.match(/^(\d{4})-(\d{2})-(\d{2})(?: (?:Today|Tonight))?\.md$/);
   if (lang === "zh") {
     const d = daily ?? file.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2})\.(\d{2})\.md$/);
     if (!d) return file.replace(/\.md$/, "");
@@ -402,9 +404,10 @@ export function NotesPanel({
       await store.open(name);
       // back on a page that can still be written: ready to go on, like the
       // book is when it opens
-      if (!lockAll && !isSealed(name, todayStamp())) cursorSoon(150);
+      const { file, fillingOn } = store.getSnapshot();
+      if (!lockAll && !isSealed(file, todayStamp(), fillingOn, pages)) cursorSoon(150);
     },
-    [store, cursorSoon, lockAll],
+    [store, cursorSoon, lockAll, pages],
   );
 
   /* first open: resume the freshest unsent draft, else tonight */
@@ -591,7 +594,7 @@ export function NotesPanel({
   }, [tip]);
   /** a tool says what it is for the first time it is used, then no more */
   const introduce = useCallback(
-    (tool: "list" | "todo" | "heading" | "size") => {
+    (tool: "list" | "todo" | "heading" | "size" | "slash") => {
       let told: string[] = [];
       try {
         told = (window.localStorage.getItem(TOLD_KEY) ?? "").split(",").filter(Boolean);
@@ -761,7 +764,9 @@ export function NotesPanel({
 
   /* past days are the record, not the draft: sealed here, editable only
      in Obsidian itself */
-  const sealed = Boolean(lockAll) || (notebookSkin && isSealed(activeFile, todayStamp()));
+  const sealed = Boolean(lockAll) || (notebookSkin && isSealed(activeFile, today, snap.fillingOn, pages));
+  /** a past day left dark, being written now */
+  const filling = !lockAll && isFilling(activeFile, today, snap.fillingOn, pages);
 
   /** sealed for being a past day, not for being the sample city */
   const past = sealed && !lockAll;
@@ -772,8 +777,12 @@ export function NotesPanel({
     editorRef.current?.toggle(tool);
     introduce(tool);
   };
+  const openTools = () => {
+    editorRef.current?.tools();
+    introduce("slash");
+  };
   const pin = () => {
-    const picked = editorRef.current?.getSelection().trim();
+    const picked = withoutStamps(editorRef.current?.getSelection() ?? "");
     // while writing, the sentence the caret is in; a past day has no caret
     const words = picked || (past ? "" : (editorRef.current?.sentence() ?? ""));
     if (!words) {
@@ -1177,9 +1186,11 @@ export function NotesPanel({
             <strong>
               {notebookSkin && nth > 1
                 ? `${prettyName(activeFile ?? `${today} Today.md`, lang).replace(/ · .*$/, "")} · ${t("notes.pageno").replace("{n}", String(nth))}`
-                : activeFile
-                  ? prettyName(activeFile, lang)
-                  : t("notes.today")}
+                : filling && activeFile
+                  ? `${t("notes.fill")} ${activeFile.slice(5, 10).split("-").map(Number).join("/")}`
+                  : activeFile
+                    ? prettyName(activeFile, lang)
+                    : t("notes.today")}
             </strong>
             <span className="bar-side">
               <em>
@@ -1271,11 +1282,17 @@ export function NotesPanel({
                 <PixelIcon rows={TOOL_PX.photo} dot={1} pal={TOOL_PAL} />
               </button>
             )}
-            {/* on a past day: that it is one. Before the first word: how to call
-                the menu, where there is a key for it. Then what tonight is worth */}
+            {!past && (
+              <button type="button" className="tool-slash" onClick={openTools} aria-label={t("notes.tool.hint")}>
+                <PixelIcon rows={TOOL_PX.slash} dot={1} pal={TOOL_PAL} />
+              </button>
+            )}
+            {/* on a past day: that it is one. Before the first word: what the
+                key beside it opens. Then what tonight is worth */}
             <span
               key={past ? `past${nudge}` : "hint"}
               className={"tools-hint" + (past ? " past" + (nudge ? " nudged" : "") : !photo.busy && written <= 0 ? " slash" : "")}
+              onClick={!past && !photo.busy && written <= 0 ? openTools : undefined}
             >
               {/* in whole pieces: the last one is left out where the row is too short for it */}
               {(past
@@ -1284,7 +1301,7 @@ export function NotesPanel({
                   ? [t("photo.busy")]
                   : written <= 0
                     ? [t("notes.tool.hint")]
-                    : [statusLabel, sealed ? "" : `${t("notes.tonight")}${Math.floor(Math.min(105, wordWatts(written)) + 28)}W`].filter(Boolean)
+                    : [statusLabel, sealed ? "" : `${t(filling ? "notes.fill.pay" : "notes.tonight")}${Math.floor(Math.min(105, wordWatts(written)) + 28)}W`].filter(Boolean)
               ).map((piece, i) => (
                 <span key={i}>{(i ? " · " : "") + piece}</span>
               ))}
@@ -1368,6 +1385,7 @@ export function NotesPanel({
           <MarkdownEditor
             lang={lang}
             templates={templates}
+            size={fontSize}
             onOpenTag={onOpenTag}
             onOpenPage={(name) => {
               const file = name.endsWith(".md") ? name : `${name}.md`;
@@ -1376,9 +1394,14 @@ export function NotesPanel({
             value={content}
             readOnly={sealed}
             docVersion={snap.docVersion}
-            channelName=""
             pages={pages}
-            placeholder={t(notebookSkin && nth > 1 ? "notes.editor.placeholder2" : "notes.editor.placeholder")}
+            placeholder={t(
+              filling
+                ? "notes.editor.placeholder.past"
+                : notebookSkin && nth > 1
+                  ? "notes.editor.placeholder2"
+                  : "notes.editor.placeholder",
+            )}
             onChange={(next) => store.edit(next)}
             photo={
               photo.here && photo.here.is !== "none"
