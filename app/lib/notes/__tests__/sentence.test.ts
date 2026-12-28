@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sentenceAt } from "../sentence";
+import { saidAloud, sentenceAt, sentenceUnder } from "../sentence";
 
 /** the caret is where the bar stands */
 const at = (s: string) => sentenceAt(s.replace("|", ""), s.indexOf("|"));
@@ -28,5 +28,25 @@ describe("the sentence under the caret", () => {
     expect(at("###### 18:20\n|")).toBe("");
     expect(at("|")).toBe("");
     expect(at("###### 18:20\n---\n|")).toBe("");
+  });
+});
+
+describe("the sentence under a finger", () => {
+  const under = (s: string) => {
+    const text = s.replace("|", "");
+    const r = sentenceUnder(text, s.indexOf("|"));
+    return r && text.slice(r.from, r.to);
+  };
+  it("is the one touched, without its marks or the space behind it", () => {
+    expect(under("###### 18:20\n今天很累。明|天再說。")).toBe("明天再說。");
+    expect(under("- [ ] 記|得帶傘")).toBe("記得帶傘");
+    expect(under("Ran a |bit. Felt good.")).toBe("Ran a bit.");
+  });
+  it("is never one from another line", () => {
+    expect(under("第一句。\n|\n第二句。")).toBe(null);
+    expect(under("###### 18|:20\n第一句。")).toBe(null);
+  });
+  it("is pinned as it would be read out", () => {
+    expect(saidAloud("###### 18:20\n- [x] 寄**信**\n## 看到 [[鴨子]] ::貓::")).toBe("寄信 看到 鴨子");
   });
 });

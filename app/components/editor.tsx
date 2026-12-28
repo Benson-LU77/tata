@@ -18,7 +18,7 @@ import type { CompletionContext, Completion } from "@codemirror/autocomplete";
 import { markdown, markdownLanguage, markdownKeymap } from "@codemirror/lang-markdown";
 import { stampRows, stampMenu } from "../lib/city/sprites/stamps";
 import { tags } from "@lezer/highlight";
-import { sentenceAt } from "../lib/notes/sentence";
+import { sentenceAt, sentenceUnder } from "../lib/notes/sentence";
 
 /** marks a doc swap that came from opening another page — it is not
  *  an edit, and reporting it as one marked fresh pages dirty and armed
@@ -28,6 +28,11 @@ const External = Annotation.define<boolean>();
 export type EditorApi = {
   toggle: (kind: "list" | "todo" | "heading") => void;
   getSelection: () => string;
+  /** a page that cannot be written has no caret: a tap marks the sentence it
+   *  lands on. False, and nothing marked, where there is none */
+  pick: (x: number, y: number) => boolean;
+  /** let go of what was marked */
+  unpick: () => void;
   /** the sentence the caret stands in, or the one just finished */
   sentence: () => string;
   focus: () => void;
@@ -366,6 +371,8 @@ const taskClick = EditorView.domEventHandlers({
   pointerdown(event, view) {
     const target = event.target as HTMLElement;
     if (!target.classList.contains("cm-taskbox")) return false;
+    // a past day is not ticked off afterwards: it would show, and not be kept
+    if (!view.state.facet(EditorView.editable)) return false;
     const pos = view.posAtDOM(target);
     const line = view.state.doc.lineAt(pos);
     const m = line.text.match(TASK_RE);
@@ -380,49 +387,23 @@ const taskClick = EditorView.domEventHandlers({
   },
 });
 
-/** [[wikilink]] click-to-open — click inside the brackets jumps pages */
-function wikiClick(getOpen: () => ((name: string) => void) | undefined) {
+/** a [[page]] or a #tag is followed with the command key held, as in Obsidian.
+ *  A plain tap is for the words: it sets the caret, or marks the sentence */
+function follow(re: RegExp, getGo: () => ((name: string) => void) | undefined) {
   return EditorView.domEventHandlers({
     pointerdown(event, view) {
-      const open = getOpen();
-      if (!open) return false;
-      const target = event.target as HTMLElement;
-      const pos = view.posAtDOM(target, 0);
+      const go = getGo();
+      if (!go || !(event.metaKey || event.ctrlKey)) return false;
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      if (pos === null) return false;
       const line = view.state.doc.lineAt(pos);
       const col = pos - line.from;
-      const re = /\[\[([^\]]+)\]\]/g;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(line.text)) !== null) {
-        if (col >= m.index && col <= m.index + m[0].length) {
-          open(m[1]);
-          event.preventDefault();
-          return true;
-        }
-      }
-      return false;
-    },
-  });
-}
-
-/** #tag click-to-search */
-function tagClick(getOpen: () => ((tag: string) => void) | undefined) {
-  return EditorView.domEventHandlers({
-    pointerdown(event, view) {
-      const open = getOpen();
-      if (!open) return false;
-      const target = event.target as HTMLElement;
-      const pos = view.posAtDOM(target, 0);
-      const line = view.state.doc.lineAt(pos);
-      const col = pos - line.from;
-      const re = /(^|\s)#([\p{L}\p{N}_/-]+)/gu;
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(line.text)) !== null) {
-        const start = m.index + m[1].length;
-        if (col >= start && col <= start + m[2].length + 1) {
-          open(m[2]);
-          event.preventDefault();
-          return true;
-        }
+      for (const m of line.text.matchAll(re)) {
+        const end = m.index + m[0].length;
+        if (col < end - m[0].trimStart().length || col > end) continue;
+        go(m[1]);
+        event.preventDefault();
+        return true;
       }
       return false;
     },
@@ -708,12 +689,12 @@ export function MarkdownEditor({
   templates?: { name: string; content: string }[];
   /** how large the writing is set; the sheet does the work, the caret has to be told */
   size?: string;
-  /** a #tag was clicked */
+  /** a #tag was followed */
   onOpenTag?: (tag: string) => void;
   /** the photo lying on top of the page, if it has one */
   photo?: PagePhoto | null;
   onOpenPhoto?: () => void;
-  /** open another vault page (wikilink click) */
+  /** open another vault page (wikilink followed) */
   onOpenPage?: (name: string) => void;
   onChange: (next: string) => void;
   onBlur: () => void;
@@ -763,8 +744,8 @@ export function MarkdownEditor({
           stampField,
           markHideField,
           taskClick,
-          wikiClick(() => openPageRef.current),
-          tagClick(() => openTagRef.current),
+          follow(/\[\[([^\]]+)\]\]/g, () => openPageRef.current),
+          follow(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu, () => openTagRef.current),
           // The book plate clips its own contents, so the command menu is
           // hung on the body instead — otherwise it opens inside the page
           // and half of it is simply not there. Fixed, not absolute: the
@@ -824,6 +805,21 @@ export function MarkdownEditor({
         const { from, to } = view.state.selection.main;
         return view.state.sliceDoc(from, to);
       },
+      pick: (x, y) => {
+        const hit = view.posAndSideAtCoords({ x, y }, false);
+        // the paper below the last line answers with that line: the finger
+        // has to be on the row itself, or as near as a finger gets
+        const row = view.coordsAtPos(hit.pos, hit.assoc);
+        const on = row && y > row.top - 8 && y < row.bottom + 8;
+        // and it is on a letter, not between two: the one on that side
+        // (an empty row has none, and must not lend out the row below)
+        const line = view.state.doc.lineAt(hit.pos);
+        const at = Math.min(line.to, hit.pos + (hit.assoc > 0 ? 1 : 0));
+        const found = on && line.text.trim() ? sentenceUnder(view.state.doc.toString(), at) : null;
+        view.dispatch({ selection: found ? { anchor: found.from, head: found.to } : { anchor: 0 } });
+        return Boolean(found);
+      },
+      unpick: () => view.dispatch({ selection: { anchor: view.state.selection.main.head } }),
       sentence: () => sentenceAt(view.state.doc.toString(), view.state.selection.main.head),
       focus: () => view.focus(),
       cursorToEnd: () => {

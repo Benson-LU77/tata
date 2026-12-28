@@ -28,11 +28,11 @@ import { MarkdownEditor } from "./editor";
 import type { EditorApi } from "./editor";
 import { createDocStore, isFilling, isSealed, newNoteName, todayStamp } from "../lib/notes/doc-store";
 import { dayTabs, pageNumber } from "../lib/notes/day-tabs";
+import { saidAloud } from "../lib/notes/sentence";
 import { useTextSize } from "../lib/notes/text-size";
 import { PageTurn } from "./page-turn";
 import { BookArt } from "./book-art";
 import { DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
-import { withoutStamps } from "../lib/city/sprites/stamps";
 import { PageCamera } from "./page-camera";
 import { PhotoView, usePagePhoto } from "./page-photo";
 import type { DocStore } from "../lib/notes/doc-store";
@@ -260,7 +260,10 @@ export function NotesPanel({
     const apply = () => {
       root.style.setProperty("--vvh", `${Math.round(vv.height)}px`);
       root.style.setProperty("--vvt", `${Math.round(vv.pageTop)}px`);
-      root.classList.toggle("kb-open", root.clientHeight - vv.height > 120);
+      const keys = root.clientHeight - vv.height > 120;
+      root.classList.toggle("kb-open", keys);
+      // the keys have gone down: the page goes back to where it was
+      if (window.scrollX || (!keys && window.scrollY)) window.scrollTo(0, keys ? window.scrollY : 0);
     };
     apply();
     vv.addEventListener("resize", apply);
@@ -275,6 +278,24 @@ export function NotesPanel({
       root.classList.remove("kb-open");
     };
   }, []);
+
+  /* The book lies still. A finger moves the words when there are more of them
+     than the page holds, and nothing else: over anything that has nowhere to
+     go, iOS would take the drag for the whole page and slide it about. */
+  useEffect(() => {
+    if (!open) return;
+    const hold = (e: TouchEvent) => {
+      if (!e.cancelable) return;
+      for (let el = e.target as Element | null; el && e.touches.length < 2; el = el.parentElement) {
+        const s = getComputedStyle(el);
+        if (/auto|scroll/.test(s.overflowY) && el.scrollHeight > el.clientHeight) return;
+        if (/auto|scroll/.test(s.overflowX) && el.scrollWidth > el.clientWidth) return;
+      }
+      e.preventDefault();
+    };
+    document.addEventListener("touchmove", hold, { passive: false });
+    return () => document.removeEventListener("touchmove", hold);
+  }, [open]);
 
   const setupSeenRef = useRef(0);
   useEffect(() => {
@@ -756,6 +777,10 @@ export function NotesPanel({
   /** taps on words that cannot be changed: each makes the line that says so blink */
   const [tapped, setTapped] = useState<{ file: string | null; n: number }>({ file: null, n: 0 });
   const nudge = tapped.file === activeFile ? tapped.n : 0;
+  /** the past day a sentence is marked on, waiting for the flag */
+  const [marked, setMarked] = useState<string | null>(null);
+  const pressed = useRef<{ x: number; y: number; at: number } | null>(null);
+  const picked = past && marked !== null && marked === activeFile;
   const pressTool = (tool: "list" | "todo" | "heading") => {
     editorRef.current?.toggle(tool);
     introduce(tool);
@@ -765,15 +790,19 @@ export function NotesPanel({
     introduce("stamp");
   };
   const pin = () => {
-    const picked = withoutStamps(editorRef.current?.getSelection() ?? "");
+    const chosen = saidAloud(editorRef.current?.getSelection() ?? "");
     // while writing, the sentence the caret is in; a past day has no caret
-    const words = picked || (past ? "" : (editorRef.current?.sentence() ?? ""));
+    const words = chosen || (past ? "" : (editorRef.current?.sentence() ?? ""));
     if (!words) {
       say(t(past ? "notes.tip.pick" : "notes.tip.write"));
       return;
     }
     onPin?.(words);
-    say(`${t("notes.tip.pin")}${words.replace(/\s+/g, " ")}`);
+    say(`${t("notes.tip.pin")}${words}`);
+    if (past) {
+      editorRef.current?.unpick();
+      setMarked(null);
+    }
   };
 
   const photoDay = activeFile ? prettyName(activeFile, lang).replace(/ · .*$/, "") : "";
@@ -1260,15 +1289,15 @@ export function NotesPanel({
                 <PixelIcon rows={TOOL_PX.stamp} dot={1} pal={TOOL_PAL} />
               </button>
             )}
-            {/* on a past day: that it is one. Otherwise,
+            {/* on a past day: that it is one, or what a marked sentence is for. Otherwise,
                 once there is a word, what tonight is worth */}
             <span
-              key={past ? `past${nudge}` : "hint"}
-              className={"tools-hint" + (past ? " past" + (nudge ? " nudged" : "") : "")}
+              key={picked ? "picked" : past ? `past${nudge}` : "hint"}
+              className={"tools-hint" + (past ? " past" + (nudge && !picked ? " nudged" : "") : "")}
             >
               {/* in whole pieces: the last one is left out where the row is too short for it */}
               {(past
-                ? [t("notes.past")]
+                ? [t(picked ? "notes.past.picked" : "notes.past")]
                 : photo.busy
                   ? [t("photo.busy")]
                   : written <= 0
@@ -1332,9 +1361,21 @@ export function NotesPanel({
           </div>
           <div
             className="book-page-right"
+            onPointerDown={(e) => {
+              pressed.current = { x: e.clientX, y: e.clientY, at: e.timeStamp };
+            }}
             onClick={(e) => {
-              if (!past || window.getSelection()?.toString()) return;
-              if ((e.target as Element).closest("button, a, .cm-photo, .cm-wikilink, .cm-tag")) return;
+              if (!past || e.detail > 1 || e.metaKey || e.ctrlKey) return;
+              // words drawn over or held down on are a selection of the
+              // reader's own; only a plain tap marks a sentence
+              const from = pressed.current;
+              if (from && (Math.hypot(e.clientX - from.x, e.clientY - from.y) > 8 || e.timeStamp - from.at > 450)) return;
+              if ((e.target as Element).closest("button, a, .cm-photo")) return;
+              if (editorRef.current?.pick(e.clientX, e.clientY)) {
+                setMarked(activeFile);
+                return;
+              }
+              setMarked(null);
               setTapped((was) => ({ file: activeFile, n: was.file === activeFile ? was.n + 1 : 1 }));
             }}
           >

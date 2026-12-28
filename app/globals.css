@@ -2970,6 +2970,14 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
 .notebook .notes-tools button:hover { color: var(--p0); }
 .notebook .notes-tools .tools-hint { color: var(--p4); }
 .notebook .note-cm .cm-content { color: var(--p1); caret-color: var(--p0); }
+/* up and down, for a page with more on it than fits; never sideways */
+.notebook .note-cm .cm-scroller { overflow-x: hidden; overscroll-behavior: contain; touch-action: pan-y; }
+@media (max-width: 900px) {
+  /* room kept under the last line would make a page that fits scroll */
+  .notebook .note-cm .cm-content { padding-bottom: 2px; }
+}
+/* a past day is read, marked and copied from; the city around it is not text */
+.notebook .note-cm .cm-content[contenteditable="false"] { user-select: text; -webkit-user-select: text; }
 .notebook .note-cm .cm-cursor { border-left: 2px solid var(--p0); margin-left: -1px; }
 .notebook .note-cm .cm-selectionBackground,
 .notebook .note-cm .cm-content ::selection { background: rgba(224, 168, 79, .3); }

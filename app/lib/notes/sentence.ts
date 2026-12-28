@@ -12,32 +12,64 @@ const plain = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** a stretch of the page as it would be read out: no hours, no marks */
+export const saidAloud = (text: string) =>
+  plain(
+    text
+      .split("\n")
+      .filter((line) => !HOUR.test(line))
+      .map((line) => line.replace(MARKS, ""))
+      .join(" "),
+  );
+
+type Range = { from: number; to: number };
+
+/** every sentence of a line, by where it stands on the page */
+function sentences(line: string, start: number): Range[] {
+  if (HOUR.test(line)) return [];
+  const head = line.match(MARKS)![0].length;
+  return ([...line.slice(head).matchAll(SENTENCE)] as RegExpMatchArray[])
+    .filter((m) => /[\p{L}\p{N}]/u.test(withoutStamps(m[0])))
+    .map((m) => {
+      const from = start + head + m.index!;
+      return { from, to: from + m[0].trimEnd().length };
+    });
+}
+
+function linesOf(text: string, at: number) {
+  const lines = text.split("\n");
+  const starts: number[] = [];
+  let next = 0;
+  for (const line of lines) {
+    starts.push(next);
+    next += line.length + 1;
+  }
+  const here = Math.max(0, starts.findLastIndex((start) => start <= at));
+  return { here, count: lines.length, on: (n: number) => sentences(lines[n], starts[n]) };
+}
+
+const upTo = (own: Range[], at: number) => own.filter((r) => r.from < at).at(-1) ?? own[0];
+
+/** the sentence a finger is on, on its own line and no other */
+export function sentenceUnder(text: string, at: number): Range | null {
+  const { here, on } = linesOf(text, at);
+  return upTo(on(here), at) ?? null;
+}
+
 /** the sentence the caret stands in or has just finished. On a line without
  *  words it is the last one above, or failing that the first below */
 export function sentenceAt(text: string, at: number): string {
-  const lines = text.split("\n");
-  let start = 0;
-  let here = 0;
-  while (here < lines.length - 1 && start + lines[here].length < at) {
-    start += lines[here].length + 1;
-    here += 1;
-  }
-  const marks = (n: number) => lines[n].match(MARKS)![0].length;
-  const said = (n: number) => (HOUR.test(lines[n]) ? [] : ([...lines[n].slice(marks(n)).matchAll(SENTENCE)] as RegExpMatchArray[]).filter((m) => /[\p{L}\p{N}]/u.test(withoutStamps(m[0]))));
-
-  const own = said(here);
-  if (own.length) {
-    const col = at - start - marks(here);
-    const upTo = own.filter((m) => m.index! < col);
-    return plain((upTo.at(-1) ?? own[0])[0]);
-  }
+  const { here, count, on } = linesOf(text, at);
+  const say = (r: Range) => plain(text.slice(r.from, r.to));
+  const own = upTo(on(here), at);
+  if (own) return say(own);
   for (let n = here - 1; n >= 0; n -= 1) {
-    const above = said(n).at(-1);
-    if (above) return plain(above[0]);
+    const above = on(n).at(-1);
+    if (above) return say(above);
   }
-  for (let n = here + 1; n < lines.length; n += 1) {
-    const below = said(n)[0];
-    if (below) return plain(below[0]);
+  for (let n = here + 1; n < count; n += 1) {
+    const below = on(n)[0];
+    if (below) return say(below);
   }
   return "";
 }

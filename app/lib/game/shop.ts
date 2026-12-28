@@ -211,7 +211,9 @@ const VAULT_FILE = "tata.json";
 function keep<T>(newer: T, older: T, weight: (v: T) => number): T {
   return weight(newer) >= weight(older) ? newer : older;
 }
-const len = (v: string | null | undefined) => (v ?? "").length;
+/** written or not. How long it is says nothing: weighed by length, a short
+ *  name lost to the longer one it had just replaced */
+const said = (v: string | null | undefined) => (v?.trim() ? 1 : 0);
 const count = (v: unknown[] | null | undefined) => (v ?? []).length;
 const keys = (v: object | null | undefined) => Object.keys(v ?? {}).length;
 
@@ -251,8 +253,8 @@ function mergeStates(a: GameState, b: GameState): GameState {
     letters: mergeLetters(a.letters, b.letters),
     stashed: newer.stashed ?? [], // display toggle: the last decision wins
     placedAt: keep(newer.placedAt ?? {}, older.placedAt ?? {}, keys),
-    billboard: keep(newer.billboard ?? null, older.billboard ?? null, (v) => len(v?.text)),
-    name: keep(newer.name ?? "", older.name ?? "", len),
+    billboard: keep(newer.billboard ?? null, older.billboard ?? null, (v) => said(v?.text)),
+    name: keep(newer.name ?? "", older.name ?? "", said),
     talk: mergeTalk(a.talk, b.talk),
     updatedAt: Math.max(a.updatedAt, b.updatedAt),
   };
