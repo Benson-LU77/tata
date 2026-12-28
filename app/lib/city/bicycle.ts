@@ -14,6 +14,8 @@ export type Ride = {
   foot: Spot;
   /** where you pointed, until you have been there */
   goal: Spot | null;
+  /** when you got there, and rang the bell */
+  rang: number | null;
   /** on the way back to where it stands */
   back: boolean;
   /** how far you have come: it turns the wheels */
@@ -32,6 +34,16 @@ const DISMOUNT = 0.55;
 /** how fast it comes round, and how wide it takes a corner */
 const STEER = 6;
 const CORNER = 1.1;
+
+/** there: three rings of the bell, over your head, while it turns about */
+const RINGS = 3;
+const SWING = 0.2;
+/** which side the bell has swung to, or nothing once it has rung */
+export function bellAt(ride: Ride, t: number): 0 | 1 | null {
+  if (ride.rang === null) return null;
+  const n = Math.floor((t - ride.rang) / SWING + 1e-6);
+  return n < 0 || n >= RINGS * 2 ? null : n % 2 ? 1 : 0;
+}
 
 const dist = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 const between = (a: Spot, b: Spot, k: number): Spot => ({ x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k });
@@ -77,7 +89,7 @@ export function mount<T extends Riding>(o: T, plan: CityPlan, way: Way): T {
   const park = o.bench ?? o.at;
   return {
     ...o, path: rounded(park, lapOf(plan, park, way)),
-    ride: { foot: { ...o.at }, goal: null, back: false, rode: 0, parked: null, stood: o.facing },
+    ride: { foot: { ...o.at }, goal: null, rang: null, back: false, rode: 0, parked: null, stood: o.facing },
   };
 }
 
@@ -87,7 +99,7 @@ export function rideTo<T extends Riding>(o: T, to: Spot, way: Way): T {
   const goal = { x: to.x, z: to.z };
   const park = o.bench ?? o.at;
   const path = [...way(o.at, goal).slice(0, -1), goal, ...way(goal, park)];
-  return { ...o, asked: undefined, path: rounded(o.at, path, goal), ride: { ...o.ride, goal, back: false } };
+  return { ...o, asked: undefined, path: rounded(o.at, path, goal), ride: { ...o.ride, goal, rang: null, back: false } };
 }
 
 /** one step on. `over` once you may get off */
@@ -127,7 +139,7 @@ export function rideOn<T extends Riding>(was: T, way: Way, t: number, dt: number
     ride.rode += d;
     const been = path.shift()!;
     Object.assign(at, { x: been.x, z: been.z });
-    if (been === ride.goal) ride.goal = null;
+    if (been === ride.goal) Object.assign(ride, { goal: null, rang: t });
   }
   if (path.length === 0) ride.parked = t;
   return { outing: { ...o, at, path, facing }, moving: path.length > 0, over: false };

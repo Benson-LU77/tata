@@ -1,7 +1,7 @@
 /** round the block on the bicycle, and it always goes back where it was */
 
 import { describe, expect, it } from "vitest";
-import { MOUNT, RIDE_SPEED, rideTo } from "../bicycle";
+import { bellAt, MOUNT, RIDE_SPEED, rideTo } from "../bicycle";
 import { demoMetrics } from "../metrics";
 import { planCity } from "../plan";
 import { aboard, airborne, goOn, letDown, outingFrames, setOut, wayTo, type Outing, type Spot } from "../outing";
@@ -79,6 +79,35 @@ describe("the bicycle", () => {
     expect(away(after[there + 20].at, to)).toBeGreaterThan(0.5);
     expect(after.filter((o) => o.phase === "there").every((o) => o.ride!.parked || airborne(o, 0))).toBe(true);
     expect(after.some((o) => o.ride?.parked && away(o.at, park) < 1e-6)).toBe(true);
+  });
+
+  it("rings its bell where you pointed, as it turns about, and does not stop for it", () => {
+    const to = { x: block.x + BLOCK_SPAN_X + 1.5, z: block.z + 6 };
+    let sent = false;
+    const { been } = ride((o, t) => {
+      if (sent || o.phase !== "there" || t - o.since < 4) return;
+      sent = true;
+      return rideTo(o, to, (a, b) => wayTo(plan, things.slice(1), a, b));
+    });
+    const first = been.findIndex((o) => o.ride?.rang != null);
+    expect(away(been[first].at, to)).toBeLessThan(0.3);
+    const at = been[first].ride!.rang!;
+    const swings = Array.from({ length: 60 }, (_, i) => bellAt(been[first].ride!, at + i / 30));
+    expect(swings[0]).not.toBeNull();
+    expect(swings.filter((s, i) => i > 0 && s !== null && s !== swings[i - 1]).length).toBeGreaterThanOrEqual(5);
+    expect(swings[59]).toBeNull(); // and that is enough
+    for (let i = first + 1; i < first + 36; i += 1) expect(away(been[i].at, been[i - 1].at), `${i}`).toBeGreaterThan(0);
+  });
+
+  it("does not ring on an ordinary round, nor going home because you asked", () => {
+    expect(ride().been.every((o) => o.ride?.rang == null)).toBe(true);
+    let asked = false;
+    const { been } = ride((o, now) => {
+      if (asked || o.phase !== "there" || now - o.since < 6) return;
+      asked = true;
+      return letDown(o, now);
+    });
+    expect(been.every((o) => o.ride?.rang == null)).toBe(true);
   });
 
   it("asked to get off, it takes the bicycle home first", () => {

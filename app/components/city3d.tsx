@@ -26,7 +26,7 @@ import {
 import {
   type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, indoors, letDown, headHome, inked, outingFrames, overhead, setOff, setOut, wayTo, YARD_SECONDS,
 } from "../lib/city/outing";
-import { MOUNT, rideTo } from "../lib/city/bicycle";
+import { MOUNT, bellAt, rideTo } from "../lib/city/bicycle";
 import { RIDE_FOOT, RIDE_ROWS, SADDLE, headed, rideFrame } from "../lib/city/sprites/bicycle";
 import { type Ground, type Room, cellMap, cellUnder, nearestCell, openCells, tether } from "../lib/city/moving";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
@@ -2443,7 +2443,9 @@ export function City3D({
             place(name, by.x, by.y, by.z, h.spriteFrames[name].h * TEXEL, way.mirror, 0);
             hopRef.current.last = saddle;
             const over = skyward(camYaw, 0, RIDE_ROWS + 1);
+            const bell = out.ride ? bellAt(out.ride, t) : null;
             if (out.asked !== undefined && t - out.asked < 1.8) perch("emote_notice", here, over, 1, 0);
+            else if (bell !== null) perch("emote_bell", here, over, 1, bell);
             else if (age > MOUNT && age < 3.2) perch("emote_heart", here, over, 1, 0);
           }
         } else if (out.id === "bench") {
