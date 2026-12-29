@@ -2324,16 +2324,23 @@ export default function Home() {
   );
 
 
+  /** what each page came to by its last keystroke: the city redraws only when
+   *  a storey changes, so the exact count and first line wait here */
+  const latestRef = useRef(new Map<string, { words: number; lead: string }>());
+
   const closeWrite = useCallback(() => {
+    // Esc and N come only this way, never through onPutAway: the archive's
+    // count and first line are brought up to date here for all of them
+    const latest = new Map(latestRef.current);
+    if (latest.size > 0) {
+      setMetrics((prev) => prev.map((m) => (latest.has(m.file) ? { ...m, ...latest.get(m.file) } : m)));
+    }
     writeOpenRef.current = false;
     setWriteOpen(false);
     setFocusFile(null);
     setRequestOpen(null);
   }, []);
 
-  /** what each page came to by its last keystroke: the city redraws only when
-   *  a storey changes, so the exact count and first line wait here */
-  const latestRef = useRef(new Map<string, { words: number; lead: string }>());
   /** how tall each page stood when the book was opened on it */
   const openedAtRef = useRef(new Map<string, number>());
   const firstPageRef = useRef(false);

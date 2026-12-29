@@ -512,12 +512,14 @@ html, body {
   box-shadow: -30px 0 80px rgba(0, 0, 0, .4);
   backdrop-filter: blur(24px);
   transform: translateX(103%);
-  transition: transform .55s var(--ease);
+  transition: transform .55s var(--ease), box-shadow .55s;
   /* the heading keeps its post, and the way out with it: .panel-scroll
      does the scrolling (the depot has its own, .depot-scroll) */
   overflow: hidden;
 }
 .settings-panel[aria-hidden="false"] { transform: translateX(0); }
+/* put away, it stands just past the edge: its shadow would lie on the city */
+.settings-panel[aria-hidden="true"] { box-shadow: none; }
 .panel-scroll {
   flex: 1;
   min-height: 0;
