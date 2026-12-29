@@ -1183,6 +1183,8 @@ export function City3D({
   overture,
   overtureGo,
   overtureFocus,
+  standing,
+  onDrawn,
   wonder,
   ornaments,
   pet = NEW_CAT,
@@ -1254,6 +1256,10 @@ export function City3D({
   overtureGo?: boolean;
   /** close right in on you (the guided opening) or stop at street height */
   overtureFocus?: boolean;
+  /** the buildings are up already: nothing rises when the city appears */
+  standing?: boolean;
+  /** the city is on the glass for the first time */
+  onDrawn?: () => void;
   wonder?: boolean;
   /** street ornaments standing in the city: sprite id + world spot */
   ornaments?: Ornament[];
@@ -1282,6 +1288,10 @@ export function City3D({
   const panRef = useRef({ x: 0, z: 0 });
   const panTargetRef = useRef<{ x: number; z: number } | null>(null);
   const introStartRef = useRef<number | null>(null);
+  const grownRef = useRef(Boolean(standing));
+  const drawnRef = useRef(false);
+  const onDrawnRef = useRef(onDrawn);
+  onDrawnRef.current = onDrawn;
   const rafRef = useRef<number | null>(null);
   const lastDrawRef = useRef(0);
   const dragRef = useRef<{ x: number; y: number; yaw: number; moved: boolean; pan: boolean; px: number; pz: number } | null>(null);
@@ -2981,8 +2991,8 @@ export function City3D({
       // writing mode always outranks the street
       const encC = encRef.current;
       if (encC && !writing) {
-        // somebody walking up to you is the thing to watch: the camera turns
-        // to them and comes back with them
+        // somebody walking up to you: the camera makes room for them beside
+        // you, once, and they walk into it
         const goal = encC.phase === "meet" || (encC.phase === "walk" && encC.approach) ? 1 : encC.phase === "walk" ? 0.35 : 0;
         // eased at both ends: the camera leans in, it does not lunge
         const dtB = Math.min(0.1, dt / 1000);
@@ -3151,6 +3161,10 @@ export function City3D({
       h.renderer.setRenderTarget(null);
       h.renderer.setViewport(0, 0, dw, dh);
       h.renderer.render(h.lensScene, h.quantCam);
+      if (!drawnRef.current && h.creatures.length > 0) {
+        drawnRef.current = true;
+        onDrawnRef.current?.();
+      }
       return animating;
     },
     [applyInstances, applyCreatures, applyWeather, turnTo, stepHeld],
@@ -3560,7 +3574,7 @@ export function City3D({
       scene.add(bMesh);
       hRef.current.beam = bMesh;
     }
-    introStartRef.current = performance.now();
+    introStartRef.current = grownRef.current ? null : performance.now();
     loop();
 
     return () => {

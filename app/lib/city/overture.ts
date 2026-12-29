@@ -39,7 +39,6 @@ export const PHASE_PER_UNIT = (Math.PI * 2) / STRIDE;
 type XZ = { x: number; z: number };
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
-const ease = (v: number) => v * v * (3 - 2 * v);
 /** gentler at both ends: no felt start, no felt stop */
 const glide = (v: number) => v * v * v * (v * (v * 6 - 15) + 10);
 
@@ -97,21 +96,18 @@ export function wonderLook(sec: number): number {
   return e < 0.9 ? 0 : e < 1.7 ? -1.35 : e < 2.1 ? 0 : e < 2.9 ? 1.35 : 0;
 }
 
-/** how far the camera will turn away from you to watch somebody arrive */
-const LOOK_MAX = 11;
-
 /**
- * Where the camera looks while the guide walks over: out at them when they
- * are far, sliding back as they come, and resting between the two of you by
- * the time they stop. Continuous in the distance, so it never jumps.
+ * Where the camera looks while the guide walks over: the middle of the spot
+ * the two of you will stand in, from the start. They walk into the picture.
+ * It used to turn out to them and come back: a third of the screen in half a
+ * second, with you pushed to the edge, and then all of it in reverse.
  */
 export function approachFocus(guide: XZ, hero: XZ): XZ {
   const dx = guide.x - hero.x;
   const dz = guide.z - hero.z;
   const d = Math.hypot(dx, dz);
   if (d < 1e-6) return { x: hero.x, z: hero.z };
-  const toward = d * (0.5 + 0.5 * ease(clamp01((d - 2.6) / 4)));
-  const k = (LOOK_MAX * Math.tanh(toward / LOOK_MAX)) / d;
+  const k = Math.min(d, MEET_GAP) / 2 / d;
   return { x: hero.x + dx * k, z: hero.z + dz * k };
 }
 

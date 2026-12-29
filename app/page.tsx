@@ -101,6 +101,13 @@ const CHIME_KEY = "yeyufm.chime";
 const MAILBOX = "hello@tata.page";
 const HOLD_KEY = "tata.holdknown";
 const WALK_KEY = "tata.walkknown";
+/** going from one city to the other loads the page again. This is left for the
+ *  page that arrives, so it opens in the dark the last one ended in */
+const THROUGH_KEY = "tata.through";
+/** as long as the dark takes to close (.intro-veil--shut) */
+const SHUT_MS = 460;
+/** a city that never says it is drawn (no 3D) is shown anyway */
+const DRAWN_WAIT_MS = 2600;
 
 export default function Home() {
   const [metrics, setMetrics] = useState<NoteMetric[]>([]);
@@ -109,6 +116,31 @@ export default function Home() {
   const [nowTs, setNowTs] = useState(0);
   const [intro, setIntro] = useState(false);
   const [introDone, setIntroDone] = useState(false);
+  /* between the two cities: the dark closes over this one, the page changes
+     behind it, and it opens again once the other city is drawn. No name a
+     second time, no black flash, no towers shooting up */
+  const [through] = useState(() => {
+    try {
+      return typeof window !== "undefined" && window.sessionStorage.getItem(THROUGH_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [shut, setShut] = useState(false);
+  const [cityDrawn, setCityDrawn] = useState(false);
+  const onCityDrawn = useCallback(() => setCityDrawn(true), []);
+  const goTo = useCallback((search: string) => {
+    setShut(true);
+    try {
+      window.sessionStorage.setItem(THROUGH_KEY, "1");
+    } catch {
+      // no storage: the other city opens with its name, as it always did
+    }
+    window.setTimeout(() => {
+      if (search) window.location.search = search;
+      else window.location.href = window.location.pathname;
+    }, SHUT_MS);
+  }, []);
   const [writeOpen, setWriteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1763,7 +1795,7 @@ export default function Home() {
     const firstPage = () => {
       window.localStorage.setItem("tata.visited", "1");
       window.localStorage.setItem("tata.firstpage", "1");
-      window.location.href = window.location.pathname;
+      goTo("");
     };
     const roam = () => {
       tourPhaseRef.current = "done";
@@ -1848,14 +1880,23 @@ export default function Home() {
     if (!seen && !new URLSearchParams(window.location.search).get("demo")) {
       welcomeTimer = window.setTimeout(() => setWelcomeOpen(true), 0);
     }
+    try {
+      window.sessionStorage.removeItem(THROUGH_KEY);
+    } catch {}
     const t1 = window.setTimeout(() => setIntro(true), seen ? 40 : 150);
-    const t2 = window.setTimeout(() => setIntroDone(true), seen ? 420 : 2100);
+    const t2 = window.setTimeout(() => setIntroDone(true), through ? DRAWN_WAIT_MS : seen ? 420 : 2100);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
       if (welcomeTimer !== null) window.clearTimeout(welcomeTimer);
     };
-  }, []);
+  }, [through]);
+  useEffect(() => {
+    if (!through || !cityDrawn) return;
+    // two frames on: the first one is the heavy one
+    const id = window.setTimeout(() => setIntroDone(true), 60);
+    return () => window.clearTimeout(id);
+  }, [through, cityDrawn]);
 
   /* ---------- language ---------- */
 
@@ -2555,6 +2596,8 @@ export default function Home() {
             overture={demoParam || isDemoCity}
             overtureGo={introDone}
             overtureFocus={!demoRoam}
+            standing={through}
+            onDrawn={onCityDrawn}
             wonder={tourWonder}
             ornaments={replayMonth ? NOTHING_BOUGHT.ornaments : ornaments}
             pet={cat}
@@ -2769,7 +2812,7 @@ export default function Home() {
                 type="button"
                 className="welcome-write"
                 onClick={() => {
-                  window.location.search = "?demo=40";
+                  goTo("?demo=40");
                 }}
               >
                 {t("welcome.demo")}
@@ -2781,7 +2824,14 @@ export default function Home() {
 
       <div className="grain" aria-hidden="true" />
 
-      <div className={"intro-veil" + (introDone ? " done" : "")} aria-hidden={introDone}>
+      <div
+        className={
+          "intro-veil" +
+          (shut ? " intro-veil--shut" : introDone ? " done" : "") +
+          (through ? " intro-veil--through" : cityDrawn || !freshVisit ? "" : " intro-veil--dark")
+        }
+        aria-hidden={introDone}
+      >
         <h1 className="intro-brand">Tata</h1>
         <p className="intro-line">{t("intro.line")}</p>
       </div>
@@ -3213,7 +3263,7 @@ export default function Home() {
           type="button"
           className="demo-exit immersion-ui"
           onClick={() => {
-            window.location.search = "";
+            goTo("");
           }}
         >
           {t("demo.exit")}
@@ -4029,7 +4079,7 @@ export default function Home() {
             type="button"
             className="panel-export"
             onClick={() => {
-              window.location.search = "?demo=year&roam=1";
+              goTo("?demo=year&roam=1");
             }}
           >
             {t("settings.demo.replay")}

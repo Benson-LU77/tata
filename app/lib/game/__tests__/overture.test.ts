@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { phrasesOf } from "../../../components/spoken-line";
-import { FOCUS_VIEW, HERO_SPEED, HERO_STOP_S, PHASE_PER_UNIT, STRIDE, SWEEP_VIEW, approachFocus, approachWalk, heroAt, overtureShot, sweepFrom, wonderLook } from "../../city/overture";
+import { FOCUS_VIEW, HERO_SPEED, HERO_STOP_S, MEET_GAP, PHASE_PER_UNIT, STRIDE, SWEEP_VIEW, approachFocus, approachWalk, heroAt, overtureShot, sweepFrom, wonderLook } from "../../city/overture";
 import { MAIL_HEADROOM, mailFrames } from "../letter";
 import { MAIL_ICON } from "../icons";
 import { STAR_PAL } from "../star";
@@ -61,18 +61,15 @@ describe("the opening shot", () => {
 describe("the guide walking over", () => {
   const at = (d: number) => approachFocus({ x: hero.x - d, z: hero.z }, hero);
 
-  it("looks out at them first and ends between the two of you", () => {
-    expect(hero.x - at(7.4).x).toBeGreaterThan(5);
-    expect(hero.x - at(2).x).toBeCloseTo(1, 1);
+  it("frames the place you will both stand, however far off they start", () => {
+    for (const d of [18, 7, 3, MEET_GAP]) expect(hero.x - at(d).x).toBeCloseTo(MEET_GAP / 2, 6);
     expect(at(0)).toEqual(hero);
   });
 
-  it("comes back in one direction, without a jump", () => {
-    for (let d = 18; d > 0.1; d -= 0.05) {
-      const move = at(d - 0.05).x - at(d).x;
-      expect(move).toBeGreaterThanOrEqual(0);
-      expect(move).toBeLessThan(0.12);
-    }
+  it("moves once and never comes back: you stay in the middle of the picture", () => {
+    for (let d = 18; d > MEET_GAP; d -= 0.05) expect(at(d).x).toBeCloseTo(at(18).x, 6);
+    // a phone shows about three units either side of you
+    expect(hero.x - at(18).x).toBeLessThan(1);
   });
 
   it("starts out of the picture and never keeps you waiting", () => {
