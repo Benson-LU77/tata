@@ -480,7 +480,9 @@ export default function Home() {
     if (!("serviceWorker" in navigator)) return;
     let disposed = false;
     const offer = (reg: ServiceWorkerRegistration) => {
-      if (!reg.waiting || disposed) return;
+      // on a first visit the shell being installed also waits for an instant,
+      // with no page of an older version to take over from: nothing is new
+      if (!reg.waiting || disposed || !navigator.serviceWorker.controller) return;
       const waiting = reg.waiting;
       setSwApply(() => () => {
         navigator.serviceWorker.addEventListener(
