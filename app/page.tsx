@@ -3248,6 +3248,7 @@ export default function Home() {
 
       <NotesPanel
         onPutAway={onPutAway}
+        onSound={(what) => hum()[what]()}
         requestArchive={requestArchive}
         look={game.look}
         pet={petAtHand}

@@ -490,7 +490,7 @@ function templateSource(
 
 /* ---------- ::stamp:: picker ---------- */
 
-function stampSource(lang: () => "en" | "zh" | undefined) {
+function stampSource(lang: () => "en" | "zh" | undefined, stamped: () => void) {
   return (context: CompletionContext) => {
     // never poke at a composition in progress — the IME owns the keys
     if (context.view?.composing) return null;
@@ -514,6 +514,7 @@ function stampSource(lang: () => "en" | "zh" | undefined) {
           changes: { from, to, insert: text },
           selection: { anchor: from + text.length },
         });
+        stamped();
       },
     }));
     return match
@@ -667,6 +668,7 @@ export function MarkdownEditor({
   onChange,
   onBlur,
   onMark,
+  onStamp,
   onReady,
   onOpenPage,
   lang,
@@ -704,6 +706,8 @@ export function MarkdownEditor({
   onBlur: () => void;
   /** what is marked now: a whole sentence by a tap, some words, or nothing */
   onMark?: (kind: "sentence" | "words" | null) => void;
+  /** a stamp from the tray has come down on the page */
+  onStamp?: () => void;
   onReady: (api: EditorApi) => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -714,7 +718,7 @@ export function MarkdownEditor({
   const templatesRef = useRef(templates ?? []);
   const openTagRef = useRef(onOpenTag);
   const openPhotoRef = useRef(onOpenPhoto);
-  const callbacksRef = useRef({ onChange, onBlur, onReady, onMark });
+  const callbacksRef = useRef({ onChange, onBlur, onReady, onMark, onStamp });
 
   useEffect(() => {
     pagesRef.current = pages;
@@ -723,8 +727,8 @@ export function MarkdownEditor({
     templatesRef.current = templates ?? [];
     openTagRef.current = onOpenTag;
     openPhotoRef.current = onOpenPhoto;
-    callbacksRef.current = { onChange, onBlur, onReady, onMark };
-  }, [pages, onChange, onBlur, onReady, onMark, onOpenPage, lang, templates, onOpenTag, onOpenPhoto]);
+    callbacksRef.current = { onChange, onBlur, onReady, onMark, onStamp };
+  }, [pages, onChange, onBlur, onReady, onMark, onStamp, onOpenPage, lang, templates, onOpenTag, onOpenPhoto]);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -771,7 +775,10 @@ export function MarkdownEditor({
                 () => templatesRef.current,
               ),
               wikiSource(() => pagesRef.current),
-              stampSource(() => langRef.current),
+              stampSource(
+                () => langRef.current,
+                () => callbacksRef.current.onStamp?.(),
+              ),
             ],
             icons: false,
             defaultKeymap: true,

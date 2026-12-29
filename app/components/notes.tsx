@@ -118,6 +118,7 @@ export function NotesPanel({
   onSaved,
   onActiveFile,
   onPutAway,
+  onSound,
   requestArchive,
   look = DEFAULT_LOOK,
   pet = STREET_CAT,
@@ -159,6 +160,8 @@ export function NotesPanel({
   onActiveFile: (file: string | null) => void;
   /** the notebook was deliberately put away for the day — the city answers */
   onPutAway?: (file: string | null) => void;
+  /** something on the desk made a noise */
+  onSound?: (what: "shutter" | "stamp") => void;
   /** bumped by the compass: open the book straight onto the archive */
   requestArchive?: number;
   /** what you are wearing: you stand on the photo as it comes out */
@@ -1405,6 +1408,7 @@ export function NotesPanel({
           )}
           <MarkdownEditor
             lang={lang}
+            onStamp={() => onSound?.("stamp")}
             templates={templates}
             size={textSize}
             onOpenTag={onOpenTag}
@@ -1450,6 +1454,7 @@ export function NotesPanel({
           look={look}
           pet={pet}
           onUse={(taken) => photo.put(store.claim(), taken)}
+          onShot={() => onSound?.("shutter")}
           onClose={closeCamera}
           t={t}
         />

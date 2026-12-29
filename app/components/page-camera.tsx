@@ -69,6 +69,7 @@ export function PageCamera({
   look,
   pet,
   onUse,
+  onShot,
   onClose,
   t,
 }: {
@@ -79,6 +80,8 @@ export function PageCamera({
   pet: PetAtHand;
   /** true once the photo is on the page */
   onUse: (photo: Blob) => Promise<boolean>;
+  /** the shutter has fallen, and there is a picture */
+  onShot?: () => void;
   onClose: () => void;
   t: (key: string) => string;
 }) {
@@ -430,6 +433,7 @@ export function PageCamera({
     // not one dot differs from the next: that is no picture, however dark the room
     if (taken.light.every((v) => v === taken.light[0])) throw new Error("the lens showed nothing");
     flashRef.current = performance.now();
+    onShot?.();
     // it waits to be framed; one that fits as it is goes straight to print
     if (chosen(sw, sh, l.tall, 0).axis) setStep({ at: "fit", ...taken });
     else print(taken);
