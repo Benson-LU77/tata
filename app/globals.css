@@ -3137,7 +3137,7 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
 .dpad-right { top: 78px; left: 160px; }
 .dpad-core { top: 76px; left: 76px; width: 56px; height: 56px; }
 /* a letter is waiting: it leans on the star, and gives a hop now and then */
-.star-mail { position: absolute; z-index: 1; top: -14px; left: 28px; line-height: 0; pointer-events: none; animation: mail-hop 4s step-end infinite; }
+.star-mail { position: absolute; z-index: 1; top: -14px; left: 37px; line-height: 0; pointer-events: none; animation: mail-hop 4s step-end infinite; }
 .star-mail .depot-thumb { position: static; inset: auto; transform: none; opacity: 1; }
 .dpad-core .star-mail { top: -14px; left: 38px; }
 /* pressed, it comes up close and opens */
@@ -3903,6 +3903,8 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
   border: 0;
   cursor: pointer;
 }
+/* the drawing sits on its button's own centre, not where a shop thumb would */
+.dpad-summon > .depot-thumb { position: static; transform: none; flex: none; }
 .compass-open .dpad-summon { display: none; }
 .city-app:not(.compass-open) .dpad { display: none; }
 .talking .dpad-summon { opacity: .12; pointer-events: none; }
