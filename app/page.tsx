@@ -106,8 +106,10 @@ const WALK_KEY = "tata.walkknown";
 const THROUGH_KEY = "tata.through";
 /** as long as the dark takes to close (.intro-veil--shut) */
 const SHUT_MS = 460;
-/** a city that never says it is drawn (no 3D) is shown anyway */
-const DRAWN_WAIT_MS = 2600;
+/** a city that never says it is drawn is shown anyway */
+const DRAWN_WAIT_MS = 4500;
+/** the city is begun when the name has finished appearing, or by now */
+const NAME_WAIT_MS = 1200;
 
 export default function Home() {
   const [metrics, setMetrics] = useState<NoteMetric[]>([]);
@@ -129,6 +131,11 @@ export default function Home() {
   const [shut, setShut] = useState(false);
   const [cityDrawn, setCityDrawn] = useState(false);
   const onCityDrawn = useCallback(() => setCityDrawn(true), []);
+  /* the name first, and only then the city. Building it holds the phone up for
+     half a second; a title still moving then was thrown back and ran again */
+  const [named, setNamed] = useState(false);
+  const [stage, setStage] = useState(through);
+  const [heldLong, setHeldLong] = useState(false);
   const goTo = useCallback((search: string) => {
     setShut(true);
     try {
@@ -1884,19 +1891,34 @@ export default function Home() {
       window.sessionStorage.removeItem(THROUGH_KEY);
     } catch {}
     const t1 = window.setTimeout(() => setIntro(true), seen ? 40 : 150);
-    const t2 = window.setTimeout(() => setIntroDone(true), through ? DRAWN_WAIT_MS : seen ? 420 : 2100);
+    const t2 = window.setTimeout(() => setHeldLong(true), through ? 0 : seen ? 420 : 2100);
+    const t3 = window.setTimeout(() => setIntroDone(true), DRAWN_WAIT_MS);
+    // in its own typeface from the first frame: a late one would change its shape
+    let t4: number | null = null;
+    let gone = false;
+    const name = () => {
+      if (gone || t4 !== null) return;
+      setNamed(true);
+      t4 = window.setTimeout(() => setStage(true), NAME_WAIT_MS);
+    };
+    const t5 = window.setTimeout(name, 400);
+    void document.fonts?.load('64px "Cubic 11"', "Tata").then(name, name);
     return () => {
+      gone = true;
       window.clearTimeout(t1);
       window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.clearTimeout(t5);
+      if (t4 !== null) window.clearTimeout(t4);
       if (welcomeTimer !== null) window.clearTimeout(welcomeTimer);
     };
   }, [through]);
   useEffect(() => {
-    if (!through || !cityDrawn) return;
-    // two frames on: the first one is the heavy one
+    if (!heldLong || !(cityDrawn || !gl3d)) return;
+    // a moment on: the first frame is the heavy one
     const id = window.setTimeout(() => setIntroDone(true), 60);
     return () => window.clearTimeout(id);
-  }, [through, cityDrawn]);
+  }, [heldLong, cityDrawn, gl3d]);
 
   /* ---------- language ---------- */
 
@@ -2511,7 +2533,7 @@ export default function Home() {
   return (
     <main className={rootClass}>
       <div className="city-field">
-        {gl3d ? (
+        {gl3d && !stage ? null : gl3d ? (
           <City3D
             plan={shownPlan}
             focus={focusFile}
@@ -2828,12 +2850,18 @@ export default function Home() {
         className={
           "intro-veil" +
           (shut ? " intro-veil--shut" : introDone ? " done" : "") +
-          (through ? " intro-veil--through" : cityDrawn || !freshVisit ? "" : " intro-veil--dark")
+          (through ? " intro-veil--through" : cityDrawn || !gl3d ? "" : " intro-veil--dark") +
+          (named ? " named" : "") +
+          (freshVisit ? "" : " intro-veil--again")
         }
         aria-hidden={introDone}
+        onTransitionEnd={(e) => {
+          if (!stage && named && (e.target as HTMLElement).className === "intro-line") requestAnimationFrame(() => setStage(true));
+        }}
       >
         <h1 className="intro-brand">Tata</h1>
-        <p className="intro-line">{t("intro.line")}</p>
+        {/* the language is settled a beat after the page; this is up before that */}
+        <p className="intro-line" suppressHydrationWarning>{makeT(loadLang())("intro.line")}</p>
       </div>
 
       <header className="topbar immersion-ui">
