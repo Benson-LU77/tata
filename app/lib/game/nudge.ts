@@ -1,131 +1,129 @@
 /**
- * The nightly nudge — an optional reminder, off unless asked for, and
- * scheduled by the device itself: no server, no network, nothing leaves
- * the phone. This file is the whole of the thinking and none of the
- * plumbing. It answers two questions and holds no state:
+ * The reminder: once a day, at an hour the writer picks, from their own cat.
+ * Off unless asked for, and kept by the phone itself: no server, no network.
+ * This file is the whole of the thinking and none of the plumbing.
  *
- *   which nights are still open?   → openNights()
- *   what does the city say?        → nudgeLine()
- *
- * The rule the lines are written to: nobody is ever told they forgot
- * something. A missed night is not a debt, so the city does not send a
- * bailiff — it mentions that the lamps are on, the way a neighbour would,
- * and gets on with its evening.
+ * What a line has to be, before it may interrupt anybody:
+ *   true       whatever it mentions is there when you tap it
+ *   about you  it asks for one thing, a page, and the tap goes straight there
+ *   no debt    the cat is cheeky, but never says you forgot, and never counts
+ *   any hour   the time is the writer's to set, so no line says "tonight"
  */
 
 import type { NoteMetric } from "../city/layout";
+import { isFullMoon } from "../city/moon";
+import type { Closeness } from "../city/pet";
 
-export type NudgeLine = { en: string; zh: string };
+export type NudgePic = "cat" | "moon" | "tower" | "book";
+export type NudgeLine = {
+  en: string;
+  zh: string;
+  pic: NudgePic;
+  /** only once the cat knows you this well */
+  close?: Closeness;
+  /** asks how the day went, so there has to have been some of it */
+  afternoon?: true;
+};
 
-/**
- * Nine lines, not seven — a week has seven days, and a seven-line cycle
- * would hand every Monday the same sentence forever. Nine drifts against
- * the week and comes round evenly, so the rotation stays deterministic
- * without ever feeling like a timetable.
- *
- * Each one is a small thing that happened, not a mood: a cat at the
- * observatory, a ship in with no mail, a weathervane turning in still
- * air. Atmosphere alone ("the clouds are low tonight") is the easiest
- * sentence in the world to write and the least reason to open anything.
- * Every object named here exists in the city, so the line is an invitation
- * to go and look rather than a decoration.
- *
- * Two words are kept out of the Chinese on purpose — 連續 and 還沒 — not
- * because they are wrong, but because the guard in nudge.test.ts cannot
- * tell a cat's third night from a scolding about yours, and a blunt guard
- * that costs a rewrite is better than a clever one that lets a nag past.
- */
+/** ordinary days, taken in turn */
 export const NUDGE_LINES: NudgeLine[] = [
-  { en: "The cat is at the observatory pillars again. Three nights now.",
-    zh: "貓又在抓天文台的柱子，這是第三個晚上。" },
-  { en: "Someone was in the registry, looking your name up.",
-    zh: "有人在名冊上翻你的名字。" },
-  { en: "A little ship docked. Nothing aboard for you.",
-    zh: "小飛船靠港了，沒有你的信。" },
-  { en: "The weathervane turned all night. There was no wind.",
-    zh: "風向雞轉了一整晚，今晚沒有風。" },
-  { en: "Somebody moved the bench half a metre and said nothing about it.",
-    zh: "有人把長椅搬了半公尺，沒說為什麼。" },
-  { en: "The greenhouse light is on. Nobody will admit to leaving it.",
-    zh: "溫室的燈亮著，沒有人承認是自己開的。" },
-  { en: "The baker shut the oven hours ago. The smell is still around.",
-    zh: "麵包師早就關了烤爐，香味留到現在。" },
-  { en: "The postbox is empty tonight. That is rare.",
-    zh: "郵筒今晚是空的，這很少見。" },
-  { en: "Someone stood outside your door a moment, then went home.",
-    zh: "有人路過你家門口，放慢了腳步。" },
+  { en: "How was your day? Write it for me.", zh: "今天過得怎樣？寫給我看。", pic: "cat", afternoon: true },
+  { en: "A few words will do. I can't read anyway.", zh: "寫幾句就好，反正我不識字。", pic: "cat" },
+  { en: "You write. I'll lie down next to you.", zh: "你寫日記，我趴旁邊。", pic: "cat" },
+  { en: "One page, one more building. I want it.", zh: "寫一頁就多一棟樓，我想要。", pic: "tower" },
+  { en: "Come and write. I want to sit by you.", zh: "來寫日記，我想待在你旁邊。", pic: "cat", close: 2 },
+  { en: "You belong to me. So, tell me about today.", zh: "你歸我管。今天的事，說來聽聽。", pic: "cat", close: 3 },
 ];
 
+/** the days that have something of their own to say */
+export const NUDGE_DAYS: Record<"yearAgo" | "monthEnd" | "fullMoon", NudgeLine> = {
+  yearAgo: { en: "You wrote a page a year ago today. Want to see?", zh: "去年今天你寫了一頁，要看嗎？", pic: "book" },
+  monthEnd: { en: "Last day of the month. Write a page with me.", zh: "這個月最後一天，陪我寫一頁。", pic: "tower" },
+  fullMoon: { en: "Full moon today. I'll watch it, you write.", zh: "今天滿月。我賞月，你寫日記。", pic: "moon" },
+};
+
 /**
- * How many nights ahead the device is asked to remember us. It is also
- * the promise: stay away longer than this and the reminders run out on
- * their own. Leaving is allowed to be quiet.
+ * How many days ahead the phone is asked to remember us. It is also the
+ * promise: stay away longer than this and the reminders run out on their
+ * own. Leaving is allowed to be quiet.
  */
 export const NUDGE_HORIZON = 14;
 
-/** the hour the city keeps, until the writer says otherwise */
+/** the hour the cat keeps, until the writer says otherwise */
 export const DEFAULT_NUDGE_TIME = "21:00";
 
+export type Nudge = {
+  date: string;
+  hour: number;
+  minute: number;
+  text: string;
+  pic: NudgePic;
+  /** the page the tap opens; without one, today's */
+  file?: string;
+};
+
 const DAY = 86400000;
-
-function startOf(date: string): number {
-  return new Date(date + "T00:00:00Z").getTime();
-}
-
-function keyOf(t: number): string {
-  const d = new Date(t);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(
-    d.getUTCDate(),
-  ).padStart(2, "0")}`;
-}
+const startOf = (date: string): number => new Date(date + "T00:00:00Z").getTime();
 
 /** n days after a YYYY-MM-DD, n may be negative */
 export function addDays(date: string, n: number): string {
-  return keyOf(startOf(date) + n * DAY);
+  return new Date(startOf(date) + n * DAY).toISOString().slice(0, 10);
 }
 
-/**
- * The nights inside the horizon that have no page yet — the only nights
- * worth a word. A day already written is skipped wherever it falls, so a
- * page dated ahead (a different timezone, a page written early) silences
- * its own night without any special case.
- */
-export function openNights(
-  metrics: NoteMetric[],
-  today: string,
-  horizon: number = NUDGE_HORIZON,
-): string[] {
-  if (!Number.isFinite(horizon) || horizon <= 0) return [];
-  const written = new Set(metrics.map((m) => m.date));
+/** a page with something on it: opening a blank one is not a day written */
+const written = (metrics: NoteMetric[]) => metrics.filter((m) => m.date && m.words > 0);
+
+/** the days inside the horizon with no page yet, the only ones worth a word */
+export function openDays(metrics: NoteMetric[], today: string, horizon: number = NUDGE_HORIZON): string[] {
+  const has = new Set(written(metrics).map((m) => m.date));
   const out: string[] = [];
   for (let i = 0; i < horizon; i += 1) {
-    const night = addDays(today, i);
-    if (!written.has(night)) out.push(night);
+    const day = addDays(today, i);
+    if (!has.has(day)) out.push(day);
   }
   return out;
 }
 
-/**
- * One line per night, the same line all night, a different line tomorrow.
- * Derived from the date alone: two devices looking at the same evening
- * say the same thing, and nothing has to be stored to keep them agreeing.
- */
-export function nudgeLine(date: string, lang: "en" | "zh"): string {
-  const day = Math.floor(startOf(date) / DAY);
-  const n = NUDGE_LINES.length;
-  return NUDGE_LINES[((day % n) + n) % n][lang];
+/** the same words for the same day, whenever it is asked */
+export function nudgeLine(date: string, hour: number, close: Closeness, yearAgo: boolean): NudgeLine {
+  if (yearAgo) return NUDGE_DAYS.yearAgo;
+  if (addDays(date, 1).slice(0, 7) !== date.slice(0, 7)) return NUDGE_DAYS.monthEnd;
+  const [y, m, d] = date.split("-").map(Number);
+  if (isFullMoon(new Date(y, m - 1, d, hour).getTime())) return NUDGE_DAYS.fullMoon;
+  const pool = NUDGE_LINES.filter((l) => (l.close ?? 0) <= close && (!l.afternoon || hour >= 15));
+  return pool[Math.floor(startOf(date) / DAY) % pool.length];
 }
 
-/**
- * "HH:MM" as the settings field hands it over, or null if it is not a
- * time. Refusing the malformed here means the scheduler never has to
- * wonder what 25:70 means.
- */
+/** every reminder the phone should be holding, as of `now` */
+export function planNudges(ask: {
+  metrics: NoteMetric[];
+  now: Date;
+  time: string;
+  close: Closeness;
+  lang: "en" | "zh";
+}): Nudge[] {
+  const at = parseNudgeTime(ask.time);
+  if (!at) return [];
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const { now } = ask;
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const late = now.getHours() * 60 + now.getMinutes() >= at.hour * 60 + at.minute;
+  const pages = new Map(written(ask.metrics).map((m) => [m.date, m.file]));
+  return openDays(ask.metrics, today)
+    .filter((date) => !(late && date === today))
+    .map((date) => {
+      const file = pages.get(`${Number(date.slice(0, 4)) - 1}${date.slice(4)}`);
+      const line = nudgeLine(date, at.hour, ask.close, file !== undefined);
+      return { date, ...at, text: line[ask.lang], pic: line.pic, ...(file !== undefined && { file }) };
+    });
+}
+
+/** "HH:MM" as the settings field hands it over, or null if it is not a time */
 export function parseNudgeTime(value: string): { hour: number; minute: number } | null {
   const m = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
   if (!m) return null;
   const hour = Number(m[1]);
   const minute = Number(m[2]);
-  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  if (hour > 23 || minute > 59) return null;
   return { hour, minute };
 }

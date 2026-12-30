@@ -1,150 +1,92 @@
 import { describe, expect, it } from "vitest";
-import {
-  NUDGE_HORIZON,
-  NUDGE_LINES,
-  addDays,
-  nudgeLine,
-  openNights,
-  parseNudgeTime,
-} from "../nudge";
+import { isFullMoon } from "../../city/moon";
+import { NUDGE_DAYS, NUDGE_HORIZON, NUDGE_LINES, addDays, nudgeLine, openDays, parseNudgeTime, planNudges } from "../nudge";
 
-const today = "2026-09-22";
-
-/** a page on each of the given days — nothing else about them matters here */
+const today = "2026-09-08";
 const pages = (...dates: string[]) =>
   dates.map((date, i) => ({ file: `${date} Today.md`, date, words: 120, mtime: i }));
+const plan = (over: Partial<Parameters<typeof planNudges>[0]> = {}) =>
+  planNudges({ metrics: [], now: new Date(2026, 8, 8, 18, 0), time: "21:00", close: 0, lang: "zh", ...over });
+const ALL = [...NUDGE_LINES, ...Object.values(NUDGE_DAYS)];
 
-describe("the nudge only speaks on nights that are still open", () => {
-  it("an empty vault leaves every night in the horizon open", () => {
-    const nights = openNights([], today);
-    expect(nights).toHaveLength(NUDGE_HORIZON);
-    expect(nights[0]).toBe(today);
-    expect(nights.at(-1)).toBe("2026-10-05");
+describe("the reminder only speaks on days without a page", () => {
+  it("holds two weeks and no more, however long the silence", () => {
+    expect(openDays([], today)).toHaveLength(NUDGE_HORIZON);
+    expect(plan().at(-1)!.date).toBe("2026-09-21");
   });
-
-  it("writing tonight takes tonight off the list and leaves the rest", () => {
-    const nights = openNights(pages(today), today);
-    expect(nights).not.toContain(today);
-    expect(nights[0]).toBe("2026-09-23");
-    expect(nights).toHaveLength(NUDGE_HORIZON - 1);
+  it("says nothing more today once today is written", () => {
+    expect(plan({ metrics: pages(today) })[0].date).toBe("2026-09-09");
   });
-
-  it("nights already written inside the window are skipped wherever they fall", () => {
-    const nights = openNights(pages("2026-09-25", "2026-09-28"), today);
-    expect(nights).not.toContain("2026-09-25");
-    expect(nights).not.toContain("2026-09-28");
-    expect(nights).toHaveLength(NUDGE_HORIZON - 2);
+  it("skips a written day wherever it falls", () => {
+    expect(openDays(pages("2026-09-11"), today)).not.toContain("2026-09-11");
   });
-
-  it("yesterday's page is history and changes nothing about tonight", () => {
-    expect(openNights(pages("2026-09-21"), today)).toEqual(openNights([], today));
+  it("does not take a blank page for a day written", () => {
+    expect(openDays([{ file: "a.md", date: today, words: 0, mtime: 0 }], today)).toContain(today);
   });
-
-  it("the window never reaches past the horizon, however long the silence", () => {
-    // a year of nothing written is still fourteen nights of reminders
-    const nights = openNights([], today);
-    expect(nights.every((d) => d >= today && d <= "2026-10-05")).toBe(true);
+  it("starts tomorrow when the hour has already gone by", () => {
+    expect(plan({ now: new Date(2026, 8, 8, 21, 0) })[0].date).toBe("2026-09-09");
+    expect(plan({ now: new Date(2026, 8, 8, 20, 59) })[0].date).toBe(today);
   });
-
-  it("a shorter horizon is honoured, and a senseless one asks for nothing", () => {
-    expect(openNights([], today, 3)).toEqual(["2026-09-22", "2026-09-23", "2026-09-24"]);
-    expect(openNights([], today, 0)).toEqual([]);
-    expect(openNights([], today, -5)).toEqual([]);
-    expect(openNights([], today, NaN)).toEqual([]);
-  });
-
-  it("two pages on one night still only silence that night once", () => {
-    const twice = [
-      { file: "2026-09-22 Today.md", date: today, words: 90, mtime: 1 },
-      { file: "2026-09-22 Tonight.md", date: today, words: 40, mtime: 2 },
-    ];
-    expect(openNights(twice, today)).toHaveLength(NUDGE_HORIZON - 1);
+  it("plans nothing on a time that is not one", () => {
+    expect(plan({ time: "25:00" })).toEqual([]);
   });
 });
 
-describe("the city says one thing per night, and says it in both languages", () => {
-  it("the same night gets the same line every time it is asked", () => {
-    expect(nudgeLine(today, "zh")).toBe(nudgeLine(today, "zh"));
-    expect(nudgeLine(today, "en")).toBe(nudgeLine(today, "en"));
+describe("each day gets the line that is true of it", () => {
+  it("opens last year's page, by name, on the day it was written", () => {
+    const n = plan({ metrics: pages("2025-09-10") }).find((x) => x.date === "2026-09-10")!;
+    expect(n.text).toBe(NUDGE_DAYS.yearAgo.zh);
+    expect(n.file).toBe("2025-09-10 Today.md");
   });
-
-  it("tomorrow is a different line", () => {
-    expect(nudgeLine("2026-09-23", "zh")).not.toBe(nudgeLine(today, "zh"));
+  it("leaves every other day to open its own page", () => {
+    expect(plan().every((n) => n.file === undefined)).toBe(true);
   });
-
-  it("nine lines drift against a seven-day week, so no weekday is typecast", () => {
-    const thisWeek = nudgeLine(today, "en");
-    const nextWeek = nudgeLine(addDays(today, 7), "en");
-    expect(nextWeek).not.toBe(thisWeek);
+  it("knows the last day of a month, short ones and leap ones too", () => {
+    for (const d of ["2026-09-30", "2026-12-31", "2027-02-28", "2028-02-29"])
+      expect(nudgeLine(d, 21, 0, false), d).toBe(NUDGE_DAYS.monthEnd);
+    expect(nudgeLine("2028-02-28", 21, 0, false)).not.toBe(NUDGE_DAYS.monthEnd);
   });
-
-  it("every line comes round, and none comes round twice in a cycle", () => {
-    const cycle = Array.from({ length: NUDGE_LINES.length }, (_, i) =>
-      nudgeLine(addDays(today, i), "en"),
-    );
-    expect(new Set(cycle).size).toBe(NUDGE_LINES.length);
+  it("finds one full moon a month, on the day the almanac has it", () => {
+    // 2026-09-26 16:49 UTC, 2026-10-26 04:12 UTC; the mean month may be half a day out
+    const full = (month: number) =>
+      Array.from({ length: 30 }, (_, i) => i + 1).filter((d) => isFullMoon(Date.UTC(2026, month, d, 13)));
+    expect(full(8)).toHaveLength(1);
+    expect(Math.abs(full(8)[0] - 26)).toBeLessThanOrEqual(1);
+    expect(Math.abs(full(9)[0] - 26)).toBeLessThanOrEqual(1);
   });
-
-  it("dates before the epoch still land on a real line", () => {
-    expect(NUDGE_LINES.map((l) => l.zh)).toContain(nudgeLine("1965-03-07", "zh"));
-  });
-
-  it("no line tells the writer they forgot, or counts anything at all", () => {
-    const forbidden = /forgot|don't forget|remember to|streak|still haven't|missed|還沒|忘記|別忘|連續|中斷/i;
-    for (const line of NUDGE_LINES) {
-      expect(forbidden.test(line.en), line.en).toBe(false);
-      expect(forbidden.test(line.zh), line.zh).toBe(false);
+  it("keeps the closest lines for a cat that has come close", () => {
+    const said = (close: 0 | 1 | 2 | 3) =>
+      new Set(Array.from({ length: 60 }, (_, i) => nudgeLine(addDays(today, i), 21, close, false)));
+    for (const l of NUDGE_LINES) {
+      expect(said(3).has(l), l.zh).toBe(true);
+      expect(said(0).has(l), l.zh).toBe(!l.close);
     }
   });
-
-  it("every line is written in both languages and ends in a full stop", () => {
-    for (const line of NUDGE_LINES) {
-      expect(line.en.trim().length, line.en).toBeGreaterThan(0);
-      expect(line.zh.trim().length, line.zh).toBeGreaterThan(0);
-      expect(line.en.endsWith("."), line.en).toBe(true);
-      expect(line.zh.endsWith("。"), line.zh).toBe(true);
-      expect(line.en.includes("!"), line.en).toBe(false);
-    }
-  });
-
-  it("every line reports something that happened, not the weather of the soul", () => {
-    // a line with no actor and no event is atmosphere, and atmosphere is
-    // no reason to open anything — each one names a thing in the city
-    const inhabited =
-      /cat|registry|ship|weathervane|bench|greenhouse|baker|oven|postbox|door/i;
-    const zhInhabited = /貓|名冊|小飛船|風向雞|長椅|溫室|麵包師|烤爐|郵筒|門口/;
-    for (const line of NUDGE_LINES) {
-      expect(inhabited.test(line.en), line.en).toBe(true);
-      expect(zhInhabited.test(line.zh), line.zh).toBe(true);
-    }
+  it("does not ask in the morning how the day was", () => {
+    for (let i = 0; i < 60; i += 1) expect(nudgeLine(addDays(today, i), 8, 3, false).afternoon).toBeUndefined();
   });
 });
 
-describe("dates and times survive the edges", () => {
-  it("adding days crosses months and years", () => {
-    expect(addDays("2026-09-30", 1)).toBe("2026-10-01");
-    expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
-    expect(addDays("2027-01-01", -1)).toBe("2026-12-31");
-    expect(addDays("2028-02-28", 1)).toBe("2028-02-29"); // a leap year
+describe("how the cat talks", () => {
+  it("never scolds, never hurries, never counts", () => {
+    const no = /forgot|forget|remember|streak|still haven't|missed|hurry|還沒|忘|記得|連續|中斷|快/i;
+    for (const l of ALL) expect(no.test(l.en + l.zh), l.zh).toBe(false);
   });
-
-  it("a horizon starting in late December runs into the new year", () => {
-    const nights = openNights([], "2026-12-24");
-    expect(nights).toContain("2027-01-01");
-    expect(nights.at(-1)).toBe("2027-01-06");
+  it("names no hour, since the hour is the writer's to set", () => {
+    for (const l of ALL) expect(/tonight|evening|晚|夜/i.test(l.en + l.zh), l.zh).toBe(false);
   });
+  it("fits one line beside its picture", () => {
+    for (const l of ALL) expect([...l.zh].length, l.zh).toBeLessThanOrEqual(15);
+  });
+});
 
-  it("a time is read only when it is a time", () => {
+describe("a time is read only when it is a time", () => {
+  it("reads", () => {
     expect(parseNudgeTime("21:00")).toEqual({ hour: 21, minute: 0 });
-    expect(parseNudgeTime("7:05")).toEqual({ hour: 7, minute: 5 });
-    expect(parseNudgeTime(" 09:30 ")).toEqual({ hour: 9, minute: 30 });
-    expect(parseNudgeTime("00:00")).toEqual({ hour: 0, minute: 0 });
-    expect(parseNudgeTime("23:59")).toEqual({ hour: 23, minute: 59 });
+    expect(parseNudgeTime(" 7:05 ")).toEqual({ hour: 7, minute: 5 });
   });
-
-  it("nonsense is refused here rather than puzzled over later", () => {
-    for (const bad of ["25:00", "21:60", "21", "21:0", "", "九點", "-1:00", "21:00:00"]) {
+  it("refuses", () => {
+    for (const bad of ["24:00", "21:60", "21", "21:0", "", "九點", "-1:00", "21:00:00"])
       expect(parseNudgeTime(bad), bad).toBeNull();
-    }
   });
 });

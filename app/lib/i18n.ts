@@ -127,6 +127,10 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
 
     /* settings */
     "settings.chime": "Sound effects",
+    "settings.nudge": "Reminder",
+    "settings.nudge.time": "Reminder time",
+    "settings.nudge.off": "Notifications are off in iPhone Settings.",
+    "settings.nudge.open": "Turn on",
     "settings.language": "Language",
     "shortcuts.pan": "pan the city",
     "topbar.registry": "Registry",
@@ -804,6 +808,10 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
 
     /* settings */
     "settings.chime": "音效",
+    "settings.nudge": "提醒",
+    "settings.nudge.time": "提醒時間",
+    "settings.nudge.off": "通知在 iPhone 設定裡關著。",
+    "settings.nudge.open": "去打開",
     "settings.language": "語言",
     "shortcuts.pan": "移動城市",
     "topbar.registry": "名冊",

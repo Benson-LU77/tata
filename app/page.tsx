@@ -43,6 +43,8 @@ import { fill, hintFor } from "./lib/game/registry";
 import { PET_ACTIONS, QUEST_LINES } from "./lib/game/bonds-lines";
 import { repliesFor, closerFor, type ReplyDef } from "./lib/game/replies";
 import { nativeAvailable } from "./lib/bridge/native";
+import { openNudgeSettings } from "./lib/bridge/nudge";
+import { useNudge } from "./lib/use-nudge";
 import { setTextSize, textSizes, useTextSize } from "./lib/notes/text-size";
 import { APP_VERSION } from "./lib/version";
 import { useSheetPull } from "./lib/sheet";
@@ -2404,6 +2406,39 @@ export default function Home() {
     setCeremony({ file, n: Date.now() });
   }, []);
 
+  /* ---------- the reminder ---------- */
+
+  const pagesNow = useCallback(
+    () => metricsRef.current.map((m) => ({ ...m, ...latestRef.current.get(m.file) })),
+    [],
+  );
+  const onNudged = useCallback(
+    (file: string) => {
+      // whatever was left open when the app was put away makes room
+      setSettingsOpen(false);
+      setDexOpen(false);
+      setShopOpen(false);
+      setMirrorOpen(false);
+      setSearchOpen(false);
+      setIdOpen(false);
+      setLetterOpen(null);
+      setMoveMode(null);
+      if (metricsRef.current.some((m) => m.file === file)) return openWrite(file);
+      if (writeOpenRef.current) setRequestToday(Date.now()); // open at another page
+      openWrite();
+    },
+    [openWrite],
+  );
+  const nudge = useNudge({
+    ready: looked && introDone && !isDemoCity,
+    metrics,
+    latest: pagesNow,
+    today,
+    lang,
+    cat: { name: catName, close: catClose, wear: catWear },
+    onTap: onNudged,
+  });
+
   const onSaved = useCallback(
     (file: string, isNew: boolean) => {
       if (isNew) {
@@ -3991,6 +4026,40 @@ export default function Home() {
               <i />
             </button>
           </label>
+          {nativeAvailable() && !isDemoCity && (
+            <div className="nudge-row">
+              <span>{t("settings.nudge")}</span>
+              {nudge.on && (
+                // the words are ours, the wheel that opens on them the phone's
+                <span className="nudge-time">
+                  {nudge.time}
+                  <input
+                    type="time"
+                    value={nudge.time}
+                    onChange={(e) => nudge.setTime(e.target.value)}
+                    aria-label={t("settings.nudge.time")}
+                  />
+                </span>
+              )}
+              <button
+                type="button"
+                className={"toggle" + (nudge.on ? " on" : "")}
+                onClick={nudge.toggle}
+                aria-pressed={nudge.on}
+                aria-label={t("settings.nudge")}
+              >
+                <i />
+              </button>
+            </div>
+          )}
+          {nudge.blocked && (
+            <div className="nudge-off">
+              <p className="settings-where">{t("settings.nudge.off")}</p>
+              <button type="button" className="mirror-opt" onClick={openNudgeSettings}>
+                {t("settings.nudge.open")}
+              </button>
+            </div>
+          )}
           <label>
             <span>{t("settings.language")}</span>
             <span className="lang-switch">

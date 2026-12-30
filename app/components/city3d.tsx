@@ -49,6 +49,7 @@ import { cinemaCat, cinemaFrame, cinemaSeat, drawCinema } from "../lib/city/spri
 import { type NestArt, NEST_SIZE, NEST_WAY, drawNest } from "../lib/city/sprites/nest";
 import { type View, SHEET, onSheet } from "../lib/city/sprites/round";
 import { screenSpot, screenView, screenWay } from "../lib/city/pictures";
+import { moonPhase } from "../lib/city/moon";
 import { composePet, type PetWear } from "../lib/city/sprites/pet";
 import { PET_KEY } from "../lib/game/cat";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
@@ -3122,8 +3123,7 @@ export function City3D({
       h.groundMat!.uniforms.uTime.value = now / 1000;
       h.groundMat!.uniforms.uYaw.value = yawRef.current;
       // tonight's real moon — synodic month from the Jan 2000 new moon
-      h.quantMat.uniforms.uMoon.value =
-        (((now + performance.timeOrigin - 947182440000) % 2551442877) + 2551442877) % 2551442877 / 2551442877;
+      h.quantMat.uniforms.uMoon.value = moonPhase(now + performance.timeOrigin);
       const qu = h.quantMat.uniforms;
       (h.buildingMat!.uniforms.uGrid.value as THREE.Vector2).set(gx, gy);
       h.renderer.setRenderTarget(h.rt);
