@@ -18,6 +18,7 @@ import { nativeAvailable, pickVaultFolder, forgetVaultFolder } from "../lib/brid
 import { logDebug } from "../lib/debuglog";
 import { loadConfig } from "../lib/obsidian";
 import { migrateLegacyDraft } from "../lib/drafts";
+import { counted } from "../lib/i18n";
 import { countWords, displayFile } from "../lib/city/metrics";
 import { ARCHIVE_PX, STAR_PAL } from "../lib/game/star";
 import { TOOL_PAL, TOOL_PX } from "../lib/game/icons";
@@ -1081,7 +1082,7 @@ export function NotesPanel({
                 <div key={month || "loose"} className="archive-month">
                   <em>
                     {month || t("notes.archive.loose")}
-                    <small>{files.length}{t("archive.pages")}</small>
+                    <small>{counted(t, files.length, "archive.pages")}</small>
                   </em>
                   {files
                     .sort((a, b) => (displayFile(a) < displayFile(b) ? 1 : -1))
@@ -1097,7 +1098,7 @@ export function NotesPanel({
                       >
                         <span className="archive-day">
                           <span>{prettyName(f, lang)}</span>
-                          {(words?.get(f) ?? 0) > 0 && <small>{words?.get(f)}{t("archive.words")}</small>}
+                          {(words?.get(f) ?? 0) > 0 && <small>{counted(t, words!.get(f)!, "archive.words")}</small>}
                         </span>
                         {leads?.get(f) && <span className="archive-lead">{leads.get(f)}</span>}
                       </button>
@@ -1246,7 +1247,7 @@ export function NotesPanel({
                   const { need } = floor;
                   return [
                     `${w}${t("notes.wordunit")}`,
-                    need > 0 && !sealed ? `${t("notes.floor.pre")}${need}${t("notes.floor.post")}` : "",
+                    need > 0 && !sealed ? `${t("notes.floor.pre")}${counted(t, need, "notes.floor.post")}` : "",
                   ]
                     .filter(Boolean)
                     .join(" · ");

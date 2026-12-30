@@ -55,7 +55,7 @@ import { iconOf, PAGE_TO_BUILDING } from "./lib/game/icons";
 import { AMBER_PAL, PixelIcon } from "./components/pixel-icon";
 import { composeYou } from "./lib/city/sprites/compose";
 import { INK } from "./lib/city/sprites/ink";
-import { loadLang, saveLang, makeT } from "./lib/i18n";
+import { counted, loadLang, saveLang, makeT } from "./lib/i18n";
 import type { Lang } from "./lib/i18n";
 
 /* the first thing a newcomer sees: a letter, waiting to be opened. The
@@ -2925,8 +2925,7 @@ export default function Home() {
           <span className="brand-word">{game.name || t("mirror.name.placeholder")}</span>
           {!empty && (
             <span className="brand-ledger" aria-hidden="true">
-              LV {level} · {Math.floor(balance)} W · {streakOf(metrics, today)}
-              {t("hud.nights")}
+              LV {level} · {Math.floor(balance)} W · {counted(t, streakOf(metrics, today), "hud.nights")}
             </span>
           )}
           {isDemoCity || (nativeAvailable() && synced === "live") ? (
@@ -3223,7 +3222,7 @@ export default function Home() {
                   {t("id.since")} {citizen.first} · {t("id.day.pre")}{citizen.resident}{t("id.day.post")}
                 </span>
                 <span>
-                  {citizen.pages}{t("id.pages")} · {citizen.nights}{t("id.nights")} · {t("id.best")}{citizen.best}{t("hud.nights")}
+                  {counted(t, citizen.pages, "id.pages")} · {counted(t, citizen.nights, "id.nights")} · {t("id.best")}{counted(t, citizen.best, "hud.nights")}
                 </span>
                 <span>
                   LV {level} · {Math.floor(balance)} W · {t("id.known.pre")}{citizen.known}{t("id.known.post")}

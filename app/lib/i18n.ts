@@ -174,7 +174,9 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "id.day.pre": "day ",
     "id.day.post": "",
     "id.pages": " pages",
+    "id.pages.one": " page",
     "id.nights": " nights",
+    "id.nights.one": " night",
     "id.best": "best run ",
     "id.known.pre": "knows ",
     "id.known.post": "",
@@ -264,7 +266,9 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "star.bag": "Bag",
     "star.archive": "Archive",
     "archive.pages": " pages",
+    "archive.pages.one": " page",
     "archive.words": " words",
+    "archive.words.one": " word",
     "compass.aria": "Compass",
     "bubble.someone": "someone",
     "bubble.you": "you",
@@ -316,10 +320,12 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "notes.error.open": "Could not open this page — is Obsidian running? Tap again to retry.",
     "notes.floor.pre": "",
     "notes.floor.post": " words to the next floor",
+    "notes.floor.post.one": " word to the next floor",
     "notes.tonight": "tonight +",
     "notes.fill": "Filling in",
     "notes.fill.pay": "page +",
     "hud.nights": " nights",
+    "hud.nights.one": " night",
     "notes.status.saving": "saving",
     "notes.status.saved": "saved",
     "notes.status.offline": "saved locally",
@@ -855,7 +861,9 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "id.day.pre": "第 ",
     "id.day.post": " 天",
     "id.pages": " 頁",
+    "id.pages.one": " 頁",
     "id.nights": " 個夜晚",
+    "id.nights.one": " 個夜晚",
     "id.best": "最長連寫 ",
     "id.known.pre": "認識 ",
     "id.known.post": " 位居民",
@@ -945,7 +953,9 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "star.bag": "背包",
     "star.archive": "檔案庫",
     "archive.pages": " 頁",
+    "archive.pages.one": " 頁",
     "archive.words": " 字",
+    "archive.words.one": " 字",
     "compass.aria": "羅盤",
     "bubble.someone": "某人",
     "bubble.you": "你",
@@ -997,10 +1007,12 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
     "notes.error.open": "無法開啟這則筆記 — Obsidian 有開著嗎？再點一次試試。",
     "notes.floor.pre": "再 ",
     "notes.floor.post": " 字多一層樓",
+    "notes.floor.post.one": " 字多一層樓",
     "notes.tonight": "今晚 +",
     "notes.fill": "補寫",
     "notes.fill.pay": "補寫 +",
     "hud.nights": " 夜",
+    "hud.nights.one": " 夜",
     "notes.status.saving": "儲存中",
     "notes.status.saved": "已儲存",
     "notes.status.offline": "已存到本機",
@@ -1301,4 +1313,9 @@ export const STRINGS: Record<Lang, Record<string, string>> = {
 
 export function makeT(lang: Lang): (key: string) => string {
   return (key: string) => STRINGS[lang]?.[key] ?? STRINGS.en[key] ?? key;
+}
+
+/** a number and what it counts: "1 page", "2 pages" */
+export function counted(t: (key: string) => string, n: number, key: string): string {
+  return `${n}${t(n === 1 ? `${key}.one` : key)}`;
 }
