@@ -24,6 +24,19 @@ vi.mock("../../lib/obsidian", () => ({
   saveConfig: () => {},
 }));
 
+/** how long the folder takes to answer: on a phone it has to ask the system */
+const road = { delay: 0 };
+vi.mock("../../lib/bridge", async (load) => {
+  const real = await load<typeof import("../../lib/bridge")>();
+  return {
+    ...real,
+    resolveBridge: async () => {
+      if (road.delay) await new Promise((r) => setTimeout(r, road.delay));
+      return real.resolveBridge();
+    },
+  };
+});
+
 vi.mock("../editor", () => ({
   // the persistence layer under test never touches CodeMirror: a plain
   // textarea with the same contract stands in for it
@@ -108,6 +121,7 @@ async function wipeDrafts() {
 }
 
 beforeEach(async () => {
+  road.delay = 0;
   resetVault();
   await wipeDrafts(); // real timers: fake-indexeddb needs the event loop
   // fake ONLY the component's timers — the fake IndexedDB keeps the real
@@ -286,6 +300,35 @@ describe("opening a specific page", () => {
     await settle();
     expect(page().value).toContain("八月十六的字。");
     expect(page().value).not.toContain("今天的字。");
+  });
+
+  it("waits for a folder that is slow to answer, instead of showing a blank page", async () => {
+    vault.set("2026-08-16 Today.md", "八月十六的字。\n");
+    road.delay = 300;
+    openPanel({ requestOpen: { file: "2026-08-16 Today.md", n: 1 } });
+    await settle(1200);
+    expect(page().value).toContain("八月十六的字。");
+  });
+
+  it("a page asked for while the folder is still answering is the one that opens", async () => {
+    vault.set(todayName(), "今天的字。\n");
+    vault.set("2026-08-16 Today.md", "八月十六的字。\n");
+    road.delay = 300;
+    const { rerender, onSaved } = openPanel();
+    await settle(100);
+    rerender(
+      <NotesPanel
+        open
+        onClose={noop}
+        requestOpen={{ file: "2026-08-16 Today.md", n: 1 }}
+        onWords={noop}
+        onSaved={onSaved}
+        onActiveFile={noop}
+        t={(k: string) => k}
+      />,
+    );
+    await settle(1200);
+    expect(page().value).toContain("八月十六的字。");
   });
 
   it("a slow older open never adopts over a newer one", async () => {

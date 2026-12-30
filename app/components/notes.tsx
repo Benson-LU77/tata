@@ -431,6 +431,9 @@ export function NotesPanel({
     [store, cursorSoon, lockAll, pages],
   );
 
+  /** the folder has answered, or never will: before that no page can be read */
+  const roadRef = useRef<Promise<void>>(Promise.resolve());
+
   /* first open: resume the freshest unsent draft, else tonight */
   useEffect(() => {
     if (!open) {
@@ -445,11 +448,14 @@ export function NotesPanel({
       (requestOpen && requestOpen.n !== requestSeenRef.current) ||
       (requestArchive && requestArchive !== archiveSeenRef.current);
     let cancelled = false;
-    void (async () => {
+    // a page asked for meanwhile only takes over WHAT opens: the folder is
+    // still wanted. A closed book finds it again next time
+    const closed = () => cancelled && !openedRef.current;
+    const road = async () => {
       await migrateLegacyDraft(newNoteName);
-      if (cancelled) return;
+      if (closed()) return;
       const resolved = await resolveBridge();
-      if (cancelled) return;
+      if (closed()) return;
       // Always mirror the saved config into the form, whichever bridge
       // answered. Gating this on mode meant the folder box could sit empty
       // while a folder was configured — and connect() writes the box back,
@@ -470,7 +476,11 @@ export function NotesPanel({
         setConnected(true);
         void checkConnection(resolved.bridge);
       }
-      if (claimed) return;
+    };
+    roadRef.current = road().catch(() => {});
+    void (async () => {
+      await roadRef.current;
+      if (claimed || cancelled) return;
       const resumed = await store.resume();
       if (cancelled) return;
       if (resumed) {
@@ -488,8 +498,11 @@ export function NotesPanel({
   /* open a specific building */
   useEffect(() => {
     if (!requestOpen || requestOpen.n === requestSeenRef.current) return;
-    requestSeenRef.current = requestOpen.n;
-    void openNote(requestOpen.file);
+    const { file, n } = requestOpen;
+    requestSeenRef.current = n;
+    void roadRef.current.then(() => {
+      if (requestSeenRef.current === n) void openNote(file);
+    });
   }, [requestOpen, openNote]);
 
   /* a live bridge was chosen or revived — the notebook takes it as-is */
