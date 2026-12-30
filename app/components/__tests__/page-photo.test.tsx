@@ -57,14 +57,19 @@ describe("the page's photo", () => {
     expect(result.current.free).toBe(false);
   });
 
-  it("one a day: the day's second page, named or not, has no room", async () => {
+  it("one a page: the day's second page has room for its own, named or not", async () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 27, 21), toFake: ["Date"] });
     files.set(NAME, pic());
-    for (const page of ["2026-12-27 22.10.md", null]) {
-      const { result } = renderHook(() => usePagePhoto(box, page));
-      await waitFor(() => expect(result.current.spent).toBe(true));
-      expect(result.current.free).toBe(false);
-    }
+    files.set("photos/2026-12-27.jpg", pic()); // nor is a nameless page the day itself
+    const fresh = renderHook(() => usePagePhoto(box, null));
+    await waitFor(() => expect(fresh.result.current.free).toBe(true));
+    const second = "2026-12-27 22.10.md";
+    const { result } = renderHook(() => usePagePhoto(box, second));
+    await waitFor(() => expect(result.current.free).toBe(true));
+    await act(() => result.current.put(second, pic("another")));
+    expect(result.current.here?.is).toBe("there");
+    expect(files.get(NAME)?.size).toBe(3); // the first page keeps the one it had
+    expect(files.get("photos/2026-12-27 22.10.jpg")?.size).toBe(7);
     vi.useRealTimers();
   });
 

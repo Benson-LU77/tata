@@ -638,16 +638,40 @@ export function NotesPanel({
   );
 
   const today = todayStamp();
-  const tabs = useMemo(
-    () => (notebookSkin ? dayTabs(pages ?? [], activeFile, today) : null),
-    [notebookSkin, pages, activeFile, today],
+  const photo = usePagePhoto(photoBox, activeFile);
+  /* a page with a photo and not one word has no file of its own; the archive
+     and today's tabs still have to be able to open it */
+  const [photoPages, setPhotoPages] = useState<string[]>([]);
+  const photoHere = photo.here?.is;
+  useEffect(() => {
+    if (!photoBox) return;
+    let gone = false;
+    photoBox.list().then(
+      (names) => {
+        if (!gone) setPhotoPages(names.map((n) => n.replace(/^photos\//, "").replace(/\.jpg$/i, ".md")));
+      },
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
+  }, [archiveOpen, photoBox, photoHere]);
+  /** every page there is, today's with only a photo on them among them */
+  const begun = useMemo(
+    () => (lockAll ? (pages ?? []) : [...new Set([...(pages ?? []), ...photoPages.filter((f) => f.startsWith(today))])]),
+    [lockAll, pages, photoPages, today],
   );
-  const nth = pageNumber(activeFile, pages ?? [], today) ?? 1;
-  const todays = pageNumber(null, pages ?? [], today)! - 1;
+  const tabs = useMemo(
+    () => (notebookSkin ? dayTabs(begun, activeFile, today) : null),
+    [notebookSkin, begun, activeFile, today],
+  );
+  const nth = pageNumber(activeFile, begun, today) ?? 1;
+  const todays = pageNumber(null, begun, today)! - 1;
+  const full = plusDisabled || (notebookSkin && todays >= 2);
 
   const newPage = useCallback(() => {
     if (lockAll) return;
-    if (plusDisabled) {
+    if (full) {
       say(t("notes.tip.full"));
       return;
     }
@@ -660,7 +684,7 @@ export function NotesPanel({
     setView("edit");
     cursorSoon(150);
     if (notebookSkin) say(t("notes.tip.second"));
-  }, [store, cursorSoon, plusDisabled, lockAll, notebookSkin, todays, openTonight, say, t]);
+  }, [store, cursorSoon, full, lockAll, notebookSkin, todays, openTonight, say, t]);
 
   const handleClose = useCallback(() => {
     void store.flush();
@@ -687,7 +711,6 @@ export function NotesPanel({
     }
   }
   const bookOpen = bookNav.book;
-  const photo = usePagePhoto(photoBox, activeFile);
   const [camera, setCamera] = useState(false);
   /** the page whose photo is being looked at */
   const [viewing, setViewing] = useState<string | null>(null);
@@ -709,23 +732,6 @@ export function NotesPanel({
     setCamera(false);
     backToWords();
   }, [backToWords]);
-
-  /* a day with a photo and not one word has no page file; the archive
-     still has to be able to open it */
-  const [photoPages, setPhotoPages] = useState<string[]>([]);
-  useEffect(() => {
-    if (!archiveOpen || !photoBox) return;
-    let gone = false;
-    photoBox.list().then(
-      (names) => {
-        if (!gone) setPhotoPages(names.map((n) => n.replace(/^photos\//, "").replace(/\.jpg$/i, ".md")));
-      },
-      () => {},
-    );
-    return () => {
-      gone = true;
-    };
-  }, [archiveOpen, photoBox]);
 
   const setBookOpen = useCallback((v: boolean) => {
     setBookNav((cur) => ({ ...cur, book: v }));
@@ -1132,7 +1138,7 @@ export function NotesPanel({
               {notebookSkin && (
                 <button
                   type="button"
-                  className={"tab-plus" + (plusDisabled ? " full" : "")}
+                  className={"tab-plus" + (full ? " full" : "")}
                   disabled={lockAll}
                   onClick={newPage}
                   aria-label={t("notes.newpage")}
@@ -1146,9 +1152,9 @@ export function NotesPanel({
                   key={tab.file ?? "new"}
                   type="button"
                   className={(tab.current ? "current" : "") + (tab.label.length > 3 ? " long" : "")}
-                  // today's tab is there before today's page is
+                  // today's tab is there before today's page is; a later page of today's may have only a photo
                   onClick={() => {
-                    if (tab.file && (tab.current || pages?.includes(tab.file))) void openNote(tab.file);
+                    if (tab.file && (tab.current || pages?.includes(tab.file) || tab.file !== `${today} Today.md`)) void openNote(tab.file);
                     else if (!tab.current) void openTonight();
                   }}
                   title={tab.file ? prettyName(tab.file, lang) : t("notes.today")}
@@ -1306,7 +1312,7 @@ export function NotesPanel({
                 className="tool-photo"
                 disabled={sealed || !photo.free}
                 onClick={pickPhoto}
-                aria-label={t(photo.busy ? "photo.busy" : photo.spent || photo.here?.is === "there" ? "photo.one" : "photo.add")}
+                aria-label={t(photo.busy ? "photo.busy" : photo.here?.is === "there" ? "photo.one" : "photo.add")}
               >
                 <PixelIcon rows={TOOL_PX.photo} dot={1} pal={TOOL_PAL} />
               </button>

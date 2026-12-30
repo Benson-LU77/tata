@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { PhotoBox } from "../lib/bridge/types";
 import { logDebug } from "../lib/debuglog";
-import { todayStamp } from "../lib/notes/doc-store";
 import { closeEyes, composeYou, type YouLook } from "../lib/city/sprites/compose";
 import { catSpots, CLOSE, closeKey, keptLive, keptSpots, keptStill, layOut, snow, type Spot } from "../lib/notes/camera-art";
 import { keepsake, photoName, pixelated, remembered, sheet } from "../lib/notes/photo";
@@ -18,14 +17,10 @@ type Known =
   | { page: string; is: "none" | "unread" }
   | { page: string; is: "there"; dots: string };
 
-const dayOf = (name: string) => name.match(/\d{4}-\d{2}-\d{2}/)?.[0];
-
 export function usePagePhoto(box: PhotoBox | null, file: string | null) {
-  // a fresh page has no name yet, but it already belongs to today
-  const page = file ?? todayStamp();
+  // a fresh page has no name yet, so nothing can be lying beside it
+  const page = file ?? "";
   const [known, setKnown] = useState<Known | null>(null);
-  /** the page whose day already has its photo on another page */
-  const [spentOn, setSpentOn] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [trouble, setTrouble] = useState<{ page: string; key: string } | null>(null);
   const [look, setLook] = useState(0);
@@ -38,7 +33,7 @@ export function usePagePhoto(box: PhotoBox | null, file: string | null) {
     void (async () => {
       let next: Known;
       try {
-        const photo = await box.read(photoName(page));
+        const photo = page ? await box.read(photoName(page)) : null;
         next = photo
           ? { page, is: "there", dots: await pixelated(photo) }
           : { page, is: "none" };
@@ -46,14 +41,7 @@ export function usePagePhoto(box: PhotoBox | null, file: string | null) {
         logDebug("photo", `${page}: ${String(err).slice(0, 60)}`);
         next = { page, is: "unread" };
       }
-      let spent = false;
-      if (next.is === "none" && dayOf(page)) {
-        try {
-          spent = (await box.list()).some((n) => dayOf(n) === dayOf(page) && n !== photoName(page));
-        } catch {}
-      }
       if (mine !== turn.current) return;
-      setSpentOn(spent ? page : null);
       setKnown(next);
     })();
   }, [box, page, look]);
@@ -122,10 +110,9 @@ export function usePagePhoto(box: PhotoBox | null, file: string | null) {
   return {
     here,
     busy,
-    spent: spentOn === page,
     trouble: trouble?.page === page ? trouble.key : null,
-    /** looked, and neither this page nor its day has one */
-    free: !busy && here?.is === "none" && spentOn !== page,
+    /** looked, and this page has none */
+    free: !busy && here?.is === "none",
     put,
     takeOff,
     lookAgain: useCallback(() => setLook((n) => n + 1), []),

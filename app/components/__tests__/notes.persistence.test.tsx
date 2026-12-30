@@ -417,3 +417,45 @@ describe("a past day opened from the city", () => {
     expect(screen.queryByText(`notes.fill ${day.short}`)).toBeNull();
   });
 });
+
+describe("a page with a photo and no words", () => {
+  const today = todayName().slice(0, 10);
+  let names: string[];
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/"); // the tabs are the notebook's
+    names = [];
+    (vault as { photos?: unknown }).photos = {
+      list: async () => names,
+      read: async () => null,
+      write: async () => {},
+      remove: async () => {},
+    };
+  });
+  afterEach(() => {
+    window.history.replaceState(null, "", "/?oldnotes");
+    delete (vault as { photos?: unknown }).photos;
+  });
+  const tabs = () => [...document.querySelectorAll(".notes-recent button:not(.tab-plus)")].map((b) => b.textContent);
+
+  it("keeps its tab beside the page that has words, and the tab opens it", async () => {
+    names = [`photos/${today} 22.10.jpg`];
+    vault.set(todayName(), "第一頁");
+    const onActiveFile = vi.fn();
+    openPanel({ requestOpen: { file: todayName(), n: 1 }, pages: [todayName()], onActiveFile });
+    await settle();
+    expect(tabs()).toEqual([String(Number(today.slice(8))), `${Number(today.slice(8))}-2`]);
+    fireEvent.click(screen.getByText(/-2$/));
+    await settle();
+    expect(onActiveFile).toHaveBeenLastCalledWith(`${today} 22.10.md`);
+  });
+
+  it("is one of the day's two: there is no third", async () => {
+    names = [`photos/${today} Today.jpg`, `photos/${today} 22.10.jpg`];
+    openPanel({ requestOpen: { file: todayName(), n: 1 }, pages: [] });
+    await settle();
+    expect(document.querySelector(".tab-plus")?.classList.contains("full")).toBe(true);
+    fireEvent.click(document.querySelector(".tab-plus")!);
+    await settle();
+    expect(tabs()).toHaveLength(2);
+  });
+});
