@@ -14,7 +14,8 @@ import type { NoteMetric } from "../city/layout";
 import { isFullMoon } from "../city/moon";
 import type { Closeness } from "../city/pet";
 
-export type NudgePic = "cat" | "moon" | "tower" | "book";
+/** what the cat is up to in the picture: every line has its own */
+export type NudgePic = "facing" | "aside" | "lying" | "tower" | "beside" | "close" | "oldbook" | "calendar" | "moon";
 export type NudgeLine = {
   en: string;
   zh: string;
@@ -27,18 +28,18 @@ export type NudgeLine = {
 
 /** ordinary days, taken in turn */
 export const NUDGE_LINES: NudgeLine[] = [
-  { en: "How was your day? Write it for me.", zh: "今天過得怎樣？寫給我看。", pic: "cat", afternoon: true },
-  { en: "A few words will do. I can't read anyway.", zh: "寫幾句就好，反正我不識字。", pic: "cat" },
-  { en: "You write. I'll lie down next to you.", zh: "你寫日記，我趴旁邊。", pic: "cat" },
+  { en: "How was your day? Write it for me.", zh: "今天過得怎樣？寫給我看。", pic: "facing", afternoon: true },
+  { en: "A few words will do. I can't read anyway.", zh: "寫幾句就好，反正我不識字。", pic: "aside" },
+  { en: "You write. I'll lie down next to you.", zh: "你寫日記，我趴旁邊。", pic: "lying" },
   { en: "One page, one more building. I want it.", zh: "寫一頁就多一棟樓，我想要。", pic: "tower" },
-  { en: "Come and write. I want to sit by you.", zh: "來寫日記，我想待在你旁邊。", pic: "cat", close: 2 },
-  { en: "You belong to me. So, tell me about today.", zh: "你歸我管。今天的事，說來聽聽。", pic: "cat", close: 3 },
+  { en: "Come and write. I want to sit by you.", zh: "來寫日記，我想待在你旁邊。", pic: "beside", close: 2 },
+  { en: "You belong to me. So, tell me about today.", zh: "你歸我管。今天的事，說來聽聽。", pic: "close", close: 3 },
 ];
 
 /** the days that have something of their own to say */
 export const NUDGE_DAYS: Record<"yearAgo" | "monthEnd" | "fullMoon", NudgeLine> = {
-  yearAgo: { en: "You wrote a page a year ago today. Want to see?", zh: "去年今天你寫了一頁，要看嗎？", pic: "book" },
-  monthEnd: { en: "Last day of the month. Write a page with me.", zh: "這個月最後一天，陪我寫一頁。", pic: "tower" },
+  yearAgo: { en: "You wrote a page a year ago today. Want to see?", zh: "去年今天你寫了一頁，要看嗎？", pic: "oldbook" },
+  monthEnd: { en: "Last day of the month. Write a page with me.", zh: "這個月最後一天，陪我寫一頁。", pic: "calendar" },
   fullMoon: { en: "Full moon today. I'll watch it, you write.", zh: "今天滿月。我賞月，你寫日記。", pic: "moon" },
 };
 

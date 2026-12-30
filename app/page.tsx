@@ -2436,6 +2436,7 @@ export default function Home() {
     today,
     lang,
     cat: { name: catName, close: catClose, wear: catWear },
+    you: youRows,
     onTap: onNudged,
   });
 

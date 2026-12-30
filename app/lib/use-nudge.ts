@@ -29,9 +29,11 @@ export function useNudge(ask: {
   today: string;
   lang: "en" | "zh";
   cat: { name: string; close: Closeness; wear: PetWear };
+  /** you as the mirror shows you, for the picture you are both in */
+  you: string[];
   onTap: (file: string) => void;
 }) {
-  const { ready, metrics, latest, today, lang, onTap } = ask;
+  const { ready, metrics, latest, today, lang, you, onTap } = ask;
   const { name, close, wear } = ask.cat;
   const [want, setWant] = useState(false);
   const [time, setTimeState] = useState(DEFAULT_NUDGE_TIME);
@@ -61,9 +63,9 @@ export function useNudge(ask: {
     if (!nativeAvailable() || !ready || permission !== "granted") return;
     const days = on ? planNudges({ metrics: latest(), now: new Date(), time, close, lang }) : [];
     const pictures: Partial<Record<NudgePic, string>> = {};
-    for (const { pic } of days) pictures[pic] ??= nudgePicture(pic, wear, close);
+    for (const { pic } of days) pictures[pic] ??= nudgePicture(pic, { wear, close, you });
     void holdNudges(name, days, pictures);
-  }, [ready, permission, on, latest, time, close, lang, wear, name]);
+  }, [ready, permission, on, latest, time, close, lang, wear, you, name]);
 
   // a page begun, a new name, another hour: the list is made again
   useEffect(() => {
