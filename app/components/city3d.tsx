@@ -37,6 +37,7 @@ import {
   BALLOON_DOWN, BENCH_YOU, DOME_FRAMES, METEORS, STAIRS, doorstep, type Glide, balcony, onWalk, balloonBetween, basket, behindBench, benchSeat, cabin, clearOfBench, domeSeen, glideAt, glideTo, meteorAt,
   skyward, wheelSeen,
 } from "../lib/city/sprites/aloft";
+import { cityClock } from "../lib/city/clock";
 import { covered } from "../lib/city/covered";
 import { across, behind, MEET_CLOSE, meetSpot } from "../lib/city/meet";
 import { chaseStep, idleChase } from "../lib/city/chase";
@@ -1356,6 +1357,9 @@ const seatsOf = (standing: Handles["trees"], ornaments: Ornament[]): { id: Outin
   ...ornaments.flatMap((o) => (isToy(o.id) ? [{ id: o.id, name: ornArt(o), x: o.x, z: o.z }] : [])),
 ];
 
+/** there is one city on the screen, and one time in it */
+const clock = cityClock();
+
 export function City3D({
   plan,
   focus,
@@ -1408,6 +1412,8 @@ export function City3D({
   onStreet,
   onStride,
   onBeside,
+  still = false,
+  onShooter,
   onFail,
 }: {
   plan: CityPlan;
@@ -1500,6 +1506,11 @@ export function City3D({
   onStride?: () => void;
   /** down in the street: you are beside something to do, or no longer */
   onBeside?: (beside: boolean) => void;
+  /** a picture is being taken: the city stands still, the lens does not, and
+   *  nothing in it answers to a touch */
+  still?: boolean;
+  /** how to take it: the city as it is on the glass now, and nothing else */
+  onShooter?: (shoot: (() => HTMLCanvasElement | null) | null) => void;
   onFail: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1519,7 +1530,10 @@ export function City3D({
   const onDrawnRef = useRef(onDrawn);
   onDrawnRef.current = onDrawn;
   const rafRef = useRef<number | null>(null);
+  /** in the city's own time; the other one is the screen's */
   const lastDrawRef = useRef(0);
+  const lastRealRef = useRef(0);
+  const stillRef = useRef(still);
   const dragRef = useRef<{ x: number; y: number; yaw: number; moved: boolean; pan: boolean; px: number; pz: number; tilt: number; tip: boolean; t: number } | null>(null);
   /* a second finger ever touched down — the fingers that lift afterwards
      are ending a rotate/zoom, and none of them may land as a tap */
@@ -1625,9 +1639,11 @@ export function City3D({
   }, [onEncounterMeet]);
 
   useEffect(() => {
-    stateRef.current = { plan, focus, matches, weather, levelCap, writeMode, emote, quest, replay };
+    // what is over somebody's head stays there for the picture
+    const over = still ? stateRef.current.emote : emote;
+    stateRef.current = { plan, focus, matches, weather, levelCap, writeMode, emote: over, quest, replay };
     loopRef.current?.();
-  }, [plan, focus, matches, weather, levelCap, writeMode, emote, replay]);
+  }, [plan, focus, matches, weather, levelCap, writeMode, emote, replay, still]);
   const loopRef = useRef<(() => void) | null>(null);
   /** the way down to the street and up again */
   const streetRef = useRef({
@@ -2270,7 +2286,7 @@ export function City3D({
             z: yp0.z - centerRef.current.z,
           };
           if (Math.abs(viewRef.current - VIEW_STOPS[4]) > 0.1)
-            overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_STOPS[4], dur: 1100 };
+            overtureTweenRef.current = { t0: clock.at(performance.now()), from: viewRef.current, to: VIEW_STOPS[4], dur: 1100 };
         }
         const wp = wonderPosRef.current;
         const off = wonderLook(Math.max(0, t - wonderT0Ref.current));
@@ -3088,7 +3104,7 @@ export function City3D({
         const talkingTo = enc !== null && c.key === enc.key;
         const giver = stateRef.current.quest?.key === c.key;
         if (!talkingTo && !giver && !overtureDoneRef.current) {
-          const hr = new Date(now + performance.timeOrigin).getHours();
+          const hr = new Date(clock.wall(now)).getHours();
           const fr = hr < 5 ? 15 : hr < 8 ? 50 : hr < 17 ? 85 : 100;
           if ((c.seed >>> 3) % 100 >= fr) continue;
         }
@@ -3155,7 +3171,7 @@ export function City3D({
         place("emote_notice", p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight("emote_notice"), 0, front);
       }
       const q = stateRef.current.quest;
-      if (q && !q.done && q.key === c.key && !(enc && enc.key === c.key)) {
+      if (q && !q.done && !stillRef.current && q.key === c.key && !(enc && enc.key === c.key)) {
         place("emote_question", p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight("emote_question"), 0, 0);
       }
     }
@@ -3265,7 +3281,7 @@ export function City3D({
     const ring = goal?.path[goal.path.length - 1] ?? outingRef.current?.ride?.goal ?? thenRef.current;
     const since = goal?.since ?? thenRef.current?.since ?? t;
     (h.groundMat!.uniforms.uGoal.value as THREE.Vector3).set(
-      ring?.x ?? 0, ring?.z ?? 0, ring ? 0.5 + 0.55 * Math.max(0, 1 - Math.floor((t - since) * 12) / 4) : 0,
+      ring?.x ?? 0, ring?.z ?? 0, ring && !stillRef.current ? 0.5 + 0.55 * Math.max(0, 1 - Math.floor((t - since) * 12) / 4) : 0,
     );
     const matAt = h.groundMat!.uniforms.uMat.value as THREE.Vector4;
     matAt.set(0, 0, 0, 0);
@@ -3351,7 +3367,7 @@ export function City3D({
         // on the move: the camera keeps up with it for as long as that lasts
         panTargetRef.current = lookingAt(at);
       }
-      if (at && visitRef.current && t - visit.since > 0.6) {
+      if (at && visitRef.current && t - visit.since > 0.6 && !stillRef.current) {
         const bob = Math.floor((t - visit.since) * 2.5) % 2;
         place("emote_here", at.x, at.y + 0.25 + bob * 2 * TEXEL, at.z, spriteHeight("emote_here"), 0, 0);
       }
@@ -3659,7 +3675,8 @@ export function City3D({
   const stepStreet = useCallback((now: number, dt: number): boolean => {
     const st = streetRef.current;
     const t = now / 1000;
-    if (st.later && streetFree()) {
+    const held = clock.isHeld();
+    if (!held && st.later && streetFree()) {
       st.later = false;
       const may = readyStreet();
       if (may === true) askStreet(true);
@@ -3678,13 +3695,13 @@ export function City3D({
     }
     const free = streetFree();
     // the city has something to show from above: a new storey, a month, a purchase
-    if (st.want && free && panTargetRef.current) {
+    if (!held && st.want && free && panTargetRef.current) {
       st.want = false;
       onStreetRef.current?.(false);
     }
-    if (st.want && free && !out && !encRef.current) standStill(youRef.current.facing);
+    if (!held && st.want && free && !out && !encRef.current) standStill(youRef.current.facing);
     const before = st.p;
-    if (!st.hand) {
+    if (!st.hand && !held) {
       const goal = st.want && free ? 1 : 0;
       if ((st.tween ? st.tween.to : st.p) !== goal) {
         if (goal === 0 && st.p === 1) {
@@ -3730,12 +3747,12 @@ export function City3D({
         if ((yaw === null || Math.abs(around(yaw - yawRef.current)) < 0.002) && (tilt === null || Math.abs(tilt - st.tilt) < 0.002)) st.look = null;
       }
       // out on the bicycle it does not stay turned aside for long
-      if (out?.ride && !st.follow && !dragRef.current && !led) {
+      if (!held && out?.ride && !st.follow && !dragRef.current && !led) {
         st.aside += dt;
         if (st.aside > 2500) st.follow = true;
       } else st.aside = 0;
       // it may have to turn about before it is off: that is not your way yet
-      if (st.follow && you.moving && !dragRef.current && (out?.ride?.rode ?? Infinity) > 1.5) {
+      if (!held && st.follow && you.moving && !dragRef.current && (out?.ride?.rode ?? Infinity) > 1.5) {
         // round behind you as you go, no faster than a head turns
         const by = around(you.facing + Math.PI - yawRef.current) * (1 - Math.exp(-dt / 600));
         const most = (dt / 1000) * 2.2;
@@ -3752,9 +3769,10 @@ export function City3D({
       panRef.current.x = youRef.current.x - centerRef.current.x;
       panRef.current.z = youRef.current.z - centerRef.current.z;
     }
-    // standing about, you look where the lens does: it is always your back
+    // standing about, you look where the lens does: it is always your back.
+    // For a picture you stay as you were, and it may come round to your face
     const still = outingRef.current;
-    if (st.want && st.p > 0 && still?.id === "stroll" && still.phase === "there" && !encRef.current) still.facing = yawRef.current + Math.PI;
+    if (!held && st.want && st.p > 0 && still?.id === "stroll" && still.phase === "there" && !encRef.current) still.facing = yawRef.current + Math.PI;
     // on something, it is that you look at; up on the wheel, from as high
     const you = youRef.current;
     const seat = seatRef.current;
@@ -3780,7 +3798,7 @@ export function City3D({
     const was = arrowRef.current;
     const h = hRef.current;
     let found: ReturnType<typeof nearestPlay> = null;
-    if (h && st.want && st.p === 1 && free && !encRef.current && (!still || still.id === "stroll")) {
+    if (h && !stillRef.current && st.want && st.p === 1 && free && !encRef.current && (!still || still.id === "stroll")) {
       const all: Play[] = [
         ...h.animSpots.flatMap((s): Play[] => {
           if (!s.id || overhead(s.id)) return [];
@@ -3801,14 +3819,24 @@ export function City3D({
   }, [standStill, walls, readyStreet, askStreet]);
 
   const frame = useCallback(
-    (now: number) => {
+    (real: number) => {
       const h = hRef.current;
       const canvas = canvasRef.current;
       if (!h || !canvas) return false;
+      if (!stillRef.current) clock.go(real);
+      else if (!clock.isHeld()) {
+        // on its way down or up it gets there first
+        const st = streetRef.current;
+        const there = st.p === (st.want && streetFree() ? 1 : 0) && !st.tween && !st.hand;
+        if (there && !overtureTweenRef.current) clock.hold(real);
+      }
+      const now = clock.at(real);
 
       // yaw glide toward detent
       let animating = false;
-      const dt = Math.min(600, now - lastDrawRef.current);
+      // the lens keeps the screen's time, whatever the city does
+      const dt = Math.min(600, Math.max(0, real - lastRealRef.current));
+      lastRealRef.current = real;
       const dy = yawTargetRef.current - yawRef.current;
       if (Math.abs(dy) > 0.001) {
         turnTo(yawRef.current + dy * (1 - Math.exp(-dt / 140)));
@@ -4168,7 +4196,7 @@ export function City3D({
       h.groundMat!.uniforms.uTime.value = now / 1000;
       h.groundMat!.uniforms.uYaw.value = yawRef.current;
       // tonight's real moon — synodic month from the Jan 2000 new moon
-      h.quantMat.uniforms.uMoon.value = moonPhase(now + performance.timeOrigin);
+      h.quantMat.uniforms.uMoon.value = moonPhase(clock.wall(now));
       const qu = h.quantMat.uniforms;
       (h.buildingMat!.uniforms.uGrid.value as THREE.Vector2).set(gx, gy);
       h.renderer.setRenderTarget(h.rt);
@@ -4224,6 +4252,24 @@ export function City3D({
     if (rafRef.current === null) rafRef.current = requestAnimationFrame(step);
   }, [frame]);
   loopRef.current = loop;
+
+  useEffect(() => {
+    onShooter?.(() => {
+      const glass = canvasRef.current;
+      if (!glass || !hRef.current) return null;
+      // what was drawn is gone from the glass once the browser has shown it:
+      // draw it, and take it down in the same breath
+      frame(performance.now());
+      const copy = document.createElement("canvas");
+      copy.width = glass.width;
+      copy.height = glass.height;
+      const c = copy.getContext("2d");
+      if (!c) return null;
+      c.drawImage(glass, 0, 0);
+      return copy;
+    });
+    return () => onShooter?.(null);
+  }, [onShooter, frame]);
 
   /** the encounter — a walk, a meeting, a goodbye. Render-layer only:
    *  the pure f(t) model never learns it happened. */
@@ -4292,7 +4338,7 @@ export function City3D({
     }
     // somebody is walking over: the camera stays where it is until they leave
     if (!wonder && was && !approachRef.current) {
-      overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 900 };
+      overtureTweenRef.current = { t0: clock.at(performance.now()), from: viewRef.current, to: VIEW_DEFAULT, dur: 900 };
       loopRef.current?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4318,8 +4364,8 @@ export function City3D({
     }
     if (overtureGo && overtureHoldRef.current) {
       overtureHoldRef.current = false;
-      overtureEndRef.current = performance.now() + OVERTURE_MS;
-      overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: overtureFocus ? FOCUS_VIEW : VIEW_DEFAULT, dur: OVERTURE_MS, sweep: true };
+      overtureEndRef.current = clock.at(performance.now()) + OVERTURE_MS;
+      overtureTweenRef.current = { t0: clock.at(performance.now()), from: viewRef.current, to: overtureFocus ? FOCUS_VIEW : VIEW_DEFAULT, dur: OVERTURE_MS, sweep: true };
       loopRef.current?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4385,9 +4431,9 @@ export function City3D({
       encRef.current.phase = "leave";
       // the guide has said goodbye: the shot opens back up to the street
       if (encRef.current.approach && viewGoalRef.current === null)
-        overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 1800 };
+        overtureTweenRef.current = { t0: clock.at(performance.now()), from: viewRef.current, to: VIEW_DEFAULT, dur: 1800 };
       else if (encRef.current.viewBack !== null)
-        overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: encRef.current.viewBack, dur: 1400 };
+        overtureTweenRef.current = { t0: clock.at(performance.now()), from: viewRef.current, to: encRef.current.viewBack, dur: 1400 };
       encRef.current.viewBack = null;
     }
     loopRef.current?.();
@@ -4645,7 +4691,7 @@ export function City3D({
       scene.add(bMesh);
       hRef.current.beam = bMesh;
     }
-    introStartRef.current = grownRef.current ? null : performance.now();
+    introStartRef.current = grownRef.current ? null : clock.at(performance.now());
     loop();
 
     return () => {
@@ -4894,7 +4940,7 @@ export function City3D({
           x: wx, y: 4.14, z: wz + 0.62,
           frames: ["bell_a", "bell_b", "bell_c"],
           pick: (t) => {
-            const d2 = new Date(performance.timeOrigin + t * 1000);
+            const d2 = new Date(clock.wall(t * 1000));
             const intoHour = d2.getMinutes() * 60 + d2.getSeconds();
             return intoHour < 8 ? 1 + (Math.floor(t * 3) % 2) : 0;
           },
@@ -5382,7 +5428,7 @@ export function City3D({
           panRef.current.z = dz * lean;
           // and you are out walking on that side of the month, not behind it
           const you = h.creatures.find((c) => c.kind === "you" && !c.stand);
-          if (you) shiftRef.current.set(you.key, clockAt(you, plan, performance.now() / 1000, { x: here.x + 3, z: here.z + 3 }));
+          if (you) shiftRef.current.set(you.key, clockAt(you, plan, clock.at(performance.now()) / 1000, { x: here.x + 3, z: here.z + 3 }));
         }
       }
     }
@@ -5484,7 +5530,7 @@ export function City3D({
     panTargetRef.current = lookingAt(at);
     if (viewRef.current > VIEW_DEFAULT * 1.05) {
       viewGoalRef.current = null;
-      overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 1100 };
+      overtureTweenRef.current = { t0: clock.at(performance.now()), from: viewRef.current, to: VIEW_DEFAULT, dur: 1100 };
     }
     loop();
   }, [visit, loop, goodsAt, lookingAt]);
@@ -5496,7 +5542,7 @@ export function City3D({
       waveRef.current = {
         x: nb.x + 10.5,
         z: nb.z + 9,
-        start: performance.now(),
+        start: clock.at(performance.now()),
         oldCap: prevCapRef.current,
       };
       buildingsDirtyRef.current = true;
@@ -5511,7 +5557,7 @@ export function City3D({
     const lot = plan.lots.find((l) => l.file === ceremony.file);
     if (!lot) return; // the plan has not caught up yet — the next one will
     ceremonySeenRef.current = ceremony.n;
-    ceremonyRef.current = { x: lot.x, z: lot.z, start: performance.now() };
+    ceremonyRef.current = { x: lot.x, z: lot.z, start: clock.at(performance.now()) };
     buildingsDirtyRef.current = true;
     panTargetRef.current = {
       x: lot.x - centerRef.current.x,
@@ -5520,7 +5566,7 @@ export function City3D({
     if (ceremony.from !== undefined) {
       // the book is away: what tonight's words came to goes up before you,
       // close by, and only then does the camera step back
-      const t0 = performance.now();
+      const t0 = clock.at(performance.now());
       growRef.current.set(lot.file, ceremony.from);
       riseHoldRef.current = { file: lot.file, until: t0 + 500, pace: Math.max(1.6, (lot.floors - ceremony.from) / 2.2) };
       viewRef.current = WRITE_VIEW;
@@ -5856,7 +5902,7 @@ export function City3D({
       finger: { x: press.x, y: press.y },
       from: { x: press.x, y: press.y },
       cells, home: foot, at: { ...foot }, goal: foot, cell: null,
-      lift: 0, off: { x: 0, y: 0, z: 0 }, since: null, last: performance.now(),
+      lift: 0, off: { x: 0, y: 0, z: 0 }, since: null, last: clock.at(performance.now()),
     };
     lightCells(cells, null);
     onHold?.(press.id);
@@ -5870,7 +5916,7 @@ export function City3D({
     if (drop) aimHeld();
     const to = drop ? held.cell : null;
     held.goal = to ?? held.home;
-    held.since = performance.now();
+    held.since = clock.at(performance.now());
     lightCells(null, null);
     onHold?.(null);
     if (to) onMove?.(held.id, to.x, to.z);
@@ -5956,7 +6002,7 @@ export function City3D({
       };
       if (viewRef.current > VIEW_DEFAULT * 1.05) {
         viewGoalRef.current = null;
-        overtureTweenRef.current = { t0: performance.now(), from: viewRef.current, to: VIEW_DEFAULT, dur: 1100 };
+        overtureTweenRef.current = { t0: clock.at(performance.now()), from: viewRef.current, to: VIEW_DEFAULT, dur: 1100 };
       }
     }
     loopRef.current?.();
@@ -6132,6 +6178,7 @@ export function City3D({
   /** two fingers, or a mouse, take hold of the lens */
   const holdStreet = useCallback((y: number, at: number): boolean => {
     const st = streetRef.current;
+    if (stillRef.current) return false;
     if (st.p === 0 || !st.want) {
       const may = readyStreet();
       if (may !== true) {
@@ -6169,6 +6216,23 @@ export function City3D({
     st.tween = null;
     askStreet(on);
   }, [askStreet]);
+
+  useEffect(() => {
+    stillRef.current = still;
+    if (still) {
+      // whatever a finger was in the middle of is over
+      endStride();
+      endPress();
+      letGo(false);
+      streetRef.current.spin = 0;
+      if (hoverRef.current !== null) {
+        hoverRef.current = null;
+        buildingsDirtyRef.current = true;
+        onHover(null, 0, 0);
+      }
+    }
+    loop();
+  }, [still, endStride, endPress, letGo, onHover, loop]);
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
     if (stateRef.current.replay) return; // it is being shown to you: nothing here to tap or drag
@@ -6223,12 +6287,12 @@ export function City3D({
       t: event.timeStamp,
     };
     streetRef.current.spin = 0;
-    if (onMove && streetRef.current.p === 0 && event.button === 0 && !event.shiftKey && !heldRef.current && !overtureStopRef.current && !overtureHoldRef.current && !wonderRef.current && !encRef.current) {
+    if (!stillRef.current && onMove && streetRef.current.p === 0 && event.button === 0 && !event.shiftKey && !heldRef.current && !overtureStopRef.current && !overtureHoldRef.current && !wonderRef.current && !encRef.current) {
       const id = pickMovable(event.clientX, event.clientY);
       if (id) pressRef.current = { id, x: event.clientX, y: event.clientY, timer: window.setTimeout(pickUp, HOLD_MS) };
     }
     const out = outingRef.current;
-    if (streetRef.current.p === 1 && streetRef.current.want && event.button === 0 && !encRef.current && !(out && aboard(out) && !staysDown(out.id)) && !stateRef.current.writeMode) {
+    if (!stillRef.current && streetRef.current.p === 1 && streetRef.current.want && event.button === 0 && !encRef.current && !(out && aboard(out) && !staysDown(out.id)) && !stateRef.current.writeMode) {
       const { pointerId, clientX, clientY } = event;
       const timer = window.setTimeout(() => {
         const on = pointersRef.current.get(pointerId);
@@ -6387,6 +6451,7 @@ export function City3D({
         }
         return;
       }
+      if (stillRef.current) return;
       const hit = raycast(event.clientX, event.clientY);
       if (hit !== hoverRef.current) {
         hoverRef.current = hit;
@@ -6453,6 +6518,7 @@ export function City3D({
         }
         return;
       }
+      if (stillRef.current) return; // it is only being looked at
       const spots = placingRef.current;
       if (spots && !encRef.current) {
         const g = raycast(event.clientX, event.clientY) ? null : groundPoint(event.clientX, event.clientY);
@@ -6643,6 +6709,8 @@ export function City3D({
           streetRef.current.follow = false;
           yawTargetRef.current += turn * YAW_DETENT;
           loop();
+        } else if (stillRef.current) {
+          return;
         } else if (event.key === "ArrowUp") {
           if (onGroundTap?.(youRef.current.x, youRef.current.z, true)) walkOn();
         } else if (event.key === "Escape" && !encRef.current) askStreet(false);

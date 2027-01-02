@@ -2,7 +2,8 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { City3D } from "./components/city3d";
-import { StreetKey } from "./components/street-key";
+import { CameraKey, StreetKey } from "./components/street-key";
+import { CityCamera } from "./components/city-camera";
 import { OVERTURE_MS, RISE_SEEN_MS } from "./lib/city/overture";
 import { NotesPanel, prettyName } from "./components/notes";
 import { Hum } from "./lib/hum";
@@ -200,6 +201,9 @@ export default function Home() {
   const [visit, setVisit] = useState<{ id: string; n: number } | null>(null);
   const [requestSetup, setRequestSetup] = useState(0);
   const [zen, setZen] = useState(false);
+  /** a picture of the city is being taken */
+  const [shooting, setShooting] = useState(false);
+  const shooterRef = useRef<(() => HTMLCanvasElement | null) | null>(null);
   const [ceremony, setCeremony] = useState<{ file: string; n: number; from?: number } | null>(null);
   const [dexOpen, setDexOpen] = useState(false);
   /** "cat" = from the cat's bed, straight to its page */
@@ -2059,6 +2063,7 @@ export default function Home() {
     setEncounterKey(null);
     setBubble(null);
     setReplayOn(false);
+    setShooting(false);
     writeOpenRef.current = true;
     setWriteOpen(true);
     setUiVisible(true);
@@ -2230,7 +2235,7 @@ export default function Home() {
 
   // it waits for the street: a panel, a page or a talk puts it off
   const learnShown =
-    learnHold !== null && !held && !moveMode && !replayOn && !writeOpen && !encounterKey && !bubble &&
+    learnHold !== null && !held && !shooting && !moveMode && !replayOn && !writeOpen && !encounterKey && !bubble &&
     !shopOpen && !dexOpen && !mirrorOpen && !settingsOpen && !searchOpen &&
     !(game.stashed ?? []).includes(learnHold);
   useEffect(() => {
@@ -2266,8 +2271,28 @@ export default function Home() {
   // once there is a city to walk in, and nothing else is being said
   /** down in the street, behind your own back, or over the map */
   const [streetView, setStreetView] = useState(false);
-  const streetOpen = metrics.length > 0 && !writeOpen && !replayOn && !moveMode && !held;
-  const walkWaits = catWaits || learnShown || held || compassOpen || isDemoCity || metrics.length === 0;
+  const streetOpen = metrics.length > 0 && !writeOpen && !replayOn && !moveMode && !held && !shooting;
+  const onShooter = useCallback((shoot: (() => HTMLCanvasElement | null) | null) => {
+    shooterRef.current = shoot;
+  }, []);
+  const openCamera = useCallback(() => {
+    hum().click();
+    // what was open, or being said, is put away
+    setBubble(null);
+    setHover(null);
+    setTouchPick(null);
+    setSearchOpen(false);
+    setQuery("");
+    setSettingsOpen(false);
+    setCompassOpen(false);
+    setMonthListOpen(false);
+    setShooting(true);
+  }, [hum]);
+  const closeCamera = useCallback(() => {
+    hum().click();
+    setShooting(false);
+  }, [hum]);
+  const walkWaits = shooting || catWaits || learnShown || held || compassOpen || isDemoCity || metrics.length === 0;
   useEffect(() => {
     if (walkWaits) return;
     const timer = window.setTimeout(() => {
@@ -2629,6 +2654,7 @@ export default function Home() {
     uiVisible || writeOpen || settingsOpen || searchOpen ? "ui-visible" : "ui-hidden",
     introDone ? "intro-done" : "intro-running",
     zen ? "zen" : "",
+    shooting ? "shooting" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -2716,6 +2742,8 @@ export default function Home() {
               return true;
             }}
             onBeside={setBeside}
+            still={shooting}
+            onShooter={onShooter}
             onNestTap={() => {
               if (writeOpenRef.current || encounterKey || bubble || moveMode) return false;
               setTouchPick(null);
@@ -3038,6 +3066,7 @@ export default function Home() {
           </div>
         </div>
         <div className="topbar-actions">
+          {streetOpen && gl3d && !encounterKey && <CameraKey label={t("shot.key")} onPress={openCamera} />}
           {streetOpen && (
             <StreetKey
               down={streetView}
@@ -3462,6 +3491,16 @@ export default function Home() {
       )}
 
       <Clock lang={lang} />
+
+      {shooting && (
+        <CityCamera
+          t={t}
+          wear={catWear}
+          take={() => shooterRef.current?.() ?? null}
+          onSound={(what) => hum()[what]()}
+          onClose={closeCamera}
+        />
+      )}
 
 
 

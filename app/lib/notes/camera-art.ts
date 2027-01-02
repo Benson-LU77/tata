@@ -81,26 +81,26 @@ export const albumSpots = ({ less }: Layout) => ({
 /** a low screen first closes the gap over your hat, then shortens the lens */
 const headroom = (less: number) => Math.min(23, less);
 
-type Ctx = CanvasRenderingContext2D;
-const [NIGHT, , , DARK, SLATE, MIST, PALE, PAPER, STEEL] = INK;
-const AMBER = "#e8b464";
-const AMBER_LOW = "#b07f3e";
-const AMBER_DEEP = "#7c5a2c";
+export type Ctx = CanvasRenderingContext2D;
+export const [NIGHT, , , DARK, SLATE, MIST, PALE, PAPER, STEEL] = INK;
+export const AMBER = "#e8b464";
+export const AMBER_LOW = "#b07f3e";
+export const AMBER_DEEP = "#7c5a2c";
 const GLEAM = "#fbf5e6";
 
-const R = (c: Ctx, ink: string, x: number, y: number, w: number, h: number) => {
+export const R = (c: Ctx, ink: string, x: number, y: number, w: number, h: number) => {
   c.fillStyle = ink;
   c.fillRect(x, y, w, h);
 };
 const CORNERS: Record<number, number[]> = { 1: [1], 2: [2, 1], 4: [4, 2, 1, 1], 6: [6, 4, 3, 2, 1, 1] };
-const box = (c: Ctx, ink: string, x: number, y: number, w: number, h: number, round = 4) => {
+export const box = (c: Ctx, ink: string, x: number, y: number, w: number, h: number, round = 4) => {
   const cut = CORNERS[round];
   for (let i = 0; i < h; i += 1) {
     const k = cut[Math.min(i, h - 1 - i)] ?? 0;
     R(c, ink, x + k, y + i, w - 2 * k, 1);
   }
 };
-const disc = (c: Ctx, ink: string, x: number, y: number, r: number) => {
+export const disc = (c: Ctx, ink: string, x: number, y: number, r: number) => {
   for (let j = -r; j < r; j += 1) {
     const w = Math.round(Math.sqrt(r * r - (j + 0.5) ** 2));
     R(c, ink, x - w, y + j, w * 2, 1);
@@ -346,7 +346,7 @@ export function bubble(c: Ctx, x: number, y: number, w: number, tail: "left" | "
 }
 
 /** a key with some height to it; pressed, it loses that height */
-function key(c: Ctx, at: Spot, down: boolean, amber = false, round = 4) {
+export function key(c: Ctx, at: Spot, down: boolean, amber = false, round = 4) {
   const { x, w } = at;
   const y = at.y + (down ? 2 : 0);
   const h = at.h - (down ? 2 : 0);
@@ -357,10 +357,10 @@ function key(c: Ctx, at: Spot, down: boolean, amber = false, round = 4) {
 
 const FLIP = ["...####.....", "..#....#..#.", ".#......###.", ".#.....####.", "............", "............", ".####.....#.", ".###......#.", ".#..#....#..", ".....####..."];
 const PICTURE = ["############", "#..........#", "#.......##.#", "#.......##.#", "#..#.......#", "#.###...#..#", "#######.##.#", "############", "############", "############"];
-const PAW = ["....##....##....", "...####..####...", "...####..####...", ".#..##....##..#.", "###..........###", "###..######..###", ".#..########..#.", "...##########...", "...##########...", "...##########...", "....###..###...."];
+export const PAW = ["....##....##....", "...####..####...", "...####..####...", ".#..##....##..#.", "###..........###", "###..######..###", ".#..########..#.", "...##########...", "...##########...", "...##########...", "....###..###...."];
 const CROSS = ["##....##", ".##..##.", "..####..", "...##...", "..####..", ".##..##.", "##....##"];
-const HEART = ["##.##", "#####", "#####", ".###.", "..#.."];
-const mark = (c: Ctx, art: string[], ink: string, x: number, y: number) =>
+export const HEART = ["##.##", "#####", "#####", ".###.", "..#.."];
+export const mark = (c: Ctx, art: string[], ink: string, x: number, y: number) =>
   art.forEach((row, j) => {
     for (let i = 0; i < row.length; i += 1) if (row[i] === "#") R(c, ink, x + i, y + j, 1, 1);
   });

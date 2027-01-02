@@ -35,6 +35,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>拍一張照片，放進今天的日記。 Take a photo for today's page.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>把你拍的城市存進相簿。 Save your pictures of the city to your album.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -45,19 +45,50 @@ const MAP = [
   ".....0000........00.",
 ];
 
+/** a camera, for a picture of the city as it stands */
+const CAMERA = [
+  "......0000000.......",
+  ".....099999990......",
+  ".000.096666690.000..",
+  "00000000000000000000",
+  "09999999999999999960",
+  "09ff996000000699bb60",
+  "09ff9600444400699960",
+  "06999604333340699960",
+  "04444043999334044440",
+  "04444043933334044440",
+  "04444043333334044440",
+  "04444043333334044440",
+  "04444404333340444440",
+  "06999960444406999660",
+  "06666666000066666660",
+  "05555555555555555550",
+  "00000000000000000000",
+];
+
 const still = () => () => {};
+/** a drawn pixel is a whole number of the screen's own */
+const useDot = () => useSyncExternalStore(still, () => {
+  const dpr = Math.min(window.devicePixelRatio || 1, 4);
+  return Math.max(1, Math.round(1.4 * dpr)) / dpr;
+}, () => 4 / 3);
 
 /** one key, and it shows where it takes you: down behind your own back, or up
  *  over the map again */
 export function StreetKey({ down, label, onPress }: { down: boolean; label: string; onPress: () => void }) {
-  // a drawn pixel is a whole number of the screen's own
-  const dot = useSyncExternalStore(still, () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 4);
-    return Math.max(1, Math.round(1.4 * dpr)) / dpr;
-  }, () => 4 / 3);
+  const dot = useDot();
   return (
     <button type="button" className="street-key" onClick={onPress} aria-label={label} aria-pressed={down}>
       <PixelIcon rows={down ? MAP : STREET} dot={dot} pal={ALL_INK} />
+    </button>
+  );
+}
+
+export function CameraKey({ label, onPress }: { label: string; onPress: () => void }) {
+  const dot = useDot();
+  return (
+    <button type="button" className="street-key" onClick={onPress} aria-label={label}>
+      <PixelIcon rows={CAMERA} dot={dot} pal={ALL_INK} />
     </button>
   );
 }

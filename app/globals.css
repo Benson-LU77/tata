@@ -1441,7 +1441,12 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
      around the figure long after the finger left */
   .brand-you:hover { border-color: transparent; }
   .brand-col { gap: 4px; padding-top: 1px; }
-  .brand-word { font-size: 12px; }
+  /* four keys stand beside it: a long name ends in dots, on its one line */
+  .brand, .brand-col { min-width: 0; }
+  .brand-col { grid-template-columns: minmax(0, 1fr); }
+  .brand-you, .topbar-actions { flex-shrink: 0; }
+  .topbar { gap: 8px; }
+  .brand-word { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-block: 2px; margin-block: -2px; }
   .brand-eyebrow { font-size: 8px; letter-spacing: 2px; }
   /* the ledger line is desk furniture — the mirror still tells it all */
   .brand-ledger { display: none; }
@@ -4325,6 +4330,13 @@ html[lang^="en"] .cm-stamps .cm-completionLabel { font: 8px/12px var(--hud); let
 .camera.kept > .cam-dark { padding: 0 8px; }
 .camera > .kept-ask { white-space: normal; line-height: 1.5; text-align: center; color: var(--p1); }
 @media (prefers-reduced-motion: reduce) { .camera { animation: none; } }
+/* a picture of the city: nothing over it but the shutter and the way out, and
+   fingers go through to it */
+.camera--aim { background: transparent; pointer-events: none; animation: none; }
+.camera--aim > button { pointer-events: auto; touch-action: none; }
+.camera--print > img { position: absolute; display: block; pointer-events: none; }
+.camera > .cam-key--done:disabled { opacity: 1; color: var(--p4); padding: 2px 0 0 !important; }
+.shooting .immersion-ui, .shooting .city-field > :not(.city-canvas) { visibility: hidden !important; }
 
 /* ============================================================
    The notebook, in the camera's dots. On a phone its body is a
