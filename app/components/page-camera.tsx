@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { covered } from "../lib/city/covered";
 import { closeEyes, composeYou, type YouLook } from "../lib/city/sprites/compose";
 import { logDebug } from "../lib/debuglog";
 import { calm, lineWidth, over, useDotRoom } from "./dot-room";
@@ -37,10 +38,12 @@ import {
   type Spot,
 } from "../lib/notes/camera-art";
 import { dimness, flashSays, hasLamp, knowsLamp, learntLamp, LIGHT_MS, setLamp, type Dimness, type Note } from "../lib/notes/flash";
-import { chosen, clip, decode, DOTS_H, DOTS_W, dotMap, greyDots, inked, lightOf, remembered, sheet, toneOf, type Tone } from "../lib/notes/photo";
+import { chosen, clip, decode, DOTS_H, DOTS_W, dotMap, greysOf, depths, greyDots, inked, lightAt, lighter, PLAIN, remembered, sampled, sheet, toneOf, type Greys, type Tone } from "../lib/notes/photo";
+import { moved, nextStop, shown, spread, START, zoomed, type Sight, type View } from "../lib/notes/zoom";
 
-/** a whole picture, of which the page gets a part */
-type Taken = { from: ImageData | HTMLImageElement; sw: number; sh: number; light: Float32Array; w: number; h: number };
+/** a whole picture, of which the page gets a part; `near` is what is looked
+ *  at when it is gone nearer to */
+type Taken = { from: ImageData | HTMLImageElement; near: Greys[]; sw: number; sh: number; light: Float32Array; w: number; h: number };
 type Step = { at: "aim" } | ({ at: "fit" } & Taken) | ({ at: "shot"; born: number } & Taken) | ({ at: "choose" } & Taken);
 
 /** faces are above the middle of an upright photo, and in the middle of a wide one */
@@ -110,7 +113,13 @@ export function PageCamera({
   /** the phone's own picker is up, perhaps with its own camera in it */
   const pickingRef = useRef(false);
   const downRef = useRef<string | null>(null);
-  const alongRef = useRef(0.42);
+  /** where the frame is and how near; what the last photo was aimed with */
+  const viewRef = useRef<View>(START);
+  const aimedRef = useRef<View>(START);
+  const [zoom, setZoom] = useState(1);
+  /** the fingers on the picture: where they came down and where they are, what
+   *  they started from, and whether there have been two of them */
+  const handRef = useRef({ fingers: new Map<number, { x: number; y: number; x0: number; y0: number }>(), from: START, pinched: false, since: 0 });
   const dirtyRef = useRef(true);
   const flashRef = useRef(-1e9);
   const dimRef = useRef<Dimness>({ dark: false, since: null });
@@ -129,6 +138,13 @@ export function PageCamera({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
+
+  useEffect(() => {
+    covered.now = true;
+    return () => {
+      covered.now = false;
+    };
+  }, []);
 
   /* ── the lens. Open while aiming and while looking at what was just taken
      (one more is a tap away), shut for the album and on leaving ── */
@@ -211,7 +227,7 @@ export function PageCamera({
     return { awake, shut: closeEyes(awake) };
   }, [look]);
   const tags = useMemo(() => [t("cam.album"), t("cam.flip")] as const, [t]);
-  const says = woe ? t(woe) : t(scene === "shot" ? "cam.done" : scene === "fit" ? `cam.fit.${axis ?? "y"}` : eye === "refused" || eye === "none" ? "cam.instead" : (eye === "open" && flashSays({ front, lamp, lit, firing, dark, note })) || "cam.aim");
+  const says = woe ? t(woe) : t(scene === "shot" ? "cam.done" : scene === "fit" ? `cam.fit.${zoom > 1 ? "both" : (axis ?? "y")}` : eye === "refused" || eye === "none" ? "cam.instead" : (eye === "open" && flashSays({ front, lamp, lit, firing, dark, note })) || "cam.aim");
   const mirrored = front;
 
   useEffect(() => {
@@ -232,49 +248,77 @@ export function PageCamera({
     const backdrop = remembered(still);
 
     const FINE = 2;
-    const pane = sheet(DOTS_W * FINE, l.tall * FINE);
+    /** with something to spare all round, for fingers on their way outwards */
+    const SPARE = 24;
+    const pane = sheet((DOTS_W + 2 * SPARE) * FINE, (l.tall + 2 * SPARE) * FINE);
+    /** the last look through the lens: its greys, where in the picture they
+     *  begin, and how many there are to each of its own dots */
+    let look: { greys: Greys; x: number; y: number; per: number; at: number; sw: number } | null = null;
     let tone: Tone | null = null;
     let seen: HTMLCanvasElement | null = null;
     const throughLens = () => {
       const video = videoRef.current;
       if (!video || video.readyState < 2 || !video.videoWidth || !video.srcObject) return seen;
       const { videoWidth: sw, videoHeight: sh } = video;
-      const { band, x, y } = chosen(sw, sh, l.tall, alongRef.current);
-      const k = Math.max(DOTS_W / sw, DOTS_H / sh) * FINE;
-      const p = pane.ctx;
-      p.setTransform(1, 0, 0, 1, 0, 0);
-      p.fillStyle = "#000";
-      p.fillRect(0, 0, pane.canvas.width, pane.canvas.height);
-      // over the picture's own width, so that `x` means the same in a mirror
-      if (mirrored) p.setTransform(-1, 0, 0, 1, 2 * x * FINE + sw * k, 0);
-      p.drawImage(video, x * FINE, y * FINE, sw * k, sh * k);
-      const light = lightOf(p, DOTS_W, l.tall, FINE);
-      const framed = light.subarray(band * DOTS_W, (band + DOTS_H) * DOTS_W);
-      const now = toneOf(framed);
-      if (!firing) {
-        const dim = dimness(dimRef.current, framed.reduce((sum, v) => sum + v, 0) / framed.length, performance.now());
-        if (dim.dark !== dimRef.current.dark) setDark(dim.dark);
-        dimRef.current = dim;
+      const { band, x, y, k: dots } = chosen(sw, sh, l.tall, viewRef.current.at, viewRef.current.near);
+      const now = performance.now();
+      // to look through the lens takes longer than a finger may wait. While
+      // two of them are at it, the last look is stretched in between
+      const fresh = !look || look.sw !== sw || now - look.at >= (handRef.current.fingers.size ? 80 : 40);
+      if (fresh) {
+        const k = dots * FINE;
+        const [px, py] = [(x + SPARE) * FINE, (y + SPARE) * FINE];
+        const p = pane.ctx;
+        p.setTransform(1, 0, 0, 1, 0, 0);
+        p.fillStyle = "#000";
+        p.fillRect(0, 0, pane.canvas.width, pane.canvas.height);
+        // over the picture's own width, so that `x` means the same in a mirror
+        if (mirrored) p.setTransform(-1, 0, 0, 1, 2 * px + sw * k, 0);
+        p.drawImage(video, px, py, sw * k, sh * k);
+        const greys = greysOf(p.getImageData(0, 0, pane.canvas.width, pane.canvas.height), look?.greys.light);
+        look = { greys, x: -px / k, y: -py / k, per: k, at: now, sw };
       }
-      // the light is followed, not jumped to: a flicker would run through every dot
-      tone = tone
-        ? { lo: tone.lo + (now.lo - tone.lo) * 0.25, span: tone.span + (now.span - tone.span) * 0.25 }
-        : now;
+      if (!look) return seen;
+      const light = sampled(look.greys, x + look.x * dots, y + look.y * dots, dots / look.per, l.tall, true);
+      if (fresh || !tone) {
+        const framed = light.subarray(band * DOTS_W, (band + DOTS_H) * DOTS_W);
+        const own = toneOf(framed);
+        if (!firing) {
+          const dim = dimness(dimRef.current, framed.reduce((sum, v) => sum + v, 0) / framed.length, now);
+          if (dim.dark !== dimRef.current.dark) setDark(dim.dark);
+          dimRef.current = dim;
+        }
+        // the light is followed, not jumped to: a flicker would run through every dot
+        tone = tone
+          ? { lo: tone.lo + (own.lo - tone.lo) * 0.25, span: tone.span + (own.span - tone.span) * 0.25 }
+          : own;
+      }
       seen = inked(greyDots(light, DOTS_W, tone), DOTS_W, (row) => (row >= band && row < band + DOTS_H ? 1 : DIM)).canvas;
       return seen;
     };
+    /** which ways the frame can go from here */
+    const way = ({ axis, sideways, posX, posY, band }: ReturnType<typeof chosen>) =>
+      viewRef.current.near.zoom > 1
+        ? { axis: "y" as const, at: posY, side: posX, band }
+        : { axis, at: sideways ? posX : posY, side: null, band };
     const lensWay = () => {
       const video = videoRef.current;
-      return video?.videoWidth ? chosen(video.videoWidth, video.videoHeight, l.tall, alongRef.current) : { axis: null, band: 0 };
+      const p = video?.videoWidth ? chosen(video.videoWidth, video.videoHeight, l.tall, viewRef.current.at, viewRef.current.near) : null;
+      // to the sides one turns the camera; no arrows over what is being aimed at
+      return p ? { ...way(p), side: null } : { axis: null, band: 0, at: 0 };
     };
 
     let cut: { key: string; art: () => HTMLCanvasElement } | null = null;
     /** the part that is kept; in the album with what lies around it, dimmed */
     const partOf = (s: Taken, around: boolean) => {
-      const where = chosen(s.sw, s.sh, l.tall, alongRef.current);
-      const key = `${where.x},${where.y},${where.band}`;
+      const { at, near } = viewRef.current;
+      const where = chosen(s.sw, s.sh, l.tall, at, near);
+      const key = `${where.x},${where.y},${where.band},${near.zoom}`;
       if (cut?.key !== key) {
+        // magnified, the dots it was first turned into would only get bigger
+        const seen = near.zoom > 1 ? lightAt(s.near, s.sw, where.x, where.y, where.k, l.tall) : null;
         const part = (rows: number, top: number) => {
+          if (seen) return seen.subarray(top * DOTS_W, (top + rows) * DOTS_W);
           const light = new Float32Array(DOTS_W * rows);
           for (let y = 0; y < rows; y += 1) {
             const sy = top + y - where.y;
@@ -292,7 +336,7 @@ export function PageCamera({
             : inked(greyDots(kept, DOTS_W, mine), DOTS_W)),
         };
       }
-      return { ...where, art: cut.art() };
+      return { ...way(where), art: cut.art() };
     };
 
     const quiet = calm();
@@ -314,14 +358,14 @@ export function PageCamera({
       c.drawImage(backdrop(), 0, 0);
       c.translate(l.ox, l.oy);
       const speech = Math.ceil(units(says)) + 20;
-      const at = alongRef.current;
+      const zoom = shown(viewRef.current.near.zoom);
       const bob = !quiet && now % 1000 > 500 ? 1 : 0;
       if (step.at === "aim") {
-        aimLive(c, l, { picture: throughLens(), axis: lensWay().axis, band: lensWay().band, at, bob, mood, down, tags: [units(tags[0]), units(tags[1])], still: eye !== "open", lit: armed });
+        aimLive(c, l, { picture: throughLens(), ...lensWay(), bob, mood, down, tags: [units(tags[0]), units(tags[1])], still: eye !== "open", lit: armed, zoom });
         bubble(c, 114 - speech, 0, speech, "right");
       } else if (step.at === "fit") {
-        const p = partOf(step, true);
-        fitLive(c, l, { picture: p.art, band: p.band, axis: p.axis, at, bob, mood, down, lit: armed });
+        const { art, ...p } = partOf(step, true);
+        fitLive(c, l, { picture: art, ...p, bob, mood, down, lit: armed, zoom });
         bubble(c, 114 - speech, 0, speech, "right");
       } else if (step.at === "shot") {
         // it comes out in small pushes, like something with a motor in it
@@ -341,8 +385,8 @@ export function PageCamera({
           else if (!told) setOut((told = true));
         }
       } else {
-        const p = partOf(step, true);
-        albumLive(c, l, { picture: p.art, band: p.band, axis: p.axis, at, mood, down, bob });
+        const { art, ...p } = partOf(step, true);
+        albumLive(c, l, { picture: art, ...p, mood, down, bob });
       }
       closeKey(c, CLOSE, down === "close");
       if (firing && mirrored) {
@@ -361,6 +405,13 @@ export function PageCamera({
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [scene, step, room, l, you, says, tags, day, mirrored, eye, axis, wear, purring, armed, firing]);
+
+  const lookAt = (view: View) => {
+    viewRef.current = view;
+    dirtyRef.current = true;
+    setZoom(shown(view.near.zoom));
+    sliderRef.current?.setAttribute("aria-valuenow", String(Math.round(view.at * 100)));
+  };
 
   /* ── what the buttons do ── */
   const workingRef = useRef(false);
@@ -428,14 +479,16 @@ export function PageCamera({
     if (mirrored) ctx.setTransform(-1, 0, 0, 1, sw, 0);
     ctx.drawImage(video, 0, 0, sw, sh);
     // from here on it is only numbers: nothing can empty it before it is saved
-    const taken: Taken = { from: ctx.getImageData(0, 0, sw, sh), sw, sh, ...dotMap(canvas, sw, sh) };
+    const all = ctx.getImageData(0, 0, sw, sh);
+    const taken: Taken = { from: all, near: depths(all), sw, sh, ...dotMap(canvas, sw, sh) };
     canvas.width = 0;
     // not one dot differs from the next: that is no picture, however dark the room
     if (taken.light.every((v) => v === taken.light[0])) throw new Error("the lens showed nothing");
     flashRef.current = performance.now();
+    aimedRef.current = viewRef.current;
     onShot?.();
     // it waits to be framed; one that fits as it is goes straight to print
-    if (chosen(sw, sh, l.tall, 0).axis) setStep({ at: "fit", ...taken });
+    if (chosen(sw, sh, l.tall, 0, viewRef.current.near).axis) setStep({ at: "fit", ...taken });
     else print(taken);
   };
 
@@ -445,60 +498,87 @@ export function PageCamera({
       const { naturalWidth: sw, naturalHeight: sh } = img;
       const way = chosen(sw, sh, DOTS_H, 0).axis;
       const map = dotMap(img, sw, sh);
-      alongRef.current = startOf(way);
+      lookAt({ at: startOf(way), near: PLAIN });
       setAxis(way);
-      setStep({ at: "choose", from: img, sw, sh, ...map });
+      setStep({ at: "choose", from: img, near: depths(lighter(img)), sw, sh, ...map });
     }, "cam.bad.open");
 
   const use = () =>
     alone(async () => {
       if (!l || step.at === "aim" || (step.at === "shot" && !out)) return;
-      const blob = await clip(step.from, chosen(step.sw, step.sh, l.tall, alongRef.current).crop);
+      const blob = await clip(step.from, chosen(step.sw, step.sh, l.tall, viewRef.current.at, viewRef.current.near).crop);
       if (!(await onUse(blob))) throw new Error("did not land");
       onClose();
     }, "cam.bad.save");
 
   const retake = () => {
     setWoe(null);
+    // moved about in the photo, it would be off to one side of the next one
+    if (Math.max(viewRef.current.near.zoom, aimedRef.current.near.zoom) > 1) lookAt(aimedRef.current);
     setStep({ at: "aim" });
   };
 
-  /* ── moving the frame ── */
-  const dragRef = useRef<{ id: number; from: number; at: number } | null>(null);
-  const slide = (to: number) => {
-    alongRef.current = Math.min(1, Math.max(0, to));
-    dirtyRef.current = true;
-    sliderRef.current?.setAttribute("aria-valuenow", String(Math.round(alongRef.current * 100)));
-  };
+  /* ── moving the frame, and going nearer ── */
   const toAlbum = () => {
     pickingRef.current = true;
     pickRef.current?.click();
   };
-  const along = () => {
+  const sight = (): Sight | null => {
     if (!l) return null;
     const video = videoRef.current;
     const [w, h] = step.at === "aim" ? [video?.videoWidth, video?.videoHeight] : [step.sw, step.sh];
-    return w && h ? chosen(w, h, l.tall, alongRef.current) : null;
+    return w && h ? { w, h, tall: l.tall } : null;
+  };
+  const goNearer = (to: number) => {
+    const s = sight();
+    if (!s || busy) return;
+    lookAt(zoomed(s, viewRef.current, to));
+    settle(); // a finger that is still down goes on from here
+  };
+  /** whichever finger comes, the others go on from where they are */
+  const settle = () => {
+    const hand = handRef.current;
+    hand.from = viewRef.current;
+    for (const f of hand.fingers.values()) [f.x0, f.y0] = [f.x, f.y];
+  };
+  useEffect(() => handRef.current.fingers.clear(), [scene]);
+  const lift = (e: PointerEvent<HTMLDivElement>) => {
+    const hand = handRef.current;
+    if (hand.fingers.delete(e.pointerId) && !hand.fingers.size) hand.pinched = false;
   };
   const onDrag = {
     onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
-      if (busy || dragRef.current) return; // the second finger does not count
-      dragRef.current = { id: e.pointerId, from: axis === "x" ? e.clientX : e.clientY, at: alongRef.current };
+      const hand = handRef.current;
+      const { fingers } = hand;
+      if (busy || fingers.size > 1) return; // a third finger does not count
+      if (!fingers.size) {
+        hand.pinched = false;
+        hand.since = e.timeStamp;
+      } else {
+        // two fingers never land at once: what the first did alone was no drag
+        if (!hand.pinched && e.timeStamp - hand.since < 300) lookAt(hand.from);
+        hand.pinched = true;
+      }
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
       e.currentTarget.setPointerCapture(e.pointerId);
+      settle();
     },
     onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
-      const d = dragRef.current;
-      const p = along();
-      if (!d || d.id !== e.pointerId || !p?.axis || !room || !p.travel) return;
-      const moved = ((p.axis === "x" ? e.clientX : e.clientY) - d.from) / room.u;
-      slide(d.at + moved / p.travel);
+      const { fingers, from, pinched } = handRef.current;
+      const f = fingers.get(e.pointerId);
+      const s = sight();
+      if (!f || !s || !room || busy) return;
+      [f.x, f.y] = [e.clientX, e.clientY];
+      const [a, b] = fingers.values();
+      // nor do they leave at once: the one that stays behind drags nothing away
+      if (!b) return pinched ? undefined : lookAt(moved(s, from, (a.x - a.x0) / room.u, (a.y - a.y0) / room.u));
+      // two that came down almost on one spot would fling it
+      const apart = Math.hypot(a.x - b.x, a.y - b.y) / Math.max(40, Math.hypot(a.x0 - b.x0, a.y0 - b.y0));
+      lookAt(zoomed(s, from, spread(from.near.zoom, apart)));
     },
-    onPointerUp: (e: PointerEvent<HTMLDivElement>) => {
-      if (dragRef.current?.id === e.pointerId) dragRef.current = null;
-    },
-    onPointerCancel: () => {
-      dragRef.current = null;
-    },
+    onPointerUp: lift,
+    onPointerCancel: lift,
+    onLostPointerCapture: lift,
   };
 
   /* ── laying the buttons over their drawings ── */
@@ -511,7 +591,7 @@ export function PageCamera({
   const speech = room ? Math.ceil(lineWidth(says) / room.u) + 20 : 0;
   const pairAt = l && (scene === "choose" ? albumSpots : scene === "shot" ? shotSpots : fitSpots)(l);
   const pane = l && (scene === "choose" ? albumSpots : aimSpots)(l).window;
-  const movable = scene === "choose" || scene === "fit" || (scene === "aim" && axis !== null && eye === "open");
+  const movable = scene === "choose" || scene === "fit" || (scene === "aim" && eye === "open");
 
   return createPortal(
     <div
@@ -540,20 +620,28 @@ export function PageCamera({
           {movable && (
             <div
               ref={sliderRef}
-              className={"cam-drag" + (axis ? ` ${axis}` : "")}
+              className="cam-drag"
               style={place(pane)}
               role="slider"
-              tabIndex={axis ? 0 : -1}
+              tabIndex={0}
               aria-label={t("cam.part")}
               aria-orientation={axis === "x" ? "horizontal" : "vertical"}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={42}
               onKeyDown={(e) => {
+                if ("+=-".includes(e.key)) {
+                  e.preventDefault();
+                  goNearer(viewRef.current.near.zoom + (e.key === "-" ? -0.5 : 0.5));
+                  return;
+                }
                 const by = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
                 if (!by) return;
                 e.preventDefault();
-                slide(alongRef.current + by * 0.05);
+                const { at, near } = viewRef.current;
+                if (near.zoom > 1 && (e.key === "ArrowLeft" || e.key === "ArrowRight") === (axis !== "x"))
+                  lookAt({ at, near: { ...near, across: Math.min(1, Math.max(0, near.across + by * 0.05)) } });
+                else lookAt({ at: Math.min(1, Math.max(0, at + by * 0.05)), near });
               }}
               {...onDrag}
             />
@@ -562,6 +650,9 @@ export function PageCamera({
             <p role="status" className="cam-line" style={place({ x: 114 - speech, y: 0, w: speech, h: 19 })}>
               {says}
             </p>
+          )}
+          {(scene === "aim" || scene === "fit") && (
+            <button type="button" style={place(aimSpots(l).zoom)} disabled={busy || (scene === "aim" && eye !== "open")} onClick={() => goNearer(nextStop(viewRef.current.near.zoom))} aria-label={`${t("cam.zoom")} ${zoom}x`} data-key="zoom" />
           )}
           {scene === "aim" && (
             <>
@@ -582,6 +673,7 @@ export function PageCamera({
                 disabled={busy || eye === "opening"}
                 onClick={() => {
                   setWoe(null);
+                  if (zoom > 1) lookAt(START); // another lens begins anew
                   setFacing((f) => (f === "user" ? "environment" : "user"));
                 }}
                 data-key="flip"
@@ -602,7 +694,7 @@ export function PageCamera({
           )}
           {scene === "choose" && (
             <p role="status" className="cam-line" style={place(albumSpots(l).say)}>
-              {woe ? t(woe) : t(axis === "y" ? "cam.drag.y" : axis === "x" ? "cam.drag.x" : "cam.drag.none")}
+              {woe ? t(woe) : zoom > 1 ? `${t("cam.drag.both")} ${zoom}x` : t(axis === "y" ? "cam.drag.y" : axis === "x" ? "cam.drag.x" : "cam.drag.none")}
             </p>
           )}
           {scene !== "aim" && pairAt && (

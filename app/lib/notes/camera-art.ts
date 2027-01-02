@@ -61,12 +61,13 @@ export const aimSpots = ({ less }: Layout) => {
     shutter: { x: 67, y: y - 13, w: 62, h: 62 },
     album: { x: 24, y, w: 28, h: 28 },
     flip: { x: 145, y, w: 28, h: 28 },
-    lamp: { x: 16, y: 20, w: 44, h: 24 },
+    lamp: { x: 16, y: 20, w: 43, h: 24 },
+    zoom: { x: 59, y: 20, w: 44, h: 24 },
   };
 };
 const pair = (y: number) => ({ yes: { x: 18, y, w: 81, h: 25 }, no: { x: 103, y, w: 76, h: 25 } });
 /** the same camera, holding still what it has just seen */
-export const fitSpots = (l: Layout) => ({ window: aimSpots(l).window, ...pair(293 - l.less) });
+export const fitSpots = (l: Layout) => ({ window: aimSpots(l).window, zoom: aimSpots(l).zoom, ...pair(293 - l.less) });
 export const shotSpots = ({ less }: Layout) => ({
   date: { x: 14, y: 171 - headroom(less), w: 160, h: 9 },
   said: 40 - headroom(less),
@@ -242,6 +243,43 @@ function lampKey(c: Ctx, lit: boolean, down: boolean) {
   R(c, AMBER, 17, 26, 2, 2);
 }
 
+const DIGITS: Record<string, string[]> = {
+  "0": [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+  "1": [".#.", "##.", ".#.", ".#.", ".#.", ".#.", "###"],
+  "2": [".###.", "#...#", "....#", "..##.", ".#...", "#....", "#####"],
+  "3": [".###.", "#...#", "....#", "..##.", "....#", "#...#", ".###."],
+  "4": ["...#.", "..##.", ".#.#.", "#..#.", "#####", "...#.", "...#."],
+  "5": ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
+  "6": [".###.", "#....", "#....", "####.", "#...#", "#...#", ".###."],
+  "7": ["#####", "....#", "...#.", "...#.", "..#..", "..#..", "..#.."],
+  "8": [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
+  "9": [".###.", "#...#", "#...#", ".####", "....#", "....#", ".###."],
+  ".": [".", ".", ".", ".", ".", ".", "#"],
+  x: [".....", ".....", "#...#", ".#.#.", "..#..", ".#.#.", "#...#"],
+};
+/** what you look through, and how near it brings things. It stands behind the
+ *  body like the lamp beside it */
+function zoomKey(c: Ctx, zoom: number, down: boolean) {
+  const on = zoom > 1;
+  const x = 60;
+  const w = 36;
+  const y = down ? 24 : 23;
+  c.save();
+  c.beginPath();
+  c.rect(x, 23, w, 14);
+  c.clip();
+  box(c, NIGHT, x, y, w, 20, 4);
+  box(c, on ? AMBER_LOW : MIST, x + 1, y + 1, w - 2, 20, 4);
+  box(c, on ? AMBER : PAPER, x + 2, y + 2, w - 4, 20, 2);
+  const art = [...`${zoom}x`].map((sign) => DIGITS[sign]);
+  let at = x + Math.round((w - art.reduce((sum, rows) => sum + rows[0].length + 1, -1)) / 2);
+  for (const sign of art) {
+    mark(c, sign, NIGHT, at, y + 5);
+    at += sign[0].length + 1;
+  }
+  c.restore();
+}
+
 function point(c: Ctx, px: number, py: number, dir: 1 | -1, flat: boolean) {
   for (const [ink, extra] of [[NIGHT, 1], [AMBER, 0]] as const)
     for (let i = 0; i < 6; i += 1) {
@@ -264,16 +302,19 @@ function corners(c: Ctx, x: number, y: number, r: number, b: number, size: numbe
     }
 }
 
-export type Way = { axis: "x" | "y" | null; at: number; band: number; bob: number };
+/** `side`: gone nearer to, a picture has somewhere to go to the sides as well */
+export type Way = { axis: "x" | "y" | null; at: number; side?: number | null; band: number; bob: number };
 
 /** which ways the frame can still go; none where there is nothing further */
 function arrows(c: Ctx, l: Layout, x: number, top: number, o: Way) {
   if (o.axis === "y") {
     if (o.at > 0 && o.band >= 20) point(c, x + 78, top - 16 - o.bob, 1, false);
     if (o.at < 1 && o.band <= l.tall - DOTS_H - 20) point(c, x + 78, top + DOTS_H + 10 + o.bob, -1, false);
-  } else if (o.axis === "x") {
-    if (o.at > 0) point(c, x + 5 - o.bob, top + 42, 1, true);
-    if (o.at < 1) point(c, x + 145 + o.bob, top + 42, -1, true);
+  }
+  const side = o.axis === "x" ? o.at : (o.side ?? null);
+  if (side !== null) {
+    if (side > 0) point(c, x + 5 - o.bob, top + 42, 1, true);
+    if (side < 1) point(c, x + 145 + o.bob, top + 42, -1, true);
   }
 }
 
@@ -338,9 +379,6 @@ const roundKey = (c: Ctx, at: Spot, down: boolean, art: string[], tag: number) =
 /* ── 1 · looking through it ── */
 export function aimStill(c: Ctx, { less }: Layout) {
   box(c, NIGHT, 20, 23, 36, 18, 4);
-  box(c, NIGHT, 64, 31, 22, 9, 2);
-  box(c, MIST, 65, 32, 20, 8, 2);
-  R(c, PALE, 66, 32, 18, 1);
   shell(c, 37, 318 - less, 267 - less, 78);
   box(c, MIST, 16, 46, 165, TALL + 8 - less);
   box(c, PAPER, 16, 47, 165, TALL + 8 - less);
@@ -350,7 +388,7 @@ export function aimStill(c: Ctx, { less }: Layout) {
 export function aimLive(
   c: Ctx,
   l: Layout,
-  o: Way & { picture: CanvasImageSource | null; mood: Mood; down: string | null; tags: [number, number]; still: boolean; lit: boolean },
+  o: Way & { picture: CanvasImageSource | null; mood: Mood; down: string | null; tags: [number, number]; still: boolean; lit: boolean; zoom: number },
 ) {
   const s = aimSpots(l);
   if (o.picture) {
@@ -373,6 +411,7 @@ export function aimLive(
   roundKey(c, s.album, o.down === "album", PICTURE, o.tags[0]);
   roundKey(c, s.flip, o.down === "flip", FLIP, o.tags[1]);
   lampKey(c, o.lit, o.down === "lamp");
+  zoomKey(c, o.zoom, o.down === "zoom");
   catSits(c, 120, 37, o.mood, true);
 }
 
@@ -391,9 +430,10 @@ export function screenLight(c: Ctx, l: Layout, room: Room) {
 /* ── 2 · out it comes ── */
 const CARD_H = 126;
 /** just taken, not printed yet: the frame picks the part */
-export function fitLive(c: Ctx, l: Layout, o: Way & { picture: CanvasImageSource; mood: Mood; down: string | null; lit: boolean }) {
+export function fitLive(c: Ctx, l: Layout, o: Way & { picture: CanvasImageSource; mood: Mood; down: string | null; lit: boolean; zoom: number }) {
   const s = fitSpots(l);
   lampKey(c, o.lit, false);
+  zoomKey(c, o.zoom, o.down === "zoom");
   c.drawImage(o.picture, s.window.x, s.window.y);
   frame(c, s.window.x, s.window.y + o.band);
   arrows(c, l, s.window.x, s.window.y + o.band, o);

@@ -57,28 +57,60 @@ const lay = (w: number, h: number) => {
 export type Crop = { x: number; y: number; w: number; h: number };
 
 /** less than this many dots to spare is not worth a finger */
-const WORTH = 8;
+export const WORTH = 8;
+
+/** gone nearer than the whole picture: how many times, where along the other
+ *  way (a picture magnified has room both ways), and where in the window the
+ *  frame stays while the picture slides under it */
+export type Near = { zoom: number; across: number; hold: number | null };
+export const PLAIN: Near = { zoom: 1, across: 0.5, hold: null };
 
 /** a w×h picture in a window `tall` dots high, `at` 0–1 of the way along it.
  *  An upright one moves the frame, a wide one slides underneath it. Whole
  *  dots only: what the frame shows is then exactly what is kept. The lens,
  *  the photo just taken and the album all go through here */
-export function chosen(w: number, h: number, tall: number, at: number) {
-  const { k, fw, fh } = lay(w, h);
+export function chosen(w: number, h: number, tall: number, at: number, { zoom, across, hold }: Near = PLAIN) {
+  const plain = lay(w, h);
+  /** the way there is to go without any magnifying: what `at` is about */
+  const own = Math.floor(plain.fh - DOTS_H) >= WORTH ? ("y" as const) : Math.floor(plain.fw - DOTS_W) >= WORTH ? ("x" as const) : null;
+  const sideways = own === "x";
+  const k = plain.k * zoom;
+  const fw = w * k;
+  const fh = h * k;
   const spareY = Math.floor(fh - DOTS_H);
   const spareX = Math.floor(fw - DOTS_W);
-  const axis = spareY >= WORTH ? ("y" as const) : spareX >= WORTH ? ("x" as const) : null;
+  const axis = own ?? (zoom > 1 && spareY >= WORTH ? ("y" as const) : null);
+  const posX = sideways ? at : zoom > 1 ? across : 0.5;
+  const posY = sideways ? (zoom > 1 ? across : 0.5) : axis ? at : 0.5;
   const seen = Math.min(fh, tall);
-  const travel = axis === "y" ? Math.min(spareY, Math.floor(seen - DOTS_H)) : -spareX;
+  const travelY = Math.min(spareY, Math.floor(seen - DOTS_H));
   const rest = Math.floor((tall - seen) / 2);
-  const goneX = Math.round((axis === "x" ? at : 0.5) * spareX);
-  const goneY = Math.round((axis === "y" ? at : 0.5) * spareY);
-  const band = axis === "y" ? rest + Math.round(at * travel) : rest;
+  /** so much of it is out of sight that it is the picture that moves */
+  const slides = zoom > 1 && fh - tall >= (tall - DOTS_H) / 2;
+  // magnified, it may lie between two dots: from one to the next it would jerk
+  const goneX = zoom > 1 ? posX * spareX : Math.round(posX * spareX);
+  const goneY = slides ? posY * spareY : Math.round(posY * spareY);
+  const free = axis === "y" || zoom > 1;
+  let band = free ? rest + Math.round(posY * travelY) : rest;
+  if (slides && hold !== null) {
+    // it stays, unless the picture would then end inside the window
+    const most = Math.floor(Math.min(goneY, tall - DOTS_H));
+    band = Math.min(most, Math.max(0, Math.ceil(goneY - (fh - tall)), Math.round(hold * (tall - DOTS_H))));
+  }
   return {
     axis,
+    sideways,
+    slides,
     /** dots the finger covers from one end to the other, */
-    travel,
+    travel: axis === "y" ? travelY : -spareX,
+    travelY,
+    spareX,
+    spareY,
+    posX,
+    posY,
     band,
+    /** dots to one of the picture's own, */
+    k,
     x: -goneX,
     y: band - goneY,
     crop: { x: goneX / k, y: goneY / k, w: DOTS_W / k, h: DOTS_H / k },
@@ -155,18 +187,19 @@ export async function keepsake(photo: Blob): Promise<Blob> {
   return out;
 }
 
+/** something that can be drawn from: numbers cannot, so the part that is
+ *  wanted is laid out first. `x` and `y` are where that part begins in it */
+function laidOut(whole: ImageData | HTMLImageElement, { x, y, w, h }: Crop): { from: CanvasImageSource; x: number; y: number } {
+  if (!(whole instanceof ImageData)) return { from: whole, x, y };
+  const [left, top] = [Math.floor(x), Math.floor(y)];
+  const part = sheet(Math.ceil(x + w) - left, Math.ceil(y + h) - top);
+  part.ctx.putImageData(whole, -left, -top);
+  return { from: part.canvas, x: x - left, y: y - top };
+}
+
 /** one part of a picture, as large as it was taken (2048 at most) */
 export async function clip(whole: ImageData | HTMLImageElement, crop: Crop): Promise<Blob> {
-  let from: CanvasImageSource;
-  let { x, y } = crop;
-  if (whole instanceof ImageData) {
-    const [left, top] = [Math.floor(x), Math.floor(y)];
-    const part = sheet(Math.ceil(x + crop.w) - left, Math.ceil(y + crop.h) - top);
-    part.ctx.putImageData(whole, -left, -top);
-    from = part.canvas;
-    x -= left;
-    y -= top;
-  } else from = whole;
+  const { from, x, y } = laidOut(whole, crop);
   const k = Math.min(1, LONGEST / crop.w);
   const { canvas, ctx } = sheet(Math.max(1, Math.round(crop.w * k)), Math.max(1, Math.round(crop.h * k)));
   ctx.fillStyle = "#fff";
@@ -175,6 +208,91 @@ export async function clip(whole: ImageData | HTMLImageElement, crop: Crop): Pro
   const out = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.95));
   canvas.width = 0;
   if (!out) throw new Error("could not encode");
+  return out;
+}
+
+/** a picture as nothing but how light it is, 0–255 */
+export type Greys = { light: Uint8Array; w: number; h: number };
+
+/** the same out of a drawing; `into` is used again where it is large enough */
+export function greysOf({ data, width: w, height: h }: ImageData, into?: Uint8Array): Greys {
+  const light = into && into.length >= w * h ? into : new Uint8Array(w * h);
+  for (let i = 0, j = 0; i < w * h; i += 1, j += 4) light[i] = (data[j] * 77 + data[j + 1] * 141 + data[j + 2] * 38) >> 8;
+  return { light, w, h };
+}
+
+/** a picture to go nearer to, whole and then halved and halved again. Two
+ *  fingers ask for it sixty times a second: out of numbers that are there
+ *  already it takes a moment, out of the picture itself it took too long */
+export function depths(whole: ImageData): Greys[] {
+  const all = [greysOf(whole)];
+  for (let from = all[0]; from.w >= DOTS_W * 4 && from.h >= 4; from = all[all.length - 1]) {
+    const w = from.w >> 1;
+    const h = from.h >> 1;
+    const light = new Uint8Array(w * h);
+    for (let y = 0, i = 0; y < h; y += 1)
+      for (let x = 0, j = 2 * y * from.w; x < w; x += 1, i += 1, j += 2)
+        light[i] = (from.light[j] + from.light[j + 1] + from.light[j + from.w] + from.light[j + from.w + 1] + 2) >> 2;
+    all.push({ light, w, h });
+  }
+  return all;
+}
+
+/** how light a window of 156×`rows` dots is, over greys lying at `x`, `y`
+ *  (dots) with `k` dots to each of theirs. Four looks to a dot, each between
+ *  the greys around it, so that it can be anywhere and any size. Past the
+ *  edge it is black, or with `on` the edge goes on */
+export function sampled({ light, w, h }: Greys, x: number, y: number, k: number, rows: number, on = false): Float32Array {
+  const out = new Float32Array(DOTS_W * rows);
+  const cols = DOTS_W * 2;
+  const left = new Int32Array(cols);
+  const part = new Float32Array(cols);
+  for (let i = 0; i < cols; i += 1) {
+    const at = ((i + 0.5) / 2 - x) / k;
+    const sx = Math.min(w - 1, Math.max(0, at - 0.5));
+    left[i] = !on && (at < 0 || at > w) ? -1 : Math.min(w - 2, Math.floor(sx));
+    part[i] = sx - left[i];
+  }
+  for (let j = 0; j < rows * 2; j += 1) {
+    const at = ((j + 0.5) / 2 - y) / k;
+    if (!on && (at < 0 || at > h)) continue;
+    const sy = Math.min(h - 1, Math.max(0, at - 0.5));
+    const top = Math.min(h - 2, Math.floor(sy));
+    const low = sy - top;
+    const row = (j >> 1) * DOTS_W;
+    for (let i = 0; i < cols; i += 1) {
+      const l = left[i];
+      if (l < 0) continue;
+      const a = top * w + l;
+      const p = part[i];
+      const up = light[a] + (light[a + 1] - light[a]) * p;
+      const down = light[a + w] + (light[a + w + 1] - light[a + w]) * p;
+      out[row + (i >> 1)] += (up + (down - up) * low) / 4;
+    }
+  }
+  return out;
+}
+
+/** the same over a whole picture `wide` of its own dots across, from the depth
+ *  that has two to four greys for each dot */
+export function lightAt(all: Greys[], wide: number, x: number, y: number, k: number, rows: number): Float32Array {
+  const dots = wide * k;
+  let pick = all[0];
+  for (const one of all) if (one.w >= dots * 2) pick = one;
+  return sampled(pick, x, y, dots / pick.w, rows);
+}
+
+const NEAREST = { w: DOTS_W * 8, h: DOTS_H * 8 };
+/** a picture from the album, no larger than going nearer needs it */
+export function lighter(img: HTMLImageElement): ImageData {
+  const { naturalWidth: w, naturalHeight: h } = img;
+  const k = Math.min(1, Math.max(NEAREST.w / w, NEAREST.h / h), Math.sqrt(4_000_000 / (w * h)));
+  const { canvas, ctx } = sheet(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const out = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  canvas.width = 0;
   return out;
 }
 

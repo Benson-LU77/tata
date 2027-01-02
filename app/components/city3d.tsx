@@ -37,6 +37,7 @@ import {
   BALLOON_DOWN, DOME_FRAMES, METEORS, STAIRS, doorstep, type Glide, balcony, balloonBetween, basket, benchSeat, cabin, domeSeen, glideAt, glideTo, meteorAt,
   skyward, wheelSeen,
 } from "../lib/city/sprites/aloft";
+import { covered } from "../lib/city/covered";
 import { across, behind, MEET_CLOSE, meetSpot } from "../lib/city/meet";
 import { chaseStep, idleChase } from "../lib/city/chase";
 import { HALVE_BELOW, baseGrain, grainFor, shownUp, spriteScale } from "../lib/city/grain";
@@ -3172,7 +3173,7 @@ export function City3D({
 
   const loop = useCallback(() => {
     const step = (now: number) => {
-      const animating = frame(now);
+      const animating = covered.now || frame(now);
       if (animating) rafRef.current = requestAnimationFrame(step);
       else rafRef.current = null;
     };
