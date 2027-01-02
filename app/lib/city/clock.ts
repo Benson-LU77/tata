@@ -22,3 +22,8 @@ export function cityClock() {
     wall: (city: number) => performance.timeOrigin + city + lag,
   };
 }
+
+/** Whether somebody standing there has their eyes shut just now, at `t` seconds.
+ *  Not while the city is held: whoever was caught blinking would stay so for
+ *  the whole picture. */
+export const blinks = (t: number, seed: number, held: boolean) => !held && (t + (seed % 7)) % 4.3 < 0.16;

@@ -1,6 +1,6 @@
 /** A picture is a moment: nothing moves in it, and nothing is lost to it. */
 import { describe, expect, it } from "vitest";
-import { cityClock } from "../clock";
+import { blinks, cityClock } from "../clock";
 
 describe("the city's own time", () => {
   it("is the screen's until somebody holds it", () => {
@@ -46,5 +46,19 @@ describe("the city's own time", () => {
     c.hold(1000);
     c.go(601000);
     expect(c.wall(c.at(700000))).toBeCloseTo(performance.timeOrigin + 700000, 3);
+  });
+});
+
+describe("a blink", () => {
+  const all = (held: boolean) => Array.from({ length: 1000 }, (_, i) => blinks(i * 0.05, 3, held));
+
+  it("comes now and then, and is over at once", () => {
+    const shut = all(false).filter(Boolean).length;
+    expect(shut).toBeGreaterThan(0);
+    expect(shut).toBeLessThan(60);
+  });
+
+  it("is never what a picture is taken of", () => {
+    expect(all(true).some(Boolean)).toBe(false);
   });
 });

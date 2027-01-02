@@ -38,7 +38,7 @@ import {
   BALLOON_DOWN, BENCH_YOU, DOME_FRAMES, METEORS, STAIRS, doorstep, type Glide, balcony, onWalk, balloonBetween, basket, behindBench, benchSeat, cabin, clearOfBench, domeSeen, glideAt, glideTo, meteorAt,
   skyward, wheelSeen,
 } from "../lib/city/sprites/aloft";
-import { cityClock } from "../lib/city/clock";
+import { blinks, cityClock } from "../lib/city/clock";
 import { covered } from "../lib/city/covered";
 import { across, behind, MEET_CLOSE, meetSpot } from "../lib/city/meet";
 import { chaseStep, idleChase } from "../lib/city/chase";
@@ -3220,7 +3220,7 @@ export function City3D({
         !p.moving &&
         dir === "S" &&
         (c.kind === "person" || c.kind === "you") &&
-        (t + (c.seed % 7)) % 4.3 < 0.16
+        blinks(t, c.seed, clock.isHeld())
       ) {
         sname = `${look2}_S_i_blink`;
       }
