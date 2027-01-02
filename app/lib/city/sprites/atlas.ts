@@ -77,7 +77,8 @@ export function buildAtlas(extra?: Record<string, string[]>): SpriteAtlas {
       if (blink) sheet[`${name}_blink`] = blink;
     }
   }
-  for (const [name, rows] of Object.entries(sheet)) {
+  // the tall ones first: a row of them is as high as the highest in it
+  for (const [name, rows] of Object.entries(sheet).sort(([, a], [, b]) => b.length - a.length)) {
     const w = rows[0].length;
     const h = rows.length;
     for (const r of rows) {

@@ -6,13 +6,11 @@
  */
 
 import type { Strip } from "./solid";
-import { finer, shade } from "./fine";
-import { type Grain, type P, disc, hoop, noise, part, plank, quad, rod, shadow, shifted, turnedAlong } from "./joinery";
-import { sawn } from "./thick";
+import { plain, shade, toned } from "./fine";
+import { DIM, type Grain, IRON, POLE, type P, block, coarse, disc, hoop, noise, ledge, part, pole, quad, rod, shadow, shifted, turnedAlong } from "./joinery";
 import { HORSE_ART, RIDE, carouselTurn, ridePaint } from "./turning";
 import { TOWER, domeProfile } from "./aloft";
-import { LANDMARKS_PX, TRAM_RUN, TRAM_STAND } from "./landmarks";
-import { inkOf } from "./toys";
+import { TRAM_RUN, TRAM_STAND } from "./landmarks";
 import { spun } from "./solid";
 
 /** a part, where it is, how it is turned (about x, y and z), and how far it is
@@ -22,38 +20,26 @@ export type Piece = { name: string; at: P; turn?: P; long?: number };
 const TAU = Math.PI * 2;
 /** the place between two states that take their time */
 const ease = (p: number) => { const k = Math.min(1, Math.max(0, p)); return k * k * (3 - 2 * k); };
-/** something long between two places */
-const between = (name: string, a: P, b: P): Piece => {
-  const [x, y, z] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-  const long = Math.hypot(x, y, z) || 1e-3;
-  return { name, at: a, turn: [0, Math.atan2(-z, x), Math.asin(y / long)], long };
-};
-const STEEL: [string, string, string] = ["6", "9", "5"];
 
 /* ---------- the swings ---------- */
 
-export const SWING = { top: 34.5, long: 26, apart: 7.5 };
+export const SWING = { top: 29, long: 20.5, apart: 7.5 };
+/** as coarse as you are: one drawn pixel to a grain */
 const swingFrame = (): Strip[] => [
   ...[-1, 1].flatMap((i) => [
-    ...[-1, 1].flatMap((k) => [
-      ...rod([35 * i, 0, 19 * k], [33 * i, 70, 2 * k], STEEL, 3),
-      ...part(35 * i - 3, 35 * i + 3, 0, 2, 19 * k - 3, 19 * k + 3, "4"),
-    ]),
-    ...rod([34.3 * i, 25, -12.5], [34.3 * i, 25, 12.5], ["6", "8", "4"], 2.4),
-    ...part(33 * i - 3, 33 * i + 3, 66, 74, -4, 4, "8", (side, a, b, w) => ((side === "front" || side === "back") && b === 4 && (a === 1 || a === w - 2) ? "3" : "")),
+    ...[-1, 1].flatMap((k) => [...pole([33 * i, 1, 17 * k], [30 * i, 57, 2 * k], POLE, 4.4), ...block(33 * i - 3.4, 33 * i + 3.4, 0, 3, 17 * k - 3.4, 17 * k + 3.4, DIM)]),
+    // a tie between its two legs, and the iron that holds the beam
+    ...pole([32 * i, 20, -12], [32 * i, 20, 12], ["5", "3"], 3),
+    ...block(30 * i - 4, 30 * i + 4, 54, 62, -4.4, 4.4, DIM),
     shadow(15 * i - 12, 15 * i + 12, -7, 7),
   ]),
-  ...part(-38, 38, 69, 72.5, -2, 2, "9", (side, i) => (side === "front" && i % 19 === 9 ? "5" : "")),
-  ...[-25.5, -4.5, 4.5, 25.5].flatMap((x) => part(x - 1.5, x + 1.5, 67, 73.5, -2.6, 2.6, "4")),
+  // the beam: the light along the top of it, and a hook for every chain
+  ...block(-36, 36, 56, 61, -3, 3, (side, _i, j, _w, h) => (side === "top" ? "6" : side === "under" ? "2" : j >= h - 2 ? "9" : j < 2 ? "4" : side === "back" ? "8" : "5")),
+  ...[-25, -5, 5, 25].flatMap((x) => block(x - 2, x + 2, 54, 58, -3.6, 3.6, () => "3")),
 ];
 const swingSeat = (): Strip[] => [
-  ...[-10.5, 10.5].flatMap((x) => [
-    // links: every other one is seen edge on
-    ...part(x - 1, x + 1, -50, 0, -0.5, 0.5, "9", (_s, i, j) => (j % 4 === 3 ? (i ? null : "5") : j % 4 === 1 ? "7" : "6")),
-    ...part(x - 0.5, x + 0.5, -50, 0, -1, 1, "5", (_s, _i, j) => (j % 4 > 1 ? "9" : null)),
-    ...part(x - 1.6, x + 1.6, -52, -49.5, -3, 3, "4"),
-  ]),
-  ...part(-12, 12, -54.5, -52, -6, 6, "8", plank(3, [1.5])),
+  ...[-10, 10].flatMap((x) => block(x - 1, x + 1, -42, -1, -1, 1, (_s, _i, j) => (Math.floor(j / 2) % 3 === 0 ? "4" : "5"))),
+  ...block(-12, 12, -45, -41, -6, 6, (side, _i, j) => (side === "top" ? (Math.floor(j / 2) % 3 === 1 ? "8" : "9") : side === "under" ? "2" : j >= 2 ? "5" : "3")),
 ];
 /** how far it has swung: a few pushes to get going, and it dies down */
 export function swingLean(age: number, left = Infinity): number {
@@ -78,47 +64,29 @@ const PITCH = Math.hypot(40, 24.5);
 const slide = (): Strip[] => {
   const bed = (z0: number, z1: number, up0: number, up1: number, ink: Strip["ink"], flip = false): Strip => {
     const posts = CHUTE.map(([x, y]): [P, P] => [[x / 2, (y + up0) / 2, z0 / 2], [x / 2, (y + up1) / 2, z1 / 2]]);
-    return { posts: flip ? posts.reverse() : posts, w: Math.round(PITCH), h: Math.max(1, Math.round(Math.abs(z1 - z0) || Math.abs(up1 - up0))), ink };
+    return { posts: flip ? posts.reverse() : posts, w: Math.round(PITCH / 2), h: Math.max(1, Math.round(Math.abs(z1 - z0) / 2 || Math.abs(up1 - up0) / 2)), ink };
   };
-  const shine: Strip["ink"] = (u, k) => {
-    const i = Math.floor(u * PITCH);
-    if (k < 0.07 || k > 0.93) return "5";
-    // polished by everybody who ever came down it
-    if (k > 0.3 && k < 0.42) return i % 17 < 12 ? "7" : "6";
-    if (k > 0.5 && k < 0.56) return i % 23 < 7 ? "7" : "6";
-    return i % 24 === 0 ? "5" : k > 0.75 ? "9" : "6";
-  };
-  const lip: Strip["ink"] = (_u, k) => (k > 0.8 ? "7" : k > 0.35 ? "9" : "8");
-  const roof = (a: P, b: P, tip: P, dark: boolean): Strip => ({
-    posts: [[a, tip], [b, tip]], w: 30, h: 26,
-    ink: (s, k) => (k < 0.07 ? "5" : Math.floor(s * 6) % 2 ? (dark ? "9" : "7") : dark ? "3" : "4"),
-  });
-  const [x0, x1, z, y0, y1] = [-12, -1, 7, 31, 41];
-  const tip: P = [(x0 + x1) / 2, y1, 0];
   const at = (k: number): [number, number] => [RUNG0[0] + (RUNG1[0] - RUNG0[0]) * k, RUNG0[1] + (RUNG1[1] - RUNG0[1]) * k];
+  // the block you climb up to, boarded like it is on the map
+  const boards: Grain = (side, i, j, w) => {
+    if (side === "top") return "9";
+    const [post, face, gap] = side === "front" ? ["9", "8", "4"] : side === "back" ? ["8", "4", "2"] : ["5", "4", "3"];
+    if (i < 3 || i > w - 4) return post;
+    return j >= 26 ? "3" : Math.floor(j / 2) % 4 === 0 ? gap : face;
+  };
   return [
-    shadow(-22, 2, -12, 12),
-    // the chute, its sides, and its feet
-    bed(9, -9, 0, 0, shine), bed(-9, 9, -1.5, -1.5, () => "3"),
-    ...[9, -9].flatMap((e) => [bed(e, e, -1.5, 5, lip), bed(e, e, -1.5, 5, () => "8", true), bed(e + 1, e - 1, 5, 5, () => "7")]),
-    ...[-8, 8].flatMap((e) => [...part(11, 13, 0, 15, e - 1, e + 1, "5"), ...part(30, 32, 0, 5, e - 1, e + 1, "5"), ...part(9.5, 14.5, 0, 1.2, e - 2.5, e + 2.5, "3")]),
-    // where you sit down, on four posts under a striped roof
-    ...part(-21, -5, 27.5, 30, -12, 12, "8", plank(5, [2])),
-    ...[-20, -6].flatMap((x) => [-11, 11].flatMap((e) => part(x - 1, x + 1, 0, 62, e - 1, e + 1, "9"))),
-    ...[-11, 11].flatMap((e) => [
-      ...rod([-20, 41, e], [-6, 41, e], ["7", "6", "5"], 1.8), ...[-16.5, -13, -9.5].flatMap((x) => rod([x, 30, e], [x, 41, e], "5", 1)),
-      ...rod([-20, 2, e], [-6, 26, e], "5", 1.2), ...rod([-6, 2, e], [-20, 26, e], "5", 1.2),
+    bed(9, -9, 0, 0, (_u, k) => (k > 0.25 && k < 0.5 ? "7" : k > 0.8 ? "9" : "6")), bed(-9, 9, -3, -3, () => "2"),
+    ...[9, -9].flatMap((e) => [
+      bed(e + 1.4, e + 1.4, -3, 4, (_u, k) => (k > 0.66 ? "9" : k > 0.33 ? "5" : "4")), bed(e - 1.4, e - 1.4, -3, 4, () => "4", true), bed(e + 1.4, e - 1.4, 4, 4, () => "6"),
     ]),
-    roof([x0, y0, z], [x1, y0, z], tip, false), roof([x1, y0, z], [x1, y0, -z], tip, true),
-    roof([x1, y0, -z], [x0, y0, -z], tip, false), roof([x0, y0, -z], [x0, y0, z], tip, true),
-    { posts: [[[x0, y0, -z], [x0, y0, z]], [[x1, y0, -z], [x1, y0, z]]], w: 1, h: 1, ink: () => "2" },
-    ...part(-14, -12, 82, 86, -1, 1, "7"),
-    // the ladder, and something to hold on to at the top
-    ...[-8, 8].flatMap((e) => [
-      ...rod([RUNG0[0], 0, e], [RUNG1[0], RUNG1[1], e], STEEL, 2),
-      ...rod([RUNG0[0] + 3, 15, e], [RUNG1[0] - 1, 43, e], ["7", "6", "5"], 1.4), ...rod([RUNG0[0] + 3, 15, e], [RUNG0[0] + 7.5, 15, e], "6", 1.4),
+    ...block(27, 31, 0, 2.4, -7, 7, DIM), ...block(9, 13, 0, 11, -7, 7, DIM),
+    ...block(-21, -5, 0, 30, -11, 11, boards),
+    // something to hold on to at the top
+    ...[-10, 10].flatMap((e) => [
+      ...pole([-19, 30, e], [-19, 41, e], POLE, 3), ...pole([-19, 41, e], [-9, 41, e], POLE, 3), ...pole([-9, 41, e], [0, 30, e], POLE, 3),
     ]),
-    ...[0.12, 0.3, 0.48, 0.66, 0.84].flatMap((k) => { const [x, y] = at(k); return part(x - 1.6, x + 1.6, y - 0.8, y + 0.8, -8, 8, "6"); }),
+    ...[-8, 8].flatMap((e) => pole([RUNG0[0], 0, e], [RUNG1[0], RUNG1[1] + 2, e], POLE, 3)),
+    ...[0.2, 0.45, 0.7].flatMap((k) => { const [x, y] = at(k); return block(x - 1.5, x + 1.5, y - 1.3, y + 1.3, -8, 8); }),
   ];
 };
 const along = (path: [number, number][], k: number): [number, number] => {
@@ -152,11 +120,10 @@ const BIKE = { R: 4.9, REAR: -7, FORE: 7.2, CRANK: [0, 5.6] as [number, number],
 const PEDAL = 3.6;
 const ROLL = (BIKE.R / 15) * TAU;
 const bikeWheel = (): Strip[] => [
-  ...hoop(9.8, 1.7, 1.8, (a) => (Math.floor(a * 9) % 2 ? "3" : "1"), (a) => (Math.floor((a / TAU) * 4) % 4 === 0 ? "4" : "3")),
-  ...hoop(8.1, 0.9, 1.2, "6", "7"),
-  ...Array.from({ length: 10 }, (_, i) => { const a = (i / 10) * TAU; return rod([0, 0, i % 2 ? 0.9 : -0.9], [Math.cos(a) * 7.6, Math.sin(a) * 7.6, 0], "9", 0.5); }).flat(),
-  ...disc(1.5, 3, "8", "6"),
-  ...part(5, 7, -0.8, 0.8, 0.4, 1, "7"), // one reflector, so that you see it go round
+  ...hoop(9.8, 2.4, 2.4, (a) => (Math.floor(a * 5) % 2 ? "3" : "2"), "3"), ...hoop(7.6, 1.6, 1.4, "5", "9"),
+  ...Array.from({ length: 6 }, (_, i) => { const a = (i / 6) * TAU; return rod([0, 0, 0], [Math.cos(a) * 6.6, Math.sin(a) * 6.6, 0], "5", 1); }).flat(),
+  ...disc(2, 3, "4", "9"),
+  ...block(3.4, 5.8, -1, 1, -1, 1, () => "6"), // one reflector, so that you see it go round
 ];
 const arc = (x: number, r: number, from: number, to: number, ink: string, wide: number): Strip[] =>
   Array.from({ length: 9 }, (_, i) => from + ((to - from) * i) / 9).flatMap((a) => {
@@ -165,52 +132,38 @@ const arc = (x: number, r: number, from: number, to: number, ink: string, wide: 
   });
 const bikeFrame = (): Strip[] => {
   const [rear, fore, crank, seat, bars, hub]: P[] = [[-14, 9.8, 0], [14.4, 9.8, 0], [0, 11.2, 0], [-6, 20.4, 0], [8.8, 24.8, 0], [8, 20, 0]];
-  const tube: [string, string, string] = ["7", "6", "9"];
+  const tube: [string, string, string] = ["9", "5", "8"];
   const side = (p: P, z: number): P => [p[0], p[1], z];
-  const weave: Grain = (s, i, j, w, h, base) => (j >= h - 1 ? "7" : j === 0 ? "4" : s === "top" || s === "under" ? null : (i + j) % 2 ? base : shade(base, -2));
+  const weave: Grain = (s, i, j, _w, h) => (s === "top" ? "2" : s === "under" ? "1" : j >= h - 2 ? "9" : j < 2 ? "3" : Math.floor(i / 2) % 3 === 1 ? "4" : s === "right" ? "5" : "8");
   return [
     shadow(-17, 18, -3, 4),
-    ...[-1.6, 1.6].flatMap((z) => [...rod(side(rear, z), side(crank, z / 2), "9", 1), ...rod(side(rear, z), side([-5.6, 19, 0], z / 2), "9", 1), ...rod(side(fore, z), side([10, 20.5, 0], z), "9", 1.1)]),
-    ...rod(seat, crank, tube, 1.8), ...rod(crank, hub, tube, 2), ...rod([-5.4, 18.6, 0], hub, tube, 1.8), ...rod([7.8, 18.6, 0], bars, tube, 2),
-    ...arc(-14, 11.6, 0.4, 2.9, "5", 2.4), ...arc(14.4, 11.6, 0.5, 2.6, "5", 2.4),
+    ...[-1.6, 1.6].flatMap((z) => [...rod(side(rear, z), side(crank, z / 2), "8", 1.6), ...rod(side(rear, z), side([-5.6, 19, 0], z / 2), "8", 1.6), ...rod(side(fore, z), side([10, 20.5, 0], z), "5", 1.6)]),
+    ...rod(seat, crank, tube, 2.2), ...rod(crank, hub, tube, 2.2), ...rod([-5.4, 18.6, 0], hub, tube, 2.2), ...rod([7.8, 18.6, 0], bars, tube, 2.2),
+    ...arc(-14, 11.6, 0.4, 2.9, "4", 3), ...arc(14.4, 11.6, 0.5, 2.6, "4", 3),
     // the saddle, with a spring under it
     ...part(-10, -2, 20.4, 22.4, -2.6, 2.6, "3", (s, i, j, w) => (s === "top" ? (i < 1 || i > w - 2 ? "3" : "4") : "")), ...part(-3, 1, 20.6, 22, -1.2, 1.2, "3"), ...rod([-8, 18.5, 0], [-8, 20.4, 0], "8", 1.6),
     // the bars, swept back to your hands, with a bell
-    ...rod([8.8, 24.8, -7.6], [8.8, 24.8, 7.6], tube, 1.3),
-    ...[-1, 1].flatMap((k) => [...rod([8.8, 24.8, 7.6 * k], [6, 24, 9 * k], tube, 1.3), ...rod([6.4, 24.1, 8.8 * k], [3, 23.4, 9 * k], "3", 1.9)]),
-    ...part(7.6, 9.6, 25.4, 27, 3, 5, "7"),
+    ...rod([8.8, 24.8, -7.6], [8.8, 24.8, 7.6], tube, 1.8),
+    ...[-1, 1].flatMap((k) => [...rod([8.8, 24.8, 7.6 * k], [6, 24, 9 * k], tube, 1.8), ...rod([6.4, 24.1, 8.8 * k], [3, 23.4, 9 * k], "3", 1.9)]),
+    ...block(7.6, 9.6, 25.4, 27.4, 3, 5, DIM),
     // a basket, a lamp, and a light on the back
-    ...part(11, 19, 18, 25, -5.5, 5.5, "6", weave), ...shifted(part(11, 19, 18, 25, -5.5, 5.5, "4", (s) => (s === "under" ? "" : null)), 0, 0.2, 0),
-    ...part(18.5, 20.5, 14.5, 17, -1.3, 1.3, "9", (s) => (s === "right" ? "7" : "")), ...rod([10, 18.5, 0], [18.6, 15.8, 0], "8", 1),
+    ...part(11, 19, 18, 25, -5.5, 5.5, "6", weave),
+    ...part(18.5, 21, 14.5, 17.5, -1.5, 1.5, "8", (s) => (s === "right" ? "7" : "")), ...rod([10, 18.5, 0], [18.6, 15.8, 0], "8", 1),
     ...part(-26.6, -25.4, 10.5, 12.5, -1, 1, "6"), ...rod([-20, 20.6, 0], [-25.6, 12, 0], "5", 1),
     // a rack over the back wheel
-    ...part(-19, -8, 21, 22, -3, 3, "8", (s, i) => (s === "top" && i % 3 === 1 ? "4" : "")), ...[-3, 3].flatMap((z) => rod([-14, 9.8, z], [-17, 21, z], "8", 0.8)),
-    // the chain, and its guard
-    ...part(-14, 1, 12.6, 14.4, 1.6, 2.4, "5"), ...part(-14, 0, 8.2, 8.8, 1.7, 2.1, "8", (_s, i) => (i % 2 ? "3" : "8")),
+    ...part(-19, -8, 21, 22, -3, 3, "8", (s, i) => (s === "top" ? "5" : i < 0 ? "" : "4")), ...[-3, 3].flatMap((z) => rod([-14, 9.8, z], [-17, 21, z], "8", 0.8)),
+    // the guard of its chain
+    ...block(-14, 1, 10.4, 14.4, 1.4, 2.6, IRON),
   ];
 };
 const bikeCrank = (): Strip[] => [
-  ...shifted(hoop(3.2, 0.9, 0.8, "8", "9"), 0, 0, 1.9), ...disc(1, 5, "6", "7"),
+  ...shifted(hoop(3.2, 1.4, 0.8, "4", "5"), 0, 0, 1.9), ...disc(1.2, 5, "8", "9"),
   ...rod([0, 0, 2.6], [3.8, 0, 2.6], "9", 1), ...rod([0, 0, -2.6], [-3.8, 0, -2.6], "9", 1),
 ];
 const pedal = (): Strip[] => part(-1.8, 1.8, -0.7, 0.7, -1.5, 1.5, "4");
 
-/** the inks of your sleeves, your legs and your shoes, on the amber ramp */
-export type Dress = { sleeve: string; leg: string; shoe: string };
-export const dressOf = (you: Record<string, string[]>): Dress => {
-  const amber = (ch: string) => (/[0-9]/.test(ch) ? "abcdefghij"[Number(ch)] : ch);
-  const side = you.you_E_i;
-  return { sleeve: amber(inkOf(side[16].slice(5, 9))), leg: shade(amber(inkOf(side[20])), -1), shoe: amber(inkOf(side[22])) };
-};
-/** a bend between two places: two lengths of `half` each, the joint forward */
-const joint = (a: P, b: P, reach: number): P => {
-  const [x, y] = [b[0] - a[0], b[1] - a[1]];
-  const d = Math.min(Math.hypot(x, y), reach * 2 - 0.01) || 1;
-  const out = Math.sqrt(reach * reach - (d * d) / 4);
-  return [a[0] + x / 2 - (y / d) * out, a[1] + y / 2 + (x / d) * out, (a[2] + b[2]) / 2];
-};
 /** along x is ahead. `rode`: how far it has come, in world units */
-export function bikePieces(rode: number, you: Dress | null): Piece[] {
+export function bikePieces(rode: number): Piece[] {
   const wheel = (-rode / ROLL) * TAU;
   const turn = (-rode / PEDAL) * TAU;
   const [cx, cy] = BIKE.CRANK;
@@ -223,76 +176,67 @@ export function bikePieces(rode: number, you: Dress | null): Piece[] {
     const a = turn + (side > 0 ? 0 : Math.PI);
     const [px, py] = [cx + Math.cos(a) * 1.9, cy + Math.sin(a) * 1.9];
     out.push({ name: "bike_pedal", at: [px, py, side * 2.2] });
-    if (!you) continue;
-    const [hip, ankle]: P[] = [[-2.4, 10.4, side * 2.1], [px - 0.4, py + 1.2, side * 2.6]];
-    const knee = joint(hip, ankle, 4);
-    const [far, grip]: P[] = [[-1.6, 14.6, side * 3.9], [2.4, 12.4, side * 4.5]];
-    out.push(
-      between(`limb#${you.leg}3.2`, hip, knee), between(`limb#${you.leg}2.8`, knee, ankle),
-      between(`limb#${you.shoe}2.6`, [ankle[0] - 1, ankle[1] - 0.6, ankle[2]], [ankle[0] + 2, ankle[1] - 0.6, ankle[2]]),
-      between(`limb#${you.sleeve}2.8`, far, grip), between("limb#g2.6", [grip[0] - 0.4, grip[1], grip[2]], [grip[0] + 1.3, grip[1] - 0.1, grip[2]]),
-    );
   }
   return out;
 }
-/** how high you sit on it: the hem of your coat */
-export const BIKE_SEAT = 9.6;
-/** an arm or a leg, a drawn pixel long until it is drawn out; rounded a little */
-const limb = (what: string): Strip[] => {
-  const [ink, t] = [what[0], Number(what.slice(1))];
-  const grain: Grain = (side, _i, j, _w, h) => shade(ink, side === "top" ? 1 : side === "under" ? -2 : j === h - 1 ? 1 : j === 0 ? -2 : 0);
-  return [...part(0, 2, -t, t, -t * 0.7, t * 0.7, ink, grain), ...part(0, 2, -t * 0.7, t * 0.7, -t, t, ink, grain)];
-};
-
 /* ---------- the merry-go-round ---------- */
 
 const carouselBody = (): Strip[] => {
   const { DISC, ROOF, EAVES, DECK } = RIDE;
   const paint = ridePaint(0);
-  const tent = (a: number, _z: number, r: number) => paint.tent(a, r, 0, false);
-  const deck = (a: number, z: number, r: number) => paint.deck(a, z, r, 0.1);
+  // the paint it has on the map, as dark as the street is
+  const night: Record<string, string> = { "7": "9", "6": "5", "9": "5", "8": "4", "5": "8", "4": "3" };
+  const dark = (ch: string) => night[ch] ?? ch;
+  const tent = (a: number, _z: number, r: number) => (r > RIDE.ROOF - 1.2 ? "6" : dark(paint.tent(a, r, 0, false)));
+  const deck = (a: number, z: number, r: number) => (z > DECK - 0.01 && r > DISC - 1.4 ? "9" : z > 1.2 && z < 2.6 ? "4" : dark(paint.deck(a, z, r, 0.1)));
   return [
     ...spun([[DISC, 0], [DISC, DECK], [6, DECK]], deck),
-    ...spun([[6, DECK], [6, EAVES + 1]], (a, z, r) => paint.drum(a, z, r, 0)),
-    ...spun([[6.6, EAVES - 5], [6.6, EAVES - 3.4]], () => "7"), ...spun([[7, DECK], [7, DECK + 1.6], [6, DECK + 1.6]], () => "8"),
-    ...spun([[ROOF, EAVES - 4], [ROOF, EAVES + 1]], (a, z, r) => paint.hem(a, z, r, 0)),
+    ...spun([[6, DECK], [6, EAVES + 1]], (a, z, r) => dark(paint.drum(a, z, r, 0))),
+    ...spun([[6.6, EAVES - 5], [6.6, EAVES - 3.4]], () => "9"), ...spun([[7, DECK], [7, DECK + 1.6], [6, DECK + 1.6]], () => "4"),
+    ...spun([[ROOF, EAVES - 4], [ROOF, EAVES + 1]], (a, z, r) => (z > EAVES - 0.8 ? "5" : dark(paint.hem(a, z, r, 0)))),
     ...spun([[ROOF, EAVES + 1], [6, EAVES + 13], [1, EAVES + 19]], tent),
     ...spun([[ROOF, EAVES + 1], [6, EAVES + 13]], tent, "2"),
-    ...spun([[0, EAVES + 18.5], [1.6, EAVES + 19.2], [2, EAVES + 20.5], [1.6, EAVES + 21.6], [0, EAVES + 22.2]], (_a, z) => (z > EAVES + 20.6 ? "7" : "9")),
-    ...rod([0, (EAVES + 21) * 2, 0], [0, (EAVES + 29) * 2, 0], "6", 1.6),
+    ...spun([[0, EAVES + 18.5], [1.6, EAVES + 19.2], [2, EAVES + 20.5], [1.6, EAVES + 21.6], [0, EAVES + 22.2]], (_a, z) => (z > EAVES + 20.6 ? "6" : "5")),
+    ...rod([0, (EAVES + 21) * 2, 0], [0, (EAVES + 29) * 2, 0], "5", 2),
   ];
 };
 /** bulbs along the hem and round the deck, taking turns */
 const carouselBulbs = (beat: string): Strip[] => {
   const { DISC, ROOF, EAVES } = RIDE;
-  return [[ROOF + 0.3, EAVES + 0.4, 24], [DISC + 0.2, 1.9, 24]].flatMap(([r, y, n]) =>
+  return [[ROOF + 0.3, EAVES + 0.4, 16], [DISC + 0.2, 1.9, 16]].flatMap(([r, y, n]) =>
     Array.from({ length: n }, (_, i) => {
       const a = ((i + 0.5) / n) * TAU;
       const on = i % 2 === Number(beat);
       const [x, z] = [Math.sin(a) * r * 2, Math.cos(a) * r * 2];
-      return part(x - 1.2, x + 1.2, y * 2 - 1.2, y * 2 + 1.2, z - 1.2, z + 1.2, on ? "7" : "4", () => (on ? "7" : "4"));
+      return block(x - 1.6, x + 1.6, y * 2 - 1.6, y * 2 + 1.6, z - 1.6, z + 1.6, () => (on ? "7" : "8"));
     }).flat());
 };
-/** the horse there always was, cut out as thick as a horse is, on its pole */
+/** a wooden horse at a gallop, as big as the one on the map, on its pole. The
+ *  same on either side of it, since it is seen from both */
 const horse = (): Strip[] => {
-  const art = HORSE_ART.horse_side;
-  const [w, h] = [art[0].length, art.length];
-  const cut = (x: number, y: number): [number, number][] => {
-    if (y > 13) return [[-3.4, -1], [1, 3.4]];
-    if (x < 4) return [[-0.8, 0.8]];
-    if (x > 13 || y < 8) return [[-1.7, 1.7]];
-    return [[-3.4, 3.4]];
-  };
-  const body = sawn(finer(art), (x, y) => cut(x >> 1, y >> 1).map(([a, b]): [number, number] => [a * 2, b * 2]));
+  const wood: Grain = (side, _i, j, _w, h) => (side === "top" ? "7" : side === "under" ? "4" : side === "front" || side === "back" ? (j < 2 && h > 4 ? "9" : "6") : "9");
+  const leg: Grain = (side, _i, j) => (side === "under" ? "1" : j < 2 ? "3" : side === "front" || side === "back" ? "6" : "5");
+  const hair: Grain = (side) => (side === "top" ? "4" : side === "front" || side === "back" ? "3" : "2");
+  const leather: Grain = (side, _i, j) => (side === "top" ? "8" : side === "under" ? "1" : j < 2 ? "5" : "4");
+  const [w, h] = [HORSE_ART.horse_side[0].length, HORSE_ART.horse_side.length];
   const px = (x: number, y: number, z: number): P => [(x - w / 2) * 2, (h - y) * 2, z];
   return [
-    ...shifted(body.map((s) => ({ ...s, posts: s.posts.map(([a, b]): [P, P] => [[a[0] / 2, a[1] / 2, a[2] / 2], [b[0] / 2, b[1] / 2, b[2] / 2]]) })), 0, 0, 0),
-    // a bridle, and the reins back to your hands
-    ...[-1, 1].flatMap((k) => [...rod(px(17.6, 7.4, 3.9 * k), px(13, 9.6, 5 * k), "2", 0.9), ...rod(px(17.6, 7.4, 3.9 * k), px(16, 3.6, 3.8 * k), "2", 0.9),
-      // stirrups
-      ...rod(px(10.4, 11, 7.2 * k), px(10.6, 14.6, 7.6 * k), "3", 0.8)]),
+    // a strap across its chest, a lock of hair on its brow, and a nose, for when it comes at you
+    ...block(-15, 10, 10, 20, -5, 5, (side, i, j, ...rest) => (side === "right" && j >= 6 && j < 8 ? "4" : wood(side, i, j, ...rest))),
+    ...block(3, 11, 20, 26, -3.4, 3.4, wood), ...block(6, 14, 26, 35, -3, 3, (side, i, j, ...rest) => ((side === "front" || side === "back") && j >= 4 && j < 6 && (side === "front" ? i >= 4 && i < 6 : i >= 2 && i < 4) ? "1" : side === "right" && j >= 6 && i >= 2 && i < 4 ? "3" : wood(side, i, j, ...rest))),
+    ...block(14, 20, 26, 31, -2.4, 2.4, (side, i, j, ...rest) => ((side === "front" ? i < 2 : side === "back" && i >= 4) ? "4" : side === "right" && j >= 2 && j < 4 && (i < 2 || i > 2) ? "3" : wood(side, i, j, ...rest))),
+    ...[-2.6, 0.8].flatMap((z) => block(7, 9, 35, 38, z, z + 1.8, wood)),
+    ...block(0.6, 3.4, 18, 27, -1.6, 1.6, hair), ...block(3.4, 6.4, 25, 36.4, -1.6, 1.6, hair),
+    ...block(-19, -15, 15, 19, -1.6, 1.6, hair), ...block(-22, -18, 6, 17, -1.6, 1.6, hair),
+    // two legs out ahead and two behind, one of each pair further on
+    ...[[4, 8, 10, 1.2], [-15, -11, -18, 1.2]].flatMap(([a, b, c, z]) => [...block(a, b, 5, 11, z, z + 3.4, wood), ...block(c, c + 4, 0, 6, z, z + 3.4, leg)]),
+    ...[[6, 8, -4.6], [-12, -14, -4.6]].flatMap(([a, c, z]) => [...block(a, a + 4, 5, 11, z, z + 3.4, wood), ...block(c, c + 4, 0, 6, z, z + 3.4, leg)]),
+    // its saddle, on a cloth
+    ...block(-8, 4, 13, 20.6, -5.8, 5.8, leather), ...block(-8, -5, 20, 24, -4, 4, leather), ...block(2, 4, 20, 23, -3, 3, leather),
+    // the reins back to your hands, and stirrups
+    ...[-1, 1].flatMap((k) => [...rod(px(17.6, 5.4, 2.6 * k), px(13, 9, 5 * k), "3", 1), ...rod(px(10.4, 11, 6.4 * k), px(10.6, 14.6, 7 * k), "4", 1)]),
     // twisted brass
-    ...part(6, 8.4, -2, 84, -1.2, 1.2, "6", (_s, i, j) => ((i + j) % 6 < 2 ? "7" : (i + j) % 6 === 5 ? "8" : "6")),
+    ...block(6, 8.4, -2, 84, -1.2, 1.2, (_s, _i, j) => (Math.floor(j / 2) % 4 === 0 ? "8" : "6")),
   ];
 };
 const rideUp = (angle: number) => RIDE.DECK + 3.5 + 1.6 * Math.sin(angle * RIDE.HORSES);
@@ -315,60 +259,48 @@ export const carouselPieces = (t: number): Piece[] => {
 
 /* ---------- the big wheel ---------- */
 
-const WHEEL = { R: 29, HUB: 50, CABINS: 8, SECONDS: 20 };
+const WHEEL = { R: 26, HUB: 37, CABINS: 8, SECONDS: 20 };
 const wheelAngle = (t: number) => ((t / WHEEL.SECONDS) % 1) * TAU;
 /** where its spokes end, in half pixels */
 const RIM = WHEEL.R * 2 - 1;
 const wheelStand = (): Strip[] => [
   ...[-1, 1].flatMap((k) => [
-    ...[-1, 1].flatMap((i) => [...rod([32 * i, 2, 24 * k], [1.5 * i, WHEEL.HUB * 2, 21 * k], ["8", "5", "4"], 3.6), ...part(32 * i - 5, 32 * i + 5, 0, 3, 24 * k - 5, 24 * k + 5, "4")]),
-    ...rod([24 * -1, 25, 23.3 * k], [24, 25, 23.3 * k], ["8", "5", "4"], 2.2), ...rod([-15, 50, 22.4 * k], [15, 50, 22.4 * k], ["8", "5", "4"], 2),
-    ...rod([-24, 25, 23.3 * k], [15, 50, 22.4 * k], "8", 1.2), ...rod([24, 25, 23.3 * k], [-15, 50, 22.4 * k], "8", 1.2),
-    ...shifted(disc(6, 3, "8", (_a, _z, r) => (r > 2.3 ? "9" : r > 1.4 ? "4" : "7")), 0, WHEEL.HUB * 2, 22 * k),
+    ...[-1, 1].flatMap((i) => pole([27 * i, 0, 15 * k], [1.5 * i, WHEEL.HUB * 2, 13 * k], ["8", "3"], 4.4)),
+    ...shifted(coarse(disc(5, 3, "4", "9")), 0, WHEEL.HUB * 2, 15 * k),
   ]),
-  // where you get on
-  ...part(-26, 26, 0, 2.6, -19, 19, "8", plank(4, [2])), ...part(-20, 20, 0, 1.2, 19, 24, "5"),
+  ...rod([0, WHEEL.HUB * 2, -14], [0, WHEEL.HUB * 2, 14], "4", 4),
+  ...block(-32, 32, 0, 3, -17, 17, (side, i, j, w, h) => (side === "top" ? (i < 2 || j < 2 || i > w - 3 || j > h - 3 ? "5" : Math.floor(i / 2) % 4 ? "4" : "3") : side === "under" ? "1" : "4")),
 ];
+/** one ring, in the middle of its cabins: it is the night you see through it */
 const wheelRing = (): Strip[] => [
-  ...[-17, 17].flatMap((z) => [
-    ...shifted(hoop(WHEEL.R * 2, 2.6, 2, "5", (a) => (Math.floor((a / TAU) * 64) % 8 === 0 ? "4" : z > 0 ? "9" : "8")), 0, 0, z),
-    ...shifted(hoop(33, 1.6, 1.4, "4", "5"), 0, 0, z),
-    ...Array.from({ length: 8 }, (_, i) => {
-      const a = ((i + 0.5) / 8) * TAU;
-      const at = (r: number, by = 0): P => [Math.sin(a + by) * r, Math.cos(a + by) * r, z];
-      return [...rod(at(4), at(RIM), ["9", "8", "5"], 1.7), ...rod(at(32), at(RIM - 1, 0.35), "5", 0.8), ...rod(at(32), at(RIM - 1, -0.35), "5", 0.8)];
-    }).flat(),
-  ]),
-  ...disc(5, 40, "5", "7"), ...disc(7, 36, "8", "9"),
-  ...Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * TAU; return rod([Math.sin(a) * RIM, Math.cos(a) * RIM, -18], [Math.sin(a) * RIM, Math.cos(a) * RIM, 18], "5", 1.8); }).flat(),
+  ...coarse(hoop(WHEEL.R * 2, 3.6, 5, (a) => (Math.cos(a) > 0.2 ? "6" : "4"), (a) => (Math.cos(a) > -0.3 ? "9" : "5"))),
+  ...coarse(hoop(WHEEL.R * 2 - 9, 2.2, 3, "4", "8")),
+  ...Array.from({ length: 8 }, (_, i) => {
+    const a = (i / 8) * TAU;
+    return pole([Math.sin(a) * 3, Math.cos(a) * 3, 0], [Math.sin(a) * (RIM - 2), Math.cos(a) * (RIM - 2), 0], ["5", "4"], 2.6);
+  }).flat(),
 ];
 const wheelBulbs = (beat: string): Strip[] =>
-  Array.from({ length: 32 }, (_, i) => {
-    const a = ((i + 0.5) / 32) * TAU;
+  Array.from({ length: 16 }, (_, i) => {
+    const a = ((i + 0.5) / 16) * TAU;
     const on = i % 2 === Number(beat);
-    const [x, y] = [Math.sin(a) * RIM, Math.cos(a) * RIM];
-    return [-18.6, 18.6].flatMap((z) => part(x - 1, x + 1, y - 1, y + 1, z - 0.8, z + 0.8, "7", () => (on ? "7" : "5")));
+    const [x, y] = [Math.sin(a) * (RIM - 0.8), Math.cos(a) * (RIM - 0.8)];
+    return coarse(part(x - 1.9, x + 1.9, y - 1.9, y + 1.9, -3.6, 3.6, "7", () => (on ? "7" : "8")));
   }).flat();
-/** hung from its top: a tub with a door, four posts and a roof */
+/** an open tub, no more than that, so that it is you that is seen */
 const wheelCabin = (): Strip[] => {
-  const tub: Grain = (side, i, j, w, h) => {
-    if (side === "top" || j === h - 1) return "6";
-    if (j === 0) return "4";
-    if (side === "front" || side === "back") {
-      if (i === Math.floor(w / 2) - 5 || i === Math.floor(w / 2) + 4) return "5"; // the door
-      if (i === Math.floor(w / 2) + 2 && j === h - 4) return "3";
-    }
-    return j === 3 ? "4" : i < 2 || i > w - 3 ? "5" : side === "back" ? "8" : "9";
+  // a lit lip, its side with a band painted on it, and narrower below like a boat
+  const tub: Grain = (side, _i, j) => {
+    const [lip, face, band] = side === "back" ? ["5", "4", "3"] : side === "front" ? ["6", "5", "3"] : ["9", "8", "3"];
+    return side === "top" ? "6" : side === "under" ? "2" : j >= 8 ? lip : j >= 4 && j < 6 ? band : face;
   };
+  const keel: Grain = (side) => (side === "top" ? "3" : side === "under" ? "1" : side === "front" ? "8" : side === "back" ? "3" : "4");
   return [
-    ...part(-16, 16, -40, -38.6, -12, 12, "4"),
-    ...part(-16, 16, -40, -31, 11, 12, "6", tub), ...part(-16, 16, -40, -31, -12, -11, "6", tub),
-    ...part(15, 16, -40, -31, -11, 11, "9", tub), ...part(-16, -15, -40, -31, -11, 11, "9", tub),
-    ...part(-14, 14, -35, -33, -11, -5, "5", plank(2, [2])),
-    ...[-15.5, 15.5].flatMap((x) => [-11.5, 11.5].flatMap((z) => part(x - 0.6, x + 0.6, -31, -4, z - 0.6, z + 0.6, "9"))),
-    ...part(-18, 18, -4.5, -2, -14, 14, "8", (side, i, j) => (side === "top" ? "" : side === "under" ? "2" : j === 0 ? (i % 4 < 2 ? null : "6") : Math.floor(i / 4) % 2 ? "6" : "4")),
-    ...part(-14, 14, -2, -0.5, -10, 10, "5"), ...part(-8, 8, -0.5, 1, -5, 5, "8"),
-    ...part(-1.5, 1.5, 0, 3, -13, 13, "5"),
+    ...block(-6, 6, -12, -9, -5, 5, keel), ...block(-8.4, 8.4, -9, -6.5, -8, 8, keel),
+    ...coarse([
+      ...part(-10, 10, -7, 3, 8, 9.8, "5", tub), ...part(-10, 10, -7, 3, -9.8, -8, "5", tub),
+      ...part(8.2, 10, -7, 3, -8, 8, "8", tub), ...part(-10, -8.2, -7, 3, -8, 8, "8", tub),
+    ]),
   ];
 };
 const cabinAt = (a: number) => ({ across: Math.sin(a) * WHEEL.R, up: WHEEL.HUB + Math.cos(a) * WHEEL.R });
@@ -376,7 +308,7 @@ const cabinAt = (a: number) => ({ across: Math.sin(a) * WHEEL.R, up: WHEEL.HUB +
 export function cabinNow(t: number, since: number): { across: number; up: number } {
   const k = Math.round(((Math.PI - wheelAngle(since)) / TAU) * WHEEL.CABINS);
   const { across, up } = cabinAt(wheelAngle(t) + (k / WHEEL.CABINS) * TAU);
-  return { across, up: up - 19.5 };
+  return { across, up: up - 1.6 };
 }
 export const wheelPieces = (t: number): Piece[] => [
   { name: "ferris_stand", at: [0, 0, 0] },
@@ -394,20 +326,16 @@ export const wheelPieces = (t: number): Piece[] => [
 const DOORS = [8, 28, 48];
 const TALL = 1 / Math.cos(0.62);
 const DOOR = { w: 6, h: 13 * TALL, up: 1.2 + 7 * TALL };
-const leaf = (): Strip[] => {
-  const art = finer(LANDMARKS_PX.tram_side.slice(24, 37).map((r) => r.slice(8, 14)));
-  return part(-3, 3, 0, DOOR.h * 2, -0.6, 0.6, "3", (side, i, j, w, h) => {
-    if (side !== "front" && side !== "back") return "";
-    if (i === 0 || i === w - 1) return "3";
-    const c = art[Math.min(art.length - 1, Math.floor((1 - (j + 0.5) / h) * art.length))][Math.min(11, 3 + i)];
-    return c === "." ? "3" : c;
-  });
-};
+const leaf = (): Strip[] =>
+  // a tall pane in a dark frame
+  block(-3, 3, 0, DOOR.h * 2, -0.6, 0.6, (side, i, j, w, h) => (side === "top" ? "5" : side !== "front" && side !== "back" ? "3" : j < 4 || j > h - 4 ? "4" : i < 2 || i > w - 3 ? "5" : j > h * 0.4 ? "6" : "8"));
 /** wheels you can see go round: four to a side */
 const TRAM_WHEELS = [-20, -15, 15, 20];
 const tramWheel = (): Strip[] => [
-  ...hoop(5.4, 1.4, 2, "4", "6"), ...disc(4, 1.4, "3", (a, _z, r) => (r < 0.8 ? "9" : Math.floor((a / TAU) * 6 + 0.25) % 2 ? "4" : "2")),
+  ...hoop(5.4, 2, 2, "3", "4"), ...disc(3.6, 1.4, "3", (a) => (Math.floor((a / TAU) * 4 + 0.25) % 2 ? "3" : "2")), ...disc(1.2, 2, "3", "8"),
 ];
+/** what a pair of them turns in, up under its floor: nearly lost in its own shade */
+const tramTruck = (): Strip[] => [...block(-11.5, 11.5, 3, 12, -18.6, 18.6, () => "1"), ...block(-3.4, 3.4, 4, 9, -19.6, 19.6, ledge("4", "3", "4", "1"))];
 const tramLamp = (): Strip[] => [...disc(3.2, 2, "4", "9"), ...shifted(disc(2.2, 2.4, "7", "7"), 0, 0, 0)];
 /** how far they are open: while it stands at either end of its line */
 export function tramDoors(t: number): number {
@@ -420,6 +348,7 @@ export const tramPieces = (open: number, gone: number): Piece[] => [
     name: "tram_door", at: [c + 3 - 31 + half * (1.5 + 2.8 * open), DOOR.up, side * (10.25 + 0.25 * open)],
   })))),
   ...TRAM_WHEELS.flatMap((x) => [1, -1].map((side): Piece => ({ name: "tram_wheel", at: [x, 2.7, side * 9.9], turn: [0, 0, (-gone * 15) / 2.7] }))),
+  ...[-17.5, 17.5].map((x): Piece => ({ name: "tram_truck", at: [x, 0, 0] })),
   ...[1, -1].flatMap((end) => [-5.5, 5.5].map((z): Piece => ({ name: "tram_lamp", at: [end * 31.2, 11.5, z], turn: [0, Math.PI / 2, 0] }))),
 ];
 
@@ -435,8 +364,9 @@ const dome = (what: string): Strip[] => {
     if (near > -3 && Math.abs(x) < wide) return wide < 1 ? "4" : "1";
     if (near > -3.6 && Math.abs(x) < wide + 0.9) return "7"; // the rails its shutters run on
     const k = (z - BASE) / DOME;
-    if (Math.abs(Math.sin(a * 6)) * r < 0.9) return k > 0.5 ? "9" : "8";
-    return k > 0.52 ? "7" : k > 0.16 ? "6" : "9";
+    // plates, one a shade off the next
+    const plate = Math.floor((a / TAU) * 16) % 2 ? -1 : 0;
+    return shade(k > 0.52 ? "7" : k > 0.16 ? "6" : "9", plate);
   });
 };
 /** along x, as long as it gets, with a finder on top */
@@ -479,28 +409,15 @@ const houseTrim = (): Strip[] => {
     ...part(-45, 45, 0, 3.6, -36, 36, "4", stone),
     ...[-1, 1].flatMap((i) => [-1, 1].flatMap((k) => part(43.5 * i - 1.8, 43.5 * i + 1.8, 3.6, 48, 34.5 * k - 1.8, 34.5 * k + 1.8, "9"))),
     // a box of flowers under the window by the door
-    ...sill(3, 31.5, 34.5), ...part(4, 30.5, 10, 14.8, 34.5, 40, "4", plank(6, [2])), ...leaves, ...part(7, 9, 7, 10, 34.5, 37, "3"), ...part(25, 27, 7, 10, 34.5, 37, "3"),
+    ...sill(3, 31.5, 34.5), ...part(4, 30.5, 10, 14.8, 34.5, 40, "4"), ...leaves, ...part(7, 9, 7, 10, 34.5, 37, "3"), ...part(25, 27, 7, 10, 34.5, 37, "3"),
     // a little roof over the door, and a lantern beside it
-    ...part(-38, -7, 45.5, 47.2, 34.5, 44, "5", plank(8, [1])), ...[-36.5, -9].flatMap((x) => rod([x, 39, 35], [x, 45.5, 42], "4", 1.6)),
+    ...part(-38, -7, 45.5, 47.2, 34.5, 44, "5"), ...[-36.5, -9].flatMap((x) => rod([x, 39, 35], [x, 45.5, 42], "4", 1.6)),
     ...rod([-5, 38, 34.5], [-5, 38, 38.5], "3", 1.2), ...part(-6.6, -3.4, 31, 36.5, 37, 40.2, "f", (side, _i, j, _w, h) => (side === "top" || side === "under" ? "2" : j === 0 || j === h - 1 ? "2" : j > h / 2 ? "g" : "f")),
     ...part(-7, -3, 36.5, 37.6, 36.6, 40.6, "3"),
   ];
 };
-/** the door itself, by its hinge: how it looks with the lights as they are */
-const houseDoor = (home: string): Strip[] =>
-  part(0.4, 23, 0, 41, -0.8, 0.8, "d", (side, i, j, w, h) => {
-    if (side !== "front" && side !== "back") return "b";
-    if (i < 1 || i >= w - 1 || j < 1 || j >= h - 1) return "b";
-    const [x, y] = [i / w, j / h];
-    if (y > 0.58 && y < 0.8 && x > 0.3 && x < 0.7) return Math.abs(x - 0.5) < 0.04 ? "b" : home === "home" ? "g" : "f";
-    if (Math.abs(x - (side === "front" ? 0.84 : 0.16)) < 0.05 && Math.abs(y - 0.45) < 0.03) return "g";
-    const panel = (x > 0.16 && x < 0.44) || (x > 0.56 && x < 0.84);
-    return panel && y > 0.1 && y < 0.38 ? (y > 0.35 || x < 0.2 || (x > 0.56 && x < 0.6) ? "b" : "i") : i % 6 === 0 ? "c" : "d";
-  });
-/** `ajar`: how far open it is */
-export const housePieces = (home: boolean, ajar: number): Piece[] => [
-  { name: "house_trim", at: [0, 0, 0] }, { name: `house_door#${home ? "home" : "shut"}`, at: [-17, 1.8, 17.8], turn: [0, -1.75 * ajar, 0] },
-];
+/** its door is the one painted on the wall, as on the map */
+export const housePieces = (): Piece[] => [{ name: "house_trim", at: [0, 0, 0] }];
 
 /* ---------- the pictures: their light on the paving ---------- */
 
@@ -516,14 +433,18 @@ const filmLight = (what: string): Strip[] => {
 const BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 /** everything here, by name; what comes after the # goes in */
-export const MADE: Record<string, (what: string) => Strip[]> = {
+const PARTS: Record<string, (what: string) => Strip[]> = {
   swing_frame: swingFrame, swing_seat: swingSeat,
   orn_slide: slide,
-  bike_frame: bikeFrame, bike_wheel: bikeWheel, bike_crank: bikeCrank, bike_pedal: pedal, limb,
+  bike_frame: bikeFrame, bike_wheel: bikeWheel, bike_crank: bikeCrank, bike_pedal: pedal,
   carousel_body: carouselBody, carousel_bulbs: carouselBulbs, carousel_horse: horse,
   ferris_stand: wheelStand, ferris_ring: wheelRing, ferris_bulbs: wheelBulbs, ferris_cabin: wheelCabin,
-  tram_door: leaf, tram_wheel: tramWheel, tram_lamp: tramLamp,
-  obs_dome: dome, obs_scope: scope,
-  house_trim: houseTrim, house_door: houseDoor,
+  tram_door: leaf, tram_wheel: tramWheel, tram_truck: tramTruck, tram_lamp: tramLamp,
+  obs_dome: (what) => toned(dome(what), -2), obs_scope: () => toned(scope(), -1),
+  house_trim: () => toned(houseTrim(), -1),
   film_light: filmLight,
 };
+/** and none of it finer than you are; the light of the pictures is only light */
+export const MADE: Record<string, (what: string) => Strip[]> = Object.fromEntries(
+  Object.entries(PARTS).map(([name, make]) => [name, name === "film_light" ? make : (what: string) => plain(make(what))]),
+);

@@ -12,7 +12,7 @@ import { cinemaFaces } from "./cinema";
 import { type Face, type Lit, type Paint, type V, CE, PX, box } from "./round";
 import { TOWER, frontInk, railPaint, walkPaint, wallPaint } from "./aloft";
 import { HULL, type SpunPaint, finAt, hullPaint, windowInk } from "./turning";
-import { finer } from "./fine";
+import { plain, toned } from "./fine";
 import { TRAM_VIEWS, TRAM_WIRE, LANDMARKS_PX } from "./landmarks";
 import { inkAt } from "./ink";
 
@@ -88,16 +88,27 @@ export function bar(a: V, b: V, ink: string | [top: string, side: string, under:
 }
 /* ---------- each of them ---------- */
 
-export const houseSolid = (state: HouseState) => HOUSE_FACES.map((f) => flat(f, LIGHTS[state]));
+/** as coarse as you are, and as dark as the towers beside it */
+const ofTown = (strips: Strip[], px: number, by: number, keep?: string) => toned(plain(strips, px), by, keep);
+
+/** the underside of its roof, which from the map nobody ever saw: out past the walls you look up into it */
+const EAVES: Face[] = HOUSE_FACES.filter(({ b }) => b[1] !== 0 && b[2] !== 0).map(({ o, a, b }) => ({
+  o: add(o, a), a: by(a, -1), b, paint: (_s, k) => (k % 0.33 < 0.082 ? "3" : "4"),
+}));
+export const houseSolid = (state: HouseState) => ofTown([...HOUSE_FACES, ...EAVES].map((f) => flat(f, LIGHTS[state])), PX, -1);
 export const nestSolid = (art: NestArt) => NEST_FACES[art].map((f) => flat(f));
 export const cinemaSolid = (frame: number) => cinemaFaces(frame).map((f) => flat(f));
 
 /* the tram: its side, its end and its roof cut out of the drawings there are,
    and folded up into a box */
 const [SIDE, END] = [LANDMARKS_PX[TRAM_VIEWS.side.name], LANDMARKS_PX[TRAM_VIEWS.end.name]];
-const sheet = (rows: string[], la: number, lb: number): Paint => (s, k) => {
-  const c = rows[Math.min(rows.length - 1, Math.floor((1 - k / lb) * rows.length))][Math.min(rows[0].length - 1, Math.floor((s / la) * rows[0].length))];
-  return c === "." ? null : c;
+/** `open`: how many rows at its foot you look in under */
+const sheet = (rows: string[], la: number, lb: number, open = 0): Paint => (s, k) => {
+  const y = Math.min(rows.length - 1, Math.floor((1 - k / lb) * rows.length));
+  if (y >= rows.length - open) return null;
+  const c = rows[y][Math.min(rows[0].length - 1, Math.floor((s / la) * rows[0].length))];
+  // its corners are filled in and the line round it is gone: two sides of it meet there
+  return c === "." || c === "0" ? "3" : c;
 };
 const TRAM_L = SIDE[0].length / PX;
 const TRAM_D = END[0].length / PX;
@@ -105,18 +116,18 @@ const BARE_FLANK = SIDE.slice(21);
 const TRAM_H = BARE_FLANK.length / (CE * PX);
 /** lit inside, where its doors slide apart: a pole, a seat, the step */
 const INSIDE = ["777777", "666666", "969969", "969969", "969969", "969969", "965569", "945549", "945549", "944449", "333333", "555555", "444444"];
-const FLANK = finer(BARE_FLANK.map((row, y) => (y < 3 || y > 15 ? row : [8, 28, 48].reduce((r, x) => r.slice(0, x) + INSIDE[y - 3] + r.slice(x + 6), row))));
+const FLANK = (BARE_FLANK.map((row, y) => (y < 3 || y > 15 ? row : [8, 28, 48].reduce((r, x) => r.slice(0, x) + INSIDE[y - 3] + r.slice(x + 6), row))));
 /** the roof without what stands up out of it */
-const LID = finer(Array.from({ length: 13 }, (_, y) => SIDE[8 + y].split("").map((ch, x) => (x > 30 && x < 40 ? SIDE[8 + y][30] : ch)).join("")));
-const NOSE = finer(END.slice(END.length - BARE_FLANK.length));
+const LID = (Array.from({ length: 13 }, (_, y) => SIDE[8 + y].split("").map((ch, x) => (x > 30 && x < 40 ? SIDE[8 + y][30] : ch)).join("")));
+const NOSE = (END.slice(END.length - BARE_FLANK.length));
 /** how high the rails are */
 const RAILS = 0.08;
 const tram: Strip[] = (() => {
   const [l, d, y] = [TRAM_L / 2, TRAM_D / 2, RAILS];
   const top = y + TRAM_H;
   const skirt = 0.2; // the wheels are set in under it
-  const side = sheet(FLANK, TRAM_L, TRAM_H);
-  const end = sheet(NOSE, TRAM_D, TRAM_H);
+  const side = sheet(FLANK, TRAM_L, TRAM_H, 3);
+  const end = sheet(NOSE, TRAM_D, TRAM_H, 1);
   const faces: Face[] = [
     { o: [-l, y, d], a: [TRAM_L, 0, 0], b: [0, TRAM_H, 0], paint: side },
     { o: [l, y, -d], a: [-TRAM_L, 0, 0], b: [0, TRAM_H, 0], paint: side },
@@ -133,7 +144,7 @@ const tram: Strip[] = (() => {
     [[0, (top + TRAM_WIRE) / 2, 0], [0.32, TRAM_WIRE - 0.02, 0]],
     [[0.32, TRAM_WIRE - 0.02, -0.4], [0.32, TRAM_WIRE - 0.02, 0.4]],
   ];
-  return [...faces.map((f) => flat(f)), ...arm.flatMap(([a, b]) => bar(a, b, "6", 1 / PX))];
+  return ofTown([...faces.map((f) => flat(f)), ...arm.flatMap(([a, b]) => bar(a, b, "6", 1.4 / PX))], PX, -1);
 })();
 export const tramSolid = () => tram;
 /** its roof, in drawn pixels up */
@@ -205,13 +216,13 @@ export function towerSolid(): Strip[] {
   const { DRUM, WALK, RAIL } = TOWER;
   const wall: SpunPaint = (a, z, r, side) =>
     (Math.cos(a) > 0 ? frontInk(Math.floor(side * DRUM + 0.5), Math.floor(z)) : null) ?? wallPaint(a, z, r, side);
-  return [
+  return ofTown([
     ...spun([[DRUM + 1.5, 0], [DRUM + 1.5, 2], [DRUM, 2], [DRUM, WALK]], wall),
     ...spun([[DRUM, WALK - 2.4], [DRUM + 4, WALK - 2.4]], walkPaint, undefined).map((s) => ({ ...s, ink: () => "3" })),
     ...spun([[DRUM + 4, WALK - 2.4], [DRUM + 4, WALK], [10, WALK]], walkPaint),
     ...spun([[DRUM + 3.5, WALK], [DRUM + 3.5, RAIL]], (a, z, _r, side) => railPaint(a, z, side)),
     ...spun([[DRUM + 3.5, WALK], [DRUM + 3.5, RAIL]], walkPaint, "4"),
-  ];
+  ], 1, -1, "");
 }
 
 /* ---------- put up, and painted ---------- */

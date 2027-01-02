@@ -20,7 +20,7 @@ const ALL: [string, () => Strip[]][] = [
   ["gantry, open", () => gantrySolid(false)],
   ["tower", towerSolid],
   ["bench", () => builtOf("orn_bench", SPRITES.orn_bench)!],
-  ...Object.keys(MADE).map((name): [string, () => Strip[]] => [name, () => MADE[name](({ limb: "d2.8", house_door: "home" } as Record<string, string>)[name] ?? "1")]),
+  ...Object.keys(MADE).map((name): [string, () => Strip[]] => [name, () => MADE[name]("1")]),
   ["fence", () => railed(SPRITES.pet_rail_end, true)],
   ...Object.entries(THICK).map(([name, saw]): [string, () => Strip[]] => [name, () => sawn(SPRITES[name], saw)]),
 ];
@@ -44,7 +44,7 @@ describe("the city from the street", () => {
 
   it("nothing goes under the ground", () => {
     // what hangs from something, or turns about its middle, is put up higher
-    const hung = /^(limb|carousel_horse|house_door|tram_|obs_scope|swing_seat|bike_(wheel|crank|pedal)|ferris_(ring|bulbs|cabin))/;
+    const hung = /^(carousel_horse|tram_|obs_scope|swing_seat|bike_(wheel|crank|pedal)|ferris_(ring|bulbs|cabin))/;
     for (const [name, make] of ALL.filter(([n]) => !hung.test(n))) {
       const low = Math.min(...make().flatMap((s) => s.posts.flat().map((p) => p[1])));
       // the end of a leaning strut may dip by less than half a drawn pixel

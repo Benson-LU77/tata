@@ -10,6 +10,8 @@
 
 import type { SpriteAtlas } from "./atlas";
 import { inkAt } from "./ink";
+import type { Strip } from "./solid";
+import type { V } from "./round";
 
 /** nothing there */
 const BARE = 255;
@@ -117,3 +119,15 @@ export function finerSheet({ size, data, frames }: SpriteAtlas): Uint8Array {
   }
   return out;
 }
+
+const far = (a: V, b: V) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+/** something in the round, whatever it was cut out of: no finer than you are.
+ *  `px`: how many drawn pixels there are to one of its units */
+export const plain = (strips: Strip[], px = 1): Strip[] => strips.map((s) => {
+  const run = (k: 0 | 1) => s.posts.slice(1).reduce((n, p, i) => n + far(p[k], s.posts[i][k]), 0);
+  const [w, h] = [Math.max(run(0), run(1)) * px, Math.max(...s.posts.map(([a, b]) => far(a, b))) * px];
+  return { ...s, w: Math.min(s.w, Math.max(1, Math.round(w))), h: Math.min(s.h, Math.max(1, Math.round(h))) };
+});
+/** so many steps darker. Amber stays as it is, and so does `keep`: dark enough */
+export const toned = (strips: Strip[], by: number, keep = "1234"): Strip[] =>
+  strips.map((s) => ({ ...s, ink: (u, k) => { const c = s.ink(u, k); return c !== null && /[0-9]/.test(c) && !keep.includes(c) ? shade(c, by) : c; } }));

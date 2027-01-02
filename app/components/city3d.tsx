@@ -27,7 +27,7 @@ import {
   type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, indoors, letDown, headHome, inked, outingFrames, overhead, setOff, setOut, wayTo, YARD_SECONDS,
 } from "../lib/city/outing";
 import { MOUNT, bellAt, rideTo } from "../lib/city/bicycle";
-import { RIDE_FOOT, RIDE_ROWS, SADDLE, headed, rideFrame } from "../lib/city/sprites/bicycle";
+import { RIDE_FOOT, RIDE_ROWS, SADDLE, headed, onRealBike, rideFrame } from "../lib/city/sprites/bicycle";
 import { type Ground, type Room, cellMap, cellUnder, nearestCell, openCells, openingLean, tether } from "../lib/city/moving";
 import { AMBER_INK, INK, STONE_INK } from "../lib/city/sprites/ink";
 import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/compose";
@@ -55,7 +55,7 @@ import {
 import { type Play, arrowAt, hollowOf, looks, looksUp, nearestPlay, samePlay, staysDown } from "../lib/city/reach";
 import { builtOf, isBuilt } from "../lib/city/sprites/built";
 import {
-  type Dress, type Piece, BIKE_SEAT, SWING, bikePieces, cabinNow, carouselPieces, domePieces, housePieces, onHorse, onSlide, swingAtLean, swingLean, swingPieces, dressOf, tramDoors, tramPieces, wheelPieces,
+  type Piece, SWING, bikePieces, cabinNow, carouselPieces, domePieces, housePieces, onHorse, onSlide, swingAtLean, swingLean, swingPieces, tramDoors, tramPieces, wheelPieces,
 } from "../lib/city/sprites/rides";
 import { finerSheet } from "../lib/city/sprites/fine";
 import { screenSpot, screenView, screenWay } from "../lib/city/pictures";
@@ -1302,6 +1302,8 @@ export type PetLook = { close: Closeness; wear: PetWear; yarn: boolean; post: bo
 /** as much of each as shows above the roof of the tram, in drawn rows; the same
  *  of you in the basket and the cabin */
 const ROOF_YOU = 14;
+/** and in a cabin, seen from the street: your shoulders are behind the lip of it */
+const CABIN_YOU = 17;
 const ROOF_PET = 9;
 const NEW_CAT: PetLook = { close: 0, wear: "collar", yarn: false, post: false };
 
@@ -1555,9 +1557,6 @@ export function City3D({
   const flightRef = useRef<number | null>(null);
   /** the balloon comes down for you, and the dome opens for you: 0 to 1 */
   const balloonRef = useRef<Glide>({ from: 0, since: 0, to: 0, dur: BALLOON_DOWN });
-  const ajarRef = useRef(0);
-  /** what you have on, for the limbs that are put on apart */
-  const dressRef = useRef<Dress>({ sleeve: "d", leg: "d", shoe: "c" });
   const domeOpen = (t: number) => Math.max(glideAt(domeRef.current, t), t % 150 > 126 ? Math.min(1, (t % 150) - 126, 150 - (t % 150)) : 0);
   const domeRef = useRef<Glide>({ from: 0, since: 0, to: 0, dur: 2.4 });
   /** somebody you waved to from up there: you go over once you are down */
@@ -2638,12 +2637,10 @@ export function City3D({
     const along = (to: number) => faced + around(to - faced) * down;
     const half = Math.round(streetRef.current.front / Math.PI) * Math.PI;
     const shop: Record<string, THREE.Matrix4[]> = {};
-    // it is drawn smaller on the map, and grows as you come down to it
-    const wheelSize = 0.75 + 0.25 * down;
     const [euler, quat] = [new THREE.Euler(), new THREE.Quaternion()];
     /** something put together out of parts that move. `way`: which way it faces */
-    const setUp = (pieces: Piece[], x: number, y: number, z: number, way: number, tall = rise, size = 1) => {
-      const base = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), quat.setFromEuler(euler.set(0, way, 0)), new THREE.Vector3(TEXEL * size, TEXEL * tall * size, TEXEL * size));
+    const setUp = (pieces: Piece[], x: number, y: number, z: number, way: number, tall = rise) => {
+      const base = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), quat.setFromEuler(euler.set(0, way, 0)), new THREE.Vector3(TEXEL, TEXEL * tall, TEXEL));
       for (const { name, at, turn, long } of pieces) {
         const own = new THREE.Matrix4().compose(new THREE.Vector3(...at), quat.setFromEuler(euler.set(...(turn ?? [0, 0, 0]), "YXZ")), new THREE.Vector3(long ?? 1, 1, 1));
         (shop[name] ??= []).push(own.premultiply(base));
@@ -2702,9 +2699,7 @@ export function City3D({
       switch (sp.solid) {
         case "house":
           erect("house", at, 0, 1, false, "house", houseRef.current, () => houseSolid(houseRef.current));
-          // its door takes a moment
-          ajarRef.current += ((houseRef.current === "open" ? 1 : 0) - ajarRef.current) * 0.14;
-          setUp(housePieces(houseRef.current === "home", ajarRef.current), at.x, at.y, at.z, 0, 1);
+          setUp(housePieces(), at.x, at.y, at.z, 0, 1);
           return true;
         case "cinema": {
           const n = cinemaFrame(t);
@@ -2796,7 +2791,7 @@ export function City3D({
         continue;
       }
       if (down > 0 && orn.id === "bicycle") {
-        setUp(bikePieces(0, null), orn.x, 0, orn.z, along(half));
+        setUp(bikePieces(0), orn.x, 0, orn.z, along(half));
         continue;
       }
       if (furnish(art, orn.x, 0, orn.z)) continue;
@@ -2852,8 +2847,8 @@ export function City3D({
           const from = down > 0 && out.id === "ferris" ? "you_N_i" : "you_S_i";
           const mine = cabinNow(t, out.since);
           seat = {
-            name: from, side: 1, mirror: 0, over: ROOF_YOU + 1, rows: ROOF_YOU,
-            on: out.id === "balloon" ? basket(camYaw) : down > 0 ? { ...skyward(way, mine.across * wheelSize, mine.up * wheelSize), out: 0.3 } : { ...cabin(way, t, out.since), out: 0.3 },
+            name: from, side: 1, mirror: 0, ...(out.id !== "balloon" && down > 0 ? { over: CABIN_YOU + 1, rows: CABIN_YOU } : { over: ROOF_YOU + 1, rows: ROOF_YOU }),
+            on: out.id === "balloon" ? basket(camYaw) : down > 0 ? { ...skyward(way, mine.across, mine.up), out: 0.2 + 0.36 * Math.abs(Math.sin(yawRef.current - way)) } : { ...cabin(way, t, out.since), out: 0.3 },
           };
         } else if (out.id === "observatory") {
           // in at the door, up the stairs, and out from behind the rail
@@ -2956,13 +2951,12 @@ export function City3D({
             hopRef.current.last = up;
           } else {
             if (down > 0) {
-              // here it is a real one, and your feet go round with the pedals
+              // here it is a real one, and you are drawn on it, feet and all
               const rode = out.ride?.rode ?? 0;
-              setUp(bikePieces(rode, dressRef.current), here.x, 0, here.z, p.facing - Math.PI / 2);
-              const { dir: to, mirror: flip } = turnedTo(p.facing);
-              const on = { x: -Math.sin(p.facing) * 2.6 * TEXEL, z: -Math.cos(p.facing) * 2.6 * TEXEL, up: BIKE_SEAT - 1, out: 0.3 };
-              const q = perchAt(here, on, 1);
-              place(`hero_bike_${to}`, q.x, q.y, q.z, (h.spriteFrames[`hero_bike_${to}`]?.h ?? 0) * TEXEL, flip, 1);
+              setUp(bikePieces(rode), here.x, 0, here.z, p.facing - Math.PI / 2);
+              const you = onRealBike(p.facing - yawRef.current, rode);
+              const q = perchAt(here, { x: 0, z: 0, up: 1, out: 0.3 }, 1);
+              place(you.name, q.x, q.y, q.z, (h.spriteFrames[you.name]?.h ?? 0) * TEXEL, you.mirror, 0);
               last.set(here.x, 0, here.z);
             }
             const way = headed(p.facing - yawRef.current);
@@ -3284,7 +3278,7 @@ export function City3D({
         // set towards the camera until its last row meets the ground there
         const v = sp.seen(camYaw, t);
         if (down > 0 && sp.id === "ferris") {
-          setUp(wheelPieces(t), sp.x, sp.y, sp.z, along(half), rise, wheelSize);
+          setUp(wheelPieces(t), sp.x, sp.y, sp.z, along(half));
           continue;
         }
         if (furnish(v.name, sp.x, sp.y, sp.z)) continue;
@@ -5329,7 +5323,6 @@ export function City3D({
     const cat = composePet(pet.wear, pet.close);
     petArtRef.current = { rows: cat, worn: `${pet.wear} ${pet.close}` };
     const you = composeYou(look);
-    dressRef.current = dressOf(you);
     const atlas = buildAtlas({ ...you, ...outingFrames(you), ...composeCitizens(), ...cat });
     const tex = new THREE.DataTexture(atlas.data, atlas.size, atlas.size, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.magFilter = THREE.NearestFilter;

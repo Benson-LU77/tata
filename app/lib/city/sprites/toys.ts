@@ -244,7 +244,6 @@ function inTheStreet(you: Record<string, string[]>, L: string, S: string): Recor
     out[`hero_climb_E_${hand}`] = text(flank);
   });
   const torso = (dir: "N" | "S" | "E") => you[`you_${dir}_i`].slice(0, 18).map((r, j) => (dir === "E" ? noHands(r, j) : trim(r, j)));
-  for (const dir of ["N", "S", "E"] as const) out[`hero_bike_${dir}`] = torso(dir);
   // on a swing, from the side: a hand on the chain, and your feet out before
   // you on the way up, under you on the way back
   [

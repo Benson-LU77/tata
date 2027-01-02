@@ -14,7 +14,7 @@ import { BALLOON_DOWN, WHEEL_TURN, wheelBoards } from "./sprites/aloft";
 import { SPRITES } from "./sprites/data";
 import { throughGate } from "./stroll";
 import { type Ride, mount, rideOn } from "./bicycle";
-import { ridePoses } from "./sprites/bicycle";
+import { pedalPoses, ridePoses } from "./sprites/bicycle";
 import { HOP } from "./hop";
 import { GOING_IN, goingIn, homeOf } from "./home";
 import { SLIDE_SECONDS, type Toy, toyPoses } from "./sprites/toys";
@@ -383,7 +383,7 @@ export function outingFrames(you: Record<string, string[]>): Record<string, stri
     // the head comes down between the shoulders by a row
     out[`you_up_${dir}`] = [...rows.slice(0, 11), ...rows.slice(12)];
   }
-  return { ...out, ...toyPoses(you), ...riderPoses(you), ...ridePoses(you) };
+  return { ...out, ...toyPoses(you), ...riderPoses(you), ...ridePoses(you), ...pedalPoses(you) };
 }
 
 /** does the drawing have anything at this pixel, counted from its top left */

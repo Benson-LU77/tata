@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { composeYou } from "../sprites/compose";
+import { onRealBike, pedalPoses } from "../sprites/bicycle";
+import { DEFAULT_LOOK, composeYou } from "../sprites/compose";
 import {
-  MADE, type Piece, bikePieces, cabinNow, carouselPieces, domePieces, dressOf, horseAngle, housePieces, onHorse, onSlide,
+  MADE, type Piece, bikePieces, cabinNow, carouselPieces, domePieces, horseAngle, housePieces, onHorse, onSlide,
   swingAtLean, swingLean, swingPieces, tramDoors, tramPieces, wheelPieces,
 } from "../sprites/rides";
 
 const DT = 1 / 30;
-const you = dressOf(composeYou({} as never));
 /** every one of them, as it is at `t` */
 const SETS: [string, (t: number) => Piece[]][] = [
-  ["swing", (t) => swingPieces(swingLean(t, 40 - t), t)], ["bicycle", (t) => bikePieces(t * 2, you)], ["carousel", carouselPieces], ["big wheel", wheelPieces],
-  ["tram", (t) => tramPieces(tramDoors(t), t)], ["observatory", (t) => domePieces(Math.min(1, t / 3), t)], ["house", (t) => housePieces(true, Math.min(1, t))],
+  ["swing", (t) => swingPieces(swingLean(t, 40 - t), t)], ["bicycle", (t) => bikePieces(t * 2)], ["carousel", carouselPieces], ["big wheel", wheelPieces],
+  ["tram", (t) => tramPieces(tramDoors(t), t)], ["observatory", (t) => domePieces(Math.min(1, t / 3), t)], ["house", () => housePieces()],
 ];
 
 describe("what you can get on, from the street", () => {
@@ -53,14 +53,19 @@ describe("what you can get on, from the street", () => {
   });
 
   it("holds the pedals with your feet, all the way round", () => {
-    for (let rode = 0; rode < 4; rode += 0.1) {
-      const now = bikePieces(rode, you);
-      const shoes = now.filter((p) => p.name.startsWith(`limb#${you.shoe}2.6`));
-      const pedals = now.filter((p) => p.name === "bike_pedal");
-      expect(shoes.length).toBe(2);
-      for (const p of pedals) expect(Math.min(...shoes.map((s) => Math.hypot(...s.at.map((v, k) => v - p.at[k]))))).toBeLessThan(2.2);
-      for (const p of now.filter((q) => q.name.startsWith(`limb#${you.leg}`))) expect(p.long!).toBeLessThan(4.6);
+    const you = composeYou(DEFAULT_LOOK);
+    const poses = pedalPoses(you);
+    // from either side: the near foot is on the near pedal
+    for (const [rel, side] of [[Math.PI / 2, 1], [-Math.PI / 2, -1]]) for (let rode = 0; rode < 4; rode += 0.15) {
+      const pose = onRealBike(rel, rode);
+      const rows = poses[pose.name];
+      const near = bikePieces(rode).find((p) => p.name === "bike_pedal" && Math.sign(p.at[2]) === side)!;
+      // ahead is to the right, and for the other side it is mirrored
+      const [x, y] = [rows[0].length / 2 + near.at[0], rows.length + 1 - near.at[1]];
+      const feet = rows.flatMap((r, j) => [...r].flatMap((ch, i) => (/[b-j]/.test(ch) ? [Math.hypot(i + 0.5 - x, j + 0.5 - y)] : [])));
+      expect(Math.min(...feet), `${pose.name} ${rode}`).toBeLessThan(1.8);
     }
+    for (const [name, rows] of Object.entries(poses)) expect(rows.join(""), name).toMatch(/^[.0a-j]+$/);
   });
 
   it("is on a horse, and its doors are shut while the tram is moving", () => {

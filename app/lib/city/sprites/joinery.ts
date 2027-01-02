@@ -46,7 +46,7 @@ export function part(x0: number, x1: number, y0: number, y1: number, z0: number,
 export const shadow = (x0: number, x1: number, z0: number, z1: number): Strip =>
   quad([x0, 0.3, z1], [x1, 0.3, z1], [x1, 0.3, z0], [x0, 0.3, z0], x1 - x0, z1 - z0, (i, j) => {
     const rim = Math.min(i, j, x1 - x0 - 1 - i, z1 - z0 - 1 - j);
-    return rim > 2 || (rim > 0 && (i + j) % 2 === 0) ? "0" : null;
+    return rim > 3 || (Math.floor(i / 2) + Math.floor(j / 2)) % 2 === 0 ? "0" : null;
   });
 export const lowered = (strips: Strip[], by: number): Strip[] =>
   strips.map((s) => ({ ...s, posts: s.posts.map(([a, b]): [P, P] => [[a[0], a[1] - by / 2, a[2]], [b[0], b[1] - by / 2, b[2]]]) }));
@@ -84,3 +84,32 @@ export const disc = (r: number, d: number, edge: string, face: string | SpunPain
 /** a round bar along x, one thickness after another */
 export const turnedAlong = (profile: [r: number, x: number][], paint: (x: number, up: number) => string): Strip[] =>
   moved(lathe(profile, (a, z) => paint(z * 2, Math.cos(a))), ([x, y, z]) => [y, z, x]);
+
+/* ---------- drawn the way the towers are ---------- */
+
+/** a texel to a drawn pixel, like a wall has, and not two */
+export const coarse = (strips: Strip[]): Strip[] => strips.map((s) => ({ ...s, w: Math.max(1, Math.round(s.w / 2)), h: Math.max(1, Math.round(s.h / 2)) }));
+/** lit like the towers are: above, in front, at the side. No line round it */
+export const ledge = (front: string, turned: string, lit: string, low: string): Grain => (side, i, j, w, h) => {
+  if (side === "top") return lit;
+  if (side === "under") return "1";
+  const face = side === "front" ? front : side === "back" ? low : turned;
+  // the edge that catches the light, and the one under it, like a storey has
+  if (w < h) return i < w / 2 || w < 4 ? face : shade(face, -2);
+  return j >= h - 2 ? shade(face, 2) : j < 2 ? shade(face, -3) : face;
+};
+export const TOWN = ledge("5", "8", "6", "4");
+export const DIM = ledge("8", "4", "9", "3");
+/** a pole: one grain in the light and one in shade, with a joint now and then */
+export const pole = (a: P, b: P, ink: [string, string], t: number): Strip[] => {
+  const long = Math.round(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) / 2);
+  return rod(a, b, "5", t).map((s, n) => ({
+    // each side goes along it: across first, and then up
+    ...s, w: Math.max(1, Math.round(t / 2)), h: long,
+    ink: (u) => (n === 2 ? ink[1] : u < 0.5 ? ink[0] : shade(ink[0], -2)),
+  }));
+};
+export const block = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, grain: Grain = TOWN): Strip[] => coarse(part(x0, x1, y0, y1, z0, z1, "5", grain));
+export const POLE: [string, string] = ["9", "4"];
+/** iron, painted dark */
+export const IRON = ledge("4", "3", "8", "3");

@@ -18,10 +18,10 @@ export const staysDown = (id: OutingId): boolean => id !== "rocket" && id !== "b
  *  off you are told. There are benches everywhere: those keep quiet longer */
 const SIZE: Partial<Record<OutingId, { r: number; top: number; far: number }>> = {
   cinema: { r: 2, top: 3.5, far: 16 }, tram: { r: 1.6, top: 2.7, far: 12 }, carousel: { r: 1.9, top: 4.5, far: 16 },
-  rocket: { r: 1, top: 4.6, far: 16 }, ferris: { r: 1.4, top: 5.6, far: 16 }, balloon: { r: 0.8, top: 1.7, far: 12 },
+  rocket: { r: 1, top: 4.6, far: 16 }, ferris: { r: 1.4, top: 4.7, far: 16 }, balloon: { r: 0.8, top: 1.7, far: 12 },
   observatory: { r: 1.5, top: 3.1, far: 16 }, house: { r: 1.6, top: 2.7, far: 12 },
   bench: { r: 0.5, top: 1.95, far: 5 }, bicycle: { r: 0.5, top: 1.95, far: 9 },
-  swing: { r: 0.9, top: 2.6, far: 10 }, slide: { r: 0.9, top: 3, far: 10 }, piano: { r: 0.8, top: 1.95, far: 10 },
+  swing: { r: 0.9, top: 2.3, far: 10 }, slide: { r: 0.9, top: 2.3, far: 10 }, piano: { r: 0.8, top: 1.95, far: 10 },
 };
 /** where the arrow hangs: over the top of it, or when that is out of the
  *  picture, as high as shows, this side of it. `shows`: whether a height does */
