@@ -109,6 +109,14 @@ const HOUSE: Face[] = [
   { o: [W / 2 + EAVE, low - 0.02, -ridge], a: [-W - 2 * EAVE, 0, 0], b: [0, H + RISE - low + 0.12, 0], paint: verge },
 ];
 
+/** both of them, and where the cat is in each: how high, how far forward, and
+ *  how many rows of it the doorway shows */
+export const NEST_FACES: Record<NestArt, Face[]> = { orn_petbox: BOX, orn_pethouse: HOUSE };
+export const NEST_CAT: Record<NestArt, { up: number; near: number; rows: number }> = {
+  orn_petbox: { up: 0.05, near: 0, rows: Infinity },
+  orn_pethouse: { up: 0.12, near: D / 2 - 0.12, rows: 11 },
+};
+
 /** `cat`: its drawing, sitting up or curled, while it is in there; `yaw` as
  *  the city has it */
 export function drawNest(into: Uint8Array, yaw: number, art: NestArt, cat: string[] | null): View {

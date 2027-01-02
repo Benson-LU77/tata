@@ -18,6 +18,7 @@ import { FIGURE_H } from "./parts";
 import { LANDMARKS_PX } from "./landmarks";
 import { TURNING_PX } from "./turning";
 import { ALOFT_PX } from "./aloft";
+import { CROWD_PX } from "./cinema";
 import { toyFrames } from "./toys";
 import { COTTAGE_PX } from "./cottage";
 
@@ -492,6 +493,26 @@ export const SPRITES: Record<string, string[]> = {
     "....07790....",
     ".....090.....",
     "......0......",
+  ],
+  // and in the street: something to do over there, and right here
+  arrow_far: [
+    "0000000",
+    "0555550",
+    ".05580.",
+    "..080..",
+    "...0...",
+  ],
+  arrow_near: [
+    "...00000...",
+    "...05550...",
+    "...05550...",
+    "00005550000",
+    "05555555550",
+    ".055555580.",
+    "..0555580..",
+    "...05580...",
+    "....080....",
+    ".....0.....",
   ],
   // look, down here: over something the camera has gone to
   emote_here: [
@@ -2665,7 +2686,7 @@ const MOVING_PX: Record<string, string[]> = {
     ".............0000000000.............",
   ],
 };
-for (const [k, v] of Object.entries({ ...MOVING_PX, ...LANDMARKS_PX, ...TURNING_PX, ...ALOFT_PX, ...PET_THINGS_PX, ...COTTAGE_PX })) SPRITES[k] = v;
+for (const [k, v] of Object.entries({ ...MOVING_PX, ...LANDMARKS_PX, ...TURNING_PX, ...ALOFT_PX, ...PET_THINGS_PX, ...COTTAGE_PX, ...CROWD_PX })) SPRITES[k] = v;
 
 /**
  * World units one drawn pixel spans. Everything in the cast shares it, so at

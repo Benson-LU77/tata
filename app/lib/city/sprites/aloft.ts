@@ -4,7 +4,7 @@
  */
 
 import type { Perch } from "./landmarks";
-import { type Seen, Sheet, trimmed } from "./turning";
+import { type Seen, Sheet, type SpunPaint, trimmed } from "./turning";
 
 const PX = 1 / 15;
 /** a place in the picture: this far across, and up, in drawn pixels */
@@ -56,73 +56,86 @@ const DRUM = 17;
 const WALK = 24;
 const RAIL = 30;
 const DOME = 13;
-/** 0 shut, 1 and 2 opening, 3 to 5 open and looking about */
-function observatory(state: number): { rows: string[]; foot: number } {
-  const s = new Sheet(64, 110, 84);
-  const stone = (side: number) => (side < -0.6 ? "6" : side < 0.2 ? "9" : side < 0.7 ? "5" : "8");
-  s.turn([[DRUM + 1.5, 0], [DRUM + 1.5, 2], [DRUM, 2], [DRUM, WALK]], (_a, z, _r, side) => {
-    if (z < 2) return side < 0.3 ? "8" : "4";
-    if (z > WALK - 2) return "4";
-    if (z > 16 && z < 17.6) return side < 0.2 ? "5" : "4"; // a course of darker stone
-    return stone(side);
-  });
-  // a door and two lit windows, always round our side
-  const front = (x: number, z: number, ink: string) => s.put(x + 0.5, Math.sqrt(Math.max(0, DRUM * DRUM - x * x)) + 0.8, z + 0.2, ink);
-  for (let z = 0; z < 14; z += 1) {
-    for (let x = -4; x <= 4; x += 1) {
-      const arch = z < 9 ? 4 : Math.sqrt(Math.max(0, 16 - (z - 9) ** 2));
-      if (Math.abs(x) > arch) continue;
-      const rim = Math.abs(x) > arch - 1 || z > 12;
-      front(x, z, rim ? "4" : x === 0 ? "1" : x === 2 && z === 5 ? "7" : "2");
-    }
-  }
-  for (const wx of [-10, 10]) {
-    for (let z = 7; z < 15; z += 1) for (let x = -2; x <= 2; x += 1) front(wx + x, z, Math.abs(x) === 2 || z === 7 || z === 14 ? "4" : x === 0 ? "9" : "7");
-  }
-  // the balcony, its rail, and the dome standing in the middle of it
-  s.turn([[0, WALK], [DRUM + 4, WALK], [DRUM + 4, WALK - 2.4]], (_a, z, r, side) => (z < WALK - 0.3 ? (side < 0.3 ? "8" : "4") : r > DRUM + 3 ? "9" : "5"));
-  s.turn([[DRUM + 3.5, WALK], [DRUM + 3.5, RAIL]], (a, z, _r, side) => {
-    if (z > RAIL - 1) return side < 0.3 ? "7" : "9";
-    // panels between the posts: gaps would only show as black specks
-    const post = Math.abs((((a / (2 * Math.PI)) * 20) % 1) - 0.5) < 0.09;
-    return Math.cos(a) < 0 ? "4" : post ? (side < 0.3 ? "9" : "5") : side < 0.3 ? "8" : "4";
-  });
-  const wide = [0.7, 2.4, 4.4, 4.4, 4.4, 4.4][state];
-  const turn = ([-52, -52, -52, -52, -30, -76][state] * Math.PI) / 180;
-  const slit = (x: number, near: number) => {
-    const along = x * Math.sin(turn) + near * Math.cos(turn);
-    return along > -3 && Math.abs(x * Math.cos(turn) - near * Math.sin(turn)) < wide;
-  };
-  const base = WALK + 5;
-  const round: [number, number][] = Array.from({ length: 13 }, (_, i) => {
+/** the observatory in numbers, and its paint: the drawing here and the thing
+ *  itself (solid.ts) have them in common */
+export const TOWER = { DRUM, WALK, RAIL, DOME, BASE: WALK + 5 };
+const stone = (side: number) => (side < -0.6 ? "6" : side < 0.2 ? "9" : side < 0.7 ? "5" : "8");
+export const wallPaint: SpunPaint = (_a, z, _r, side) => {
+  if (z < 2) return side < 0.3 ? "8" : "4";
+  if (z > WALK - 2) return "4";
+  if (z > 16 && z < 17.6) return side < 0.2 ? "5" : "4"; // a course of darker stone
+  return stone(side);
+};
+/** a door and two lit windows, `x` across from the middle and `z` up */
+export const frontInk = (x: number, z: number): string | null => {
+  const arch = z < 0 || z >= 14 ? -1 : z < 9 ? 4 : Math.sqrt(Math.max(0, 16 - (z - 9) ** 2));
+  if (Math.abs(x) <= arch) return Math.abs(x) > arch - 1 || z > 12 ? "4" : x === 0 ? "1" : x === 2 && z === 5 ? "7" : "2";
+  const w = Math.abs(x) - 10;
+  if (Math.abs(w) > 2 || z < 7 || z > 14) return null;
+  return Math.abs(w) === 2 || z === 7 || z === 14 ? "4" : w === 0 ? "9" : "7";
+};
+export const walkPaint: SpunPaint = (_a, z, r, side) => (z < WALK - 0.3 ? (side < 0.3 ? "8" : "4") : r > DRUM + 3 ? "9" : "5");
+export const railPaint = (a: number, z: number, side: number): string => {
+  if (z > RAIL - 1) return side < 0.3 ? "7" : "9";
+  // panels between the posts: gaps would only show as black specks
+  const post = Math.abs((((a / (2 * Math.PI)) * 20) % 1) - 0.5) < 0.09;
+  return post ? (side < 0.3 ? "9" : "5") : side < 0.3 ? "8" : "4";
+};
+export const domeProfile: [number, number][] = [
+  [DOME + 0.8, WALK], [DOME + 0.8, WALK + 5],
+  ...Array.from({ length: 13 }, (_, i): [number, number] => {
     const e = (i / 12) * (Math.PI / 2);
-    return [DOME * Math.cos(e), base + DOME * 0.78 * Math.sin(e)];
-  });
-  s.turn([[DOME + 0.8, WALK], [DOME + 0.8, base], ...round], (a, z, r, side) => {
+    return [DOME * Math.cos(e), WALK + 5 + DOME * 0.78 * Math.sin(e)];
+  }),
+];
+const domeTurn = (state: number) => ([-52, -52, -52, -52, -30, -76][state] * Math.PI) / 180;
+export const domePaint = (state: number): SpunPaint => {
+  const wide = [0.7, 2.4, 4.4, 4.4, 4.4, 4.4][state];
+  const turn = domeTurn(state);
+  const base = WALK + 5;
+  return (a, z, r, side) => {
     if (z < base) return z > base - 1.2 ? "4" : stone(side);
     const x = Math.sin(a) * r;
     const near = Math.cos(a) * r;
-    if (slit(x, near)) return state === 0 ? "4" : "1";
+    const open = x * Math.sin(turn) + near * Math.cos(turn) > -3 && Math.abs(x * Math.cos(turn) - near * Math.sin(turn)) < wide;
+    if (open) return state === 0 ? "4" : "1";
     // light from the upper left, in four plain steps
     const lit = side * (r / DOME) * 0.9 - (z - base) / DOME;
     return lit < -0.72 ? "7" : lit < -0.05 ? "6" : lit < 0.42 ? "9" : "5";
-  });
-  // the telescope looks out of the gap once it is open
-  const long = [0, 0, 20, 34, 34, 34][state];
-  if (long > 0) {
-    const e = ([0, 0, 50, 50, 62, 44][state] * Math.PI) / 180;
-    const dir = [Math.sin(turn) * Math.cos(e), Math.cos(turn) * Math.cos(e), Math.sin(e)];
-    for (let k = 6; k <= long; k += 0.3) {
-      const fat = k > long - 4 ? 3.4 : k > long * 0.55 ? 2.6 : 3;
-      for (let a = 0; a < 40; a += 1) {
-        const q = (a / 40) * 2 * Math.PI;
-        const u = Math.cos(q) * fat;
-        const v = Math.sin(q) * fat;
-        // a paler ring at the end and one half way, or it is only a stick
-        const ring = k > long - 4 || Math.abs(k - long * 0.55) < 0.8;
-        const ink = v > 0.9 ? (ring ? "7" : "9") : v > -1.2 ? (ring ? "6" : "8") : "4";
-        s.put(dir[0] * k + Math.cos(turn) * u, dir[1] * k - Math.sin(turn) * u, base + 2 + dir[2] * k + v, ink);
-      }
+  };
+};
+/** the telescope, once it looks out of the gap: how long, and which way.
+ *  Across, towards us, up */
+export const scopeOut = (state: number): { long: number; dir: [number, number, number]; turn: number } => {
+  const turn = domeTurn(state);
+  const e = ([0, 0, 50, 50, 62, 44][state] * Math.PI) / 180;
+  return { long: [0, 0, 20, 34, 34, 34][state], dir: [Math.sin(turn) * Math.cos(e), Math.cos(turn) * Math.cos(e), Math.sin(e)], turn };
+};
+
+/** 0 shut, 1 and 2 opening, 3 to 5 open and looking about */
+function observatory(state: number): { rows: string[]; foot: number } {
+  const s = new Sheet(64, 110, 84);
+  s.turn([[DRUM + 1.5, 0], [DRUM + 1.5, 2], [DRUM, 2], [DRUM, WALK]], wallPaint);
+  // the front, always round our side
+  for (let z = 0; z < 15; z += 1) {
+    for (let x = -12; x <= 12; x += 1) s.put(x + 0.5, Math.sqrt(Math.max(0, DRUM * DRUM - x * x)) + 0.8, z + 0.2, frontInk(x, z) ?? ".");
+  }
+  // the balcony, its rail, and the dome standing in the middle of it
+  s.turn([[0, WALK], [DRUM + 4, WALK], [DRUM + 4, WALK - 2.4]], walkPaint);
+  s.turn([[DRUM + 3.5, WALK], [DRUM + 3.5, RAIL]], (a, z, _r, side) => (z <= RAIL - 1 && Math.cos(a) < 0 ? "4" : railPaint(a, z, side)));
+  s.turn(domeProfile, domePaint(state));
+  const { long, dir, turn } = scopeOut(state);
+  const base = WALK + 5;
+  for (let k = 6; k <= long; k += 0.3) {
+    const fat = k > long - 4 ? 3.4 : k > long * 0.55 ? 2.6 : 3;
+    for (let a = 0; a < 40; a += 1) {
+      const q = (a / 40) * 2 * Math.PI;
+      const u = Math.cos(q) * fat;
+      const v = Math.sin(q) * fat;
+      // a paler ring at the end and one half way, or it is only a stick
+      const ring = k > long - 4 || Math.abs(k - long * 0.55) < 0.8;
+      const ink = v > 0.9 ? (ring ? "7" : "9") : v > -1.2 ? (ring ? "6" : "8") : "4";
+      s.put(dir[0] * k + Math.cos(turn) * u, dir[1] * k - Math.sin(turn) * u, base + 2 + dir[2] * k + v, ink);
     }
   }
   return trimmed(s.rows(), 84);
@@ -130,12 +143,19 @@ function observatory(state: number): { rows: string[]; foot: number } {
 const domes = [0, 1, 2, 3, 4, 5].map(observatory);
 export const DOME_FRAMES = domes.map((_, i) => `observatory_${i}`);
 /** `open` from 0 to 1; once it is, it looks at one thing and then another */
+export const domeState = (open: number, t: number): number =>
+  open < 0.1 ? 0 : open < 0.5 ? 1 : open < 0.95 ? 2 : [3, 4, 3, 5][Math.floor(t / 4) % 4];
 export function domeSeen(open: number, t: number): Seen {
-  const n = open < 0.1 ? 0 : open < 0.5 ? 1 : open < 0.95 ? 2 : [3, 4, 3, 5][Math.floor(t / 4) % 4];
+  const n = domeState(open, t);
   return { name: DOME_FRAMES[n], mirror: 0, foot: domes[n].foot };
 }
 /** at the rail, clear of the telescope */
 export const balcony = (yaw: number): Perch => skyward(yaw, 15, 23);
+/** the same in the street: on the walk itself, round to one side */
+export const onWalk = (yaw: number): Perch => {
+  const [side, near] = [14.5 * PX, 12 * PX];
+  return { x: side * Math.cos(yaw) + near * Math.sin(yaw), z: near * Math.cos(yaw) - side * Math.sin(yaw), up: WALK };
+};
 /** at its door, which is always round our side */
 export const doorstep = (yaw: number): Perch => ({ x: Math.sin(yaw) * (DRUM + 1) * PX, z: Math.cos(yaw) * (DRUM + 1) * PX, up: 0 });
 /** the stairs: out of sight for a moment on the way up, and on the way down */

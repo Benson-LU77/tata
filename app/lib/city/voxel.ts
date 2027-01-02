@@ -201,22 +201,32 @@ export function massing(lot: Lot): VoxBox[] {
   // roof furniture: tanks on legs, stair bulkheads, vent rows, antennas
   if (lot.floors >= 5 && arch !== 4) {
     const r = rand();
-    const topY = totalH;
+    // on the roof that is really under it: a wing is lower than its tower, and
+    // from down in the street you see the gap
+    const roofs = boxes.slice();
+    const on = (dx: number, dz: number) => {
+      const under = roofs.filter((b) => Math.abs(lot.x + dx - b.x) < b.w / 2 && Math.abs(lot.z + dz - b.z) < b.d / 2);
+      const main = roofs.reduce((a, b) => (a.h > b.h ? a : b));
+      const at = under.length > 0 ? { x: lot.x + dx, z: lot.z + dz } : { x: main.x, z: main.z };
+      return { ...at, y: Math.max(...(under.length > 0 ? under : [main]).map((b) => b.y + b.h)) };
+    };
     if (r < 0.28) {
       // water tank on stilts
-      boxes.push({ x: lot.x + full * 0.2, y: topY + 0.12, z: lot.z - full * 0.15, w: 0.38, h: 0.36, d: 0.38, part: "tank" });
-      boxes.push({ x: lot.x + full * 0.2, y: topY, z: lot.z - full * 0.15, w: 0.14, h: 0.12, d: 0.14 });
+      const { x, y, z } = on(full * 0.2, -full * 0.15);
+      boxes.push({ x, y: y + 0.12, z, w: 0.38, h: 0.36, d: 0.38, part: "tank" });
+      boxes.push({ x, y, z, w: 0.14, h: 0.12, d: 0.14 });
     } else if (r < 0.5) {
       // stair bulkhead — the little rooftop shed
-      boxes.push({ x: lot.x - full * 0.18, y: topY, z: lot.z + full * 0.12, w: 0.34, h: 0.34, d: 0.28 });
+      boxes.push({ ...on(-full * 0.18, full * 0.12), w: 0.34, h: 0.34, d: 0.28 });
     } else if (r < 0.68) {
       // antenna with a cross-arm
-      boxes.push({ x: lot.x - full * 0.22, y: topY, z: lot.z + full * 0.1, w: 0.05, h: 0.55, d: 0.05 });
-      boxes.push({ x: lot.x - full * 0.22, y: topY + 0.38, z: lot.z + full * 0.1, w: 0.22, h: 0.04, d: 0.04 });
+      const { x, y, z } = on(-full * 0.22, full * 0.1);
+      boxes.push({ x, y, z, w: 0.05, h: 0.55, d: 0.05 });
+      boxes.push({ x, y: y + 0.38, z, w: 0.22, h: 0.04, d: 0.04 });
     } else if (r < 0.82) {
       // vent row
       for (let v = 0; v < 3; v += 1) {
-        boxes.push({ x: lot.x - full * 0.2 + v * full * 0.2, y: topY, z: lot.z - full * 0.2, w: 0.1, h: 0.12 + (v % 2) * 0.05, d: 0.1 });
+        boxes.push({ ...on(-full * 0.2 + v * full * 0.2, -full * 0.2), w: 0.1, h: 0.12 + (v % 2) * 0.05, d: 0.1 });
       }
     }
   }

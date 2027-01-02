@@ -47,6 +47,8 @@ export type Outing = {
   bench?: Spot;
   /** once you are on the bicycle */
   ride?: Ride;
+  /** which horse you are on */
+  horse?: number;
 };
 export type OutingPose = Spot & { y: number; facing: number; moving: boolean; phase: number };
 
@@ -370,8 +372,9 @@ export function outingFrames(you: Record<string, string[]>): Record<string, stri
     hero_ride: ["..00000..", ".0884430.", ".0844430.", ".0222220.", "088444330", ".0616160.", ".0666660.", ".0559950."],
   };
   // on a bench, facing us: the lap goes, the shoes stay on the ground
-  const front = you.you_S_i;
-  out.hero_bench = [...front.slice(0, 16), front[18], ...front.slice(20)];
+  const sat = (rows: string[]) => [...rows.slice(0, 16), rows[18], ...rows.slice(20)];
+  out.hero_bench = sat(you.you_S_i);
+  out.hero_bench_N = sat(you.you_N_i); // and from behind
   for (const dir of ["S", "E", "N"]) {
     const rows = you[`you_${dir}_i`];
     out[`hero_sit_${dir}`] = rows.slice(0, 15);

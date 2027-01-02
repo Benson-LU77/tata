@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { City3D } from "./components/city3d";
+import { StreetKey } from "./components/street-key";
 import { OVERTURE_MS, RISE_SEEN_MS } from "./lib/city/overture";
 import { NotesPanel, prettyName } from "./components/notes";
 import { Hum } from "./lib/hum";
@@ -103,6 +104,9 @@ const CHIME_KEY = "yeyufm.chime";
 const MAILBOX = "hello@tata.page";
 const HOLD_KEY = "tata.holdknown";
 const WALK_KEY = "tata.walkknown";
+/** you have been told that a finger held down keeps you walking */
+const STRIDE_KEY = "tata.stridelearnt";
+const PLAY_KEY = "tata.playlearnt";
 /** going from one city to the other loads the page again. This is left for the
  *  page that arrives, so it opens in the dark the last one ended in */
 const THROUGH_KEY = "tata.through";
@@ -297,6 +301,27 @@ export default function Home() {
     setLearnWalk(false);
     try {
       window.localStorage.setItem(WALK_KEY, "1");
+    } catch {
+      // no storage: it may be said again next time
+    }
+  }, []);
+  /** nor, down in the street, that you go on for as long as it is held */
+  const [learnStride, setLearnStride] = useState(false);
+  const strideKnown = useCallback(() => {
+    setLearnStride(false);
+    try {
+      window.localStorage.setItem(STRIDE_KEY, "1");
+    } catch {
+      // no storage: it may be said again next time
+    }
+  }, []);
+  /** nor what the arrow is for, the first time it grows big */
+  const [learnPlay, setLearnPlay] = useState(false);
+  const [beside, setBeside] = useState(false);
+  const playKnown = useCallback(() => {
+    setLearnPlay(false);
+    try {
+      window.localStorage.setItem(PLAY_KEY, "1");
     } catch {
       // no storage: it may be said again next time
     }
@@ -2239,6 +2264,9 @@ export default function Home() {
   }, [mailAt, compassOpen]);
 
   // once there is a city to walk in, and nothing else is being said
+  /** down in the street, behind your own back, or over the map */
+  const [streetView, setStreetView] = useState(false);
+  const streetOpen = metrics.length > 0 && !writeOpen && !replayOn && !moveMode && !held;
   const walkWaits = catWaits || learnShown || held || compassOpen || isDemoCity || metrics.length === 0;
   useEffect(() => {
     if (walkWaits) return;
@@ -2255,6 +2283,36 @@ export default function Home() {
     }, learnWalk ? 9000 : 4000);
     return () => window.clearTimeout(timer);
   }, [walkWaits, learnWalk, walkKnown]);
+  const strideWaits = !streetView || !streetOpen || learnShown || compassOpen || encounterKey !== null || (learnWalk && !walkWaits);
+  useEffect(() => {
+    if (strideWaits) return;
+    const timer = window.setTimeout(() => {
+      if (learnStride) {
+        strideKnown();
+        return;
+      }
+      try {
+        if (window.localStorage.getItem(STRIDE_KEY) !== "1") setLearnStride(true);
+      } catch {
+        // it could never remember having said it
+      }
+    }, learnStride ? 9000 : 1600);
+    return () => window.clearTimeout(timer);
+  }, [strideWaits, learnStride, strideKnown]);
+
+  /** one thing at a time: how to walk comes first */
+  const playWaits = strideWaits || learnStride || !beside;
+  useEffect(() => {
+    if (playWaits || learnPlay) return;
+    const timer = window.setTimeout(() => {
+      try {
+        if (window.localStorage.getItem(PLAY_KEY) !== "1") setLearnPlay(true);
+      } catch {
+        // it could never remember having said it
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [playWaits, learnPlay]);
 
   const onHold = useCallback((id: string | null) => {
     if (id) {
@@ -2265,7 +2323,7 @@ export default function Home() {
   }, [hum, holdKnown]);
 
   const onGroundTap = useCallback(
-    (x: number, z: number): boolean => {
+    (x: number, z: number, walking = false): boolean => {
       // a notice — or the guide's tour — goes away at a touch of the
       // street, and that touch does nothing else
       if (!encounterKey && bubble) {
@@ -2300,7 +2358,7 @@ export default function Home() {
         setTouchPick(null);
         return true;
       };
-      if (!block) return street();
+      if (!block || walking) return street();
       const col = Math.floor((x - block.x) / CELL);
       const row = Math.floor((z - block.z) / CELL);
       const date = dateAtCell(block.month, col, row);
@@ -2635,6 +2693,11 @@ export default function Home() {
               hum().click();
               walkKnown();
             }}
+            onStride={() => {
+              hum().click();
+              walkKnown();
+              strideKnown();
+            }}
             onKey={(semitones) => {
               // not over a page or a talk
               if (!writeOpenRef.current && !encounterKey && !mirrorOpen) hum().key(semitones);
@@ -2649,8 +2712,10 @@ export default function Home() {
               if (writeOpenRef.current || encounterKey || bubble || moveMode) return false;
               setTouchPick(null);
               hum().click();
+              if (streetView) playKnown();
               return true;
             }}
+            onBeside={setBeside}
             onNestTap={() => {
               if (writeOpenRef.current || encounterKey || bubble || moveMode) return false;
               setTouchPick(null);
@@ -2671,6 +2736,11 @@ export default function Home() {
             onEncounterMeet={onEncounterMeet}
             look={game.look}
             emote={emote}
+            street={streetView}
+            onStreet={(now) => {
+              if (now === "aboard") moveSays(t("street.aboard"), 2600);
+              setStreetView(now === true);
+            }}
             onFail={() => setGl3d(false)}
           />
         ) : (
@@ -2710,6 +2780,22 @@ export default function Home() {
           <div className="move-banner move-learn" role="status">
             <span>{t("walk.learn")}</span>
             <button type="button" onClick={walkKnown} aria-label={t("common.close")}>
+              ×
+            </button>
+          </div>
+        )}
+        {learnStride && !strideWaits && (
+          <div className="move-banner move-learn" role="status">
+            <span>{t("stride.learn")}</span>
+            <button type="button" onClick={strideKnown} aria-label={t("common.close")}>
+              ×
+            </button>
+          </div>
+        )}
+        {learnPlay && !playWaits && (
+          <div className="move-banner move-learn move-learn--now" role="status">
+            <span>{t("play.learn")}</span>
+            <button type="button" onClick={playKnown} aria-label={t("common.close")}>
               ×
             </button>
           </div>
@@ -2952,6 +3038,17 @@ export default function Home() {
           </div>
         </div>
         <div className="topbar-actions">
+          {streetOpen && (
+            <StreetKey
+              down={streetView}
+              label={t(streetView ? "street.up" : "street.down")}
+              onPress={() => {
+                hum().click();
+                setTouchPick(null);
+                setStreetView(!streetView);
+              }}
+            />
+          )}
           <button
             type="button"
             onClick={() => {

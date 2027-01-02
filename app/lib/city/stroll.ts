@@ -109,6 +109,79 @@ export function strollSpot(
   return null;
 }
 
+/** anything you walk round, and how near its middle you come */
+export type Round = Spot & { r: number };
+
+/** whether the step from here to there can be taken, when it is a held finger
+ *  and not a way found beforehand that leads you. Somewhere you should not be
+ *  in the first place you may always leave */
+export function treads(
+  plan: CityPlan, things: Round[], /** the ground there is the city's */ land: (p: Spot) => boolean, yard: boolean,
+): (from: Spot, to: Spot) => boolean {
+  const lawn = yard ? lawnOf(plan) : null;
+  const mine = yard ? homeLawn(plan.blocks) : null;
+  const gates = [lawn, mine].filter((l) => l !== null);
+  const inGate = (p: Spot) => gates.some((l) => passes(l.outside, l.inside, p) < 0.55);
+  const where = (p: Spot) => (lawn?.has(p) ? lawn : mine?.has(p) ? mine : null);
+  const sides = [[0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]];
+  /** how far into something solid: the less the better, and none at all is 0 */
+  const deep = (p: Spot): number => {
+    let d = 0;
+    const on = where(p);
+    if (on && on === lawn) for (const [o, r] of lawn.round) d = Math.max(d, r - dist(o, p));
+    if (on && on === mine)
+      for (let room = 0.5; room > 0 && within(mine.home, p, 0.5 - room + 0.05); room -= 0.05) d = Math.max(d, room);
+    if (!on) {
+      for (const l of plan.lots) d = Math.max(d, l.half + 0.4 - Math.max(Math.abs(l.x - p.x), Math.abs(l.z - p.z)));
+      for (const o of things) d = Math.max(d, o.r - dist(o, p));
+    }
+    return d;
+  };
+  const dry = (p: Spot): boolean => {
+    if (inGate(p)) return true;
+    const on = where(p);
+    if (!on) return sides.every(([i, j]) => land({ x: p.x + i, z: p.z + j }));
+    const cape = on === lawn ? lawn.cape : mine!.land;
+    return sides.every(([i, j]) => onCape(cape, p.x + i, p.z + j));
+  };
+  return (from, to) => {
+    if (where(from) !== where(to) && !inGate(to)) return false;
+    if (!dry(to) && dry(from)) return false;
+    const d = deep(to);
+    return d <= 0 || d < deep(from);
+  };
+}
+
+/** one step of `far` the way you face, or along whatever stands there. Square
+ *  up against a wall there is nowhere to go, and you stop */
+export function stepOn(from: Spot, way: number, far: number, may: (from: Spot, to: Spot) => boolean): Spot | null {
+  const [x, z] = [Math.sin(way), Math.cos(way)];
+  const to = (dx: number, dz: number) => ({ x: from.x + dx * far, z: from.z + dz * far });
+  const ahead = to(x, z);
+  if (may(from, ahead)) return ahead;
+  // walls run along the streets
+  const walls = [[x, 0], [0, z]].sort((a, b) => Math.hypot(...(b as [number, number])) - Math.hypot(...(a as [number, number])));
+  for (const [dx, dz] of walls) if (Math.hypot(dx, dz) > 0.25 && may(from, to(dx, dz))) return to(dx, dz);
+  // and a tree is round
+  for (const off of [0.35, 0.7, 1.05, 1.3]) {
+    for (const s of [off, -off]) {
+      const k = Math.cos(off);
+      const p = to(Math.sin(way + s) * k, Math.cos(way + s) * k);
+      if (may(from, p)) return p;
+    }
+  }
+  // dead ahead of something, with a way past it close by: a step aside
+  for (const wide of [0.7, 1.2, 1.8, 2.4]) {
+    for (const s of [1, -1]) {
+      const [sx, sz] = [z * s, -x * s];
+      const past = (out: number, on: number) => ({ x: from.x + sx * out + x * on, z: from.z + sz * out + z * on });
+      const aside = past(far * 0.8, 0);
+      if (may(from, aside) && may(from, past(wide / 2, 0)) && may(from, past(wide, 0)) && may(from, past(wide, 0.6)) && may(from, past(wide, 1.2))) return aside;
+    }
+  }
+  return null;
+}
+
 /** a long way off, out of the picture: you were nearer all along. Nothing
  *  that shows ever jumps */
 export function nearer(from: Spot, path: Spot[], shows: (p: Spot) => boolean, keep = 36): { from: Spot; path: Spot[] } {

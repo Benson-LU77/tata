@@ -12,16 +12,16 @@ import {
   PIANO_SEAT, STOOL_AT, TOY_CAT, TOY_FOOT, isToy, keyAt, notesAt, slideAt, swingAt, swingName, swingSeat, tuneBeat,
 } from "../lib/city/sprites/toys";
 import { type Hop, HOP, SINK, grounded, hopAt, hopStep } from "../lib/city/hop";
-import { nearer, strollSpot, throughGate } from "../lib/city/stroll";
+import { nearer, stepOn, strollSpot, throughGate, treads, type Round as GoRound } from "../lib/city/stroll";
 import { buildAtlas } from "../lib/city/sprites/atlas";
-import { SPRITE_WORLD_H, TEXEL, spriteHeight } from "../lib/city/sprites/data";
+import { SPRITES, SPRITE_WORLD_H, TEXEL, spriteHeight } from "../lib/city/sprites/data";
 import {
   type Perch, BURSTS, BURST_SIZE, BURST_STEPS, TRAM_VIEWS, TRAM_WIRE,
   burstName, fireworkAt, tramAt, tramLine, tramRoof, tramSeen, turned,
 } from "../lib/city/sprites/landmarks";
 import {
   CAROUSEL_FRAMES, GANTRY_OFF, STEAM_FRAMES, type Seen,
-  carouselSeen, gantrySeen, horseBack, nearestHorse, porthole, riderSeen, rocketAt, rocketSeen, roofSeen,
+  carouselSeen, carouselStep, flightFrom, gantrySeen, horseBack, horseSeen, nearestHorse, porthole, riderSeen, rocketAt, rocketSeen, roofSeen, RIDE,
 } from "../lib/city/sprites/turning";
 import {
   type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, indoors, letDown, headHome, inked, outingFrames, overhead, setOff, setOut, wayTo, YARD_SECONDS,
@@ -34,7 +34,7 @@ import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/comp
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
 import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, RISE_SEEN_MS, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
 import {
-  BALLOON_DOWN, DOME_FRAMES, METEORS, STAIRS, doorstep, type Glide, balcony, balloonBetween, basket, benchSeat, cabin, domeSeen, glideAt, glideTo, meteorAt,
+  BALLOON_DOWN, DOME_FRAMES, METEORS, STAIRS, doorstep, type Glide, balcony, onWalk, balloonBetween, basket, benchSeat, cabin, domeSeen, domeState, glideAt, glideTo, meteorAt,
   skyward, wheelSeen,
 } from "../lib/city/sprites/aloft";
 import { covered } from "../lib/city/covered";
@@ -46,9 +46,14 @@ import { type Closeness, type Pet, petPhase, petStep, toysNear } from "../lib/ci
 import { capeOf, homeGround, isHome, plotOf, RAIL_STEP, yardAt } from "../lib/city/yard";
 import { beforeHouse, homeLawn, homeOf, inDoorway, within } from "../lib/city/home";
 import { type HouseState, chimney, drawHouse, smokeSeen } from "../lib/city/sprites/cottage";
-import { cinemaCat, cinemaFrame, cinemaSeat, drawCinema } from "../lib/city/sprites/cinema";
-import { type NestArt, NEST_SIZE, NEST_WAY, drawNest } from "../lib/city/sprites/nest";
-import { type View, SHEET, onSheet } from "../lib/city/sprites/round";
+import { CINEMA_CROWD, SCREEN, cinemaCat, cinemaFrame, cinemaSeat, drawCinema } from "../lib/city/sprites/cinema";
+import { type NestArt, NEST_CAT, NEST_SIZE, NEST_WAY, drawNest } from "../lib/city/sprites/nest";
+import { type View, CE, SHEET, onSheet } from "../lib/city/sprites/round";
+import {
+  type Strip, WIDE, cinemaSolid, gantrySolid, houseSolid, nestSolid, observatorySolid, painted, rideHorses, rideSolid, rocketSolid, shaped, tramSolid, TRAM_TOP,
+} from "../lib/city/sprites/solid";
+import { type Play, arrowAt, hollowOf, looks, looksUp, nearestPlay, samePlay, staysDown } from "../lib/city/reach";
+import { THICK, railed, sawn } from "../lib/city/sprites/thick";
 import { screenSpot, screenView, screenWay } from "../lib/city/pictures";
 import { moonPhase } from "../lib/city/moon";
 import { composePet, type PetWear } from "../lib/city/sprites/pet";
@@ -56,6 +61,9 @@ import { PET_KEY } from "../lib/game/cat";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z, clockAt, creaturesFor, poseAt, roadFrom, walkFrame } from "../lib/city/residents";
 import type { Creature, CreatureExtras } from "../lib/city/residents";
 import { CELL } from "../lib/city/plan";
+import {
+  BACK, STEER_FULL, STRIDE_MS, around, clampBack, clampTilt, inSight, landsDown, lensAt, mapHeading, roomBehind, skyRound, steer, streetHeading, streetTilt, strideSpeed, tipped, twoFingers,
+} from "../lib/city/street";
 import { type Cam, type Replay, arrived, frameOn, glide, stands } from "../lib/city/replay";
 import { rng } from "../lib/city/layout";
 
@@ -134,6 +142,7 @@ uniform float uMode;  // 0 the city, 1 the sky behind it
 uniform vec4 uLens;   // picture to screen: scale, then offset
 uniform vec2 uGrid;   // keeps the dither nailed to the ground as it slides
 uniform vec3 uSky;    // owned sky: x sister planet, y periodic comet, z aurora
+uniform vec3 uTurn;   // down in the street it goes round: screens right, screens up, and how many make it whole
 
 float bayer(vec2 p) {
   int x = int(mod(p.x, 4.0));
@@ -192,6 +201,7 @@ vec2 skySlot(int i) {
 
 void main() {
   vec2 suv = vUv * uLens.xy + uLens.zw; // where on the SCREEN this pixel lands
+  vec2 scr = suv;
   vec4 src = uMode > 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : texture2D(uScene, vUv);
   vec3 c = src.rgb;
   // alpha-tag channel: hand-drawn pixels carry their palette index in
@@ -229,6 +239,14 @@ void main() {
     if (uMode < 0.5) { gl_FragColor = vec4(0.0); return; }
     // deep space — composed in virtual-pixel space so it stays chunky
     vec2 vp = floor(vUv * uRes);
+    float meets = 1.0; // thins out where the sky meets itself, behind you
+    if (uTurn.z > 0.5) {
+      vp += floor(uTurn.xy * uRes);
+      float wide = uTurn.z * uRes.x;
+      vp.x = mod(vp.x + (wide - uRes.x) * 0.5, wide) - (wide - uRes.x) * 0.5;
+      suv = (vp + 0.5) / uRes;
+      meets = smoothstep(0.0, 0.5, (uTurn.z * 0.5 - abs(suv.x - 0.5)));
+    }
     vec2 skyRes = uRes * (uSkyH / uRes.y);
     lum = 0.008;
 
@@ -309,7 +327,7 @@ void main() {
     // are too deep to glow. The brighter stars still come through
     if (uSky.z > 0.5) {
       float ax = vp.x / uRes.y;
-      float glow = max(curtain(ax, suv.y, 0.0), curtain(ax, suv.y, 1.0) * 0.7);
+      float glow = max(curtain(ax, suv.y, 0.0), curtain(ax, suv.y, 1.0) * 0.7) * meets;
       float tone = floor(glow * 11.0 + bayer(vp) * 0.9 + 0.2);
       if (tone > 0.5 && lum < 0.36) ink = min(tone, 7.0);
     }
@@ -412,7 +430,7 @@ void main() {
   if (uFog > 0.0) {
     // sea fog lies over sky and water alike: the very stones the city's fog
     // is made of, or the bank ends in a hard line where the sea does
-    float lf = 5.0 * fogBand(suv.y) * 0.85 + fogBand(suv.y) * bayer(floor(vUv * uRes) + uGrid);
+    float lf = 5.0 * fogBand(scr.y) * 0.85 + fogBand(scr.y) * bayer(floor(vUv * uRes) + uGrid);
     int fi2 = int(clamp(floor(lf + 0.5), 0.0, 9.0));
     vec3 fs2 = uStone[0];
     for (int i = 0; i < 10; i++) { if (i == fi2) fs2 = uStone[i]; }
@@ -450,6 +468,25 @@ void main() {
 }
 `;
 
+/**
+ * Down in the street things get between the lens and you. Whatever does is
+ * drawn thinner and thinner, a dot at a time. `uYou`: where you are on the
+ * screen, how far off, and how much of this there is (none, on the map).
+ */
+const SEE_PAST = `
+uniform vec4 uYou;
+uniform vec2 uGlass; // the picture, in drawn pixels
+float woven(vec2 p) {
+  vec2 q = mod(floor(p), 4.0);
+  vec2 a = mod(q, 2.0);
+  vec2 b = floor(q / 2.0);
+  // the same weave as everywhere else, worked out instead of looked up
+  float lo = a.x == a.y ? a.x * 1.0 : (a.x > a.y ? 2.0 : 3.0);
+  float hi = b.x == b.y ? b.x * 1.0 : (b.x > b.y ? 2.0 : 3.0);
+  return (lo * 4.0 + hi + 0.5) / 16.0;
+}
+`;
+
 const BUILDING_VERT = `
 attribute vec3 aTint;   // instance tone multiplier (or amber flag in .r>1)
 attribute vec3 aInfo;   // x: lit 0..1, y: rand, z: which part of a building
@@ -480,7 +517,7 @@ void main() {
  */
 const BUILDING_FRAG = `
 precision highp float;
-varying vec3 vNormal;
+${SEE_PAST}varying vec3 vNormal;
 varying vec3 vWorld;
 varying vec3 vLocal;
 varying vec3 vSize;
@@ -508,6 +545,15 @@ float lamp(vec2 cell, float chance) {
 }
 
 void main() {
+  if (uYou.w > 0.0) {
+    float off = 1.0 / gl_FragCoord.w;
+    vec2 to = (gl_FragCoord.xy / uGlass * 2.0 - 1.0 - uYou.xy) * vec2(uGlass.x / uGlass.y, 1.0);
+    float hole = 1.0 - smoothstep(0.2, 0.34, length(to * vec2(1.25, 0.8)));
+    hole = off < uYou.z - 0.7 ? hole : 0.0;
+    // the tram's wire, when the lens goes right by it
+    if (min(vSize.y, vSize.z) < 0.13 && vWorld.y > 1.8) hole = max(hole, 1.0 - smoothstep(3.2, 5.6, off));
+    if (woven(gl_FragCoord.xy) < hole * uYou.w) discard;
+  }
   vec3 n = abs(vNormal);
   bool top = n.y > 0.5;
   bool side = !top && n.x > n.z;
@@ -950,6 +996,11 @@ const PART_CODE = { wall: 0, street: 1, trim: 2, tank: 3, lantern: 4, panel: 5, 
 
 type RoundId = "house" | "cinema" | "nest";
 type Round = { mesh: THREE.InstancedMesh; tex: THREE.DataTexture; drawn: string; view: View };
+/** what is put up in the round when you are down in the street: on the map each
+ *  of these is a drawing, and a drawing of a roof is no good from below */
+type SolidId = RoundId | "tram" | "carousel" | "rocket" | "gantry" | "observatory";
+/** `built` and `drawn`: the shape it has now, and the paint */
+type Solid = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; built: string; drawn: string };
 
 type Handles = {
   renderer: THREE.WebGLRenderer;
@@ -958,6 +1009,12 @@ type Handles = {
   rt: THREE.WebGLRenderTarget;
   /** what the scene is drawn through: the view plus a margin, on the pixel grid */
   eye: THREE.OrthographicCamera;
+  /** and through, on the way down to the street; `walk` is the same lens cut to
+   *  the screen, which is the one a finger goes by */
+  streetEye: THREE.PerspectiveCamera;
+  walk: THREE.PerspectiveCamera;
+  /** which one the picture was last taken with */
+  down: boolean;
   cityRt: THREE.WebGLRenderTarget;
   skyRt: THREE.WebGLRenderTarget;
   lensScene: THREE.Scene;
@@ -994,6 +1051,10 @@ type Handles = {
     /** worked out in the round, on a sheet of its own; `way`: where its front is */
     round?: RoundId;
     way?: number;
+    /** what stands there instead once you are in the street. `flat`: a second
+     *  drawing of something that is whole by then */
+    solid?: SolidId;
+    flat?: boolean;
   }[];
   spriteMesh: THREE.InstancedMesh | null;
   spriteMat: THREE.ShaderMaterial | null;
@@ -1003,11 +1064,59 @@ type Handles = {
   /** what stays put while the city turns, each on a sheet of its own, and what
    *  is drawn on that by now */
   rounds: Record<RoundId, Round> | null;
+  solids: Partial<Record<SolidId, Solid>>;
+  /** street furniture with a back to it, by the drawing it was sawn out of */
+  thick: Record<string, THREE.InstancedMesh>;
   ground: THREE.Mesh | null;
   groundMat: THREE.ShaderMaterial | null;
   creatures: Creature[];
   weatherMesh: THREE.InstancedMesh | null;
   beam: THREE.Mesh | null;
+};
+
+/** what the picture on the glass was taken with */
+const glassOf = (h: Handles): THREE.Camera => (h.down ? h.walk : h.camera);
+/** screen heights to a world unit, at that place in the picture */
+const sizeAt = (h: Handles, x: number, y: number, z: number) =>
+  h.down
+    ? h.walk.projectionMatrix.elements[5] / 2 / Math.max(0.1, -new THREE.Vector3(x, y, z).applyMatrix4(h.walk.matrixWorldInverse).z)
+    : 1 / (h.camera.top - h.camera.bottom);
+
+/** something in the round, its shape and its paint */
+const solidShape = (strips: Strip[]): THREE.BufferGeometry => {
+  const { position, uv, index } = shaped(strips);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(position, 3));
+  g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  g.setIndex(index);
+  return g;
+};
+const solidPaint = (strips: Strip[]): THREE.DataTexture => {
+  const { data, tall } = painted(strips);
+  const tex = new THREE.DataTexture(data, WIDE, tall, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.needsUpdate = true;
+  return tex;
+};
+const solidInk = (h: Handles, tex: THREE.Texture, sheer = 0) =>
+  new THREE.ShaderMaterial({
+    uniforms: { uTex: { value: tex }, uSheer: { value: sheer }, uYou: h.buildingMat!.uniforms.uYou, uGlass: h.buildingMat!.uniforms.uGlass },
+    vertexShader: SOLID_VERT,
+    fragmentShader: SOLID_FRAG,
+    blending: THREE.NoBlending,
+  });
+/** several of the same */
+const solidMesh = (h: Handles, strips: Strip[], many: number, sheer = 0) => {
+  const mesh = new THREE.InstancedMesh(solidShape(strips), solidInk(h, solidPaint(strips), sheer), many);
+  mesh.frustumCulled = false;
+  return mesh;
+};
+const scrap = (h: Handles, mesh: THREE.Mesh) => {
+  h.scene.remove(mesh);
+  mesh.geometry.dispose();
+  const ink = mesh.material as THREE.ShaderMaterial;
+  (ink.uniforms.uTex.value as THREE.Texture).dispose();
+  ink.dispose();
+  if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
 };
 
 const WEATHER_N = 480;
@@ -1018,6 +1127,8 @@ const FOUNTAIN_FRAMES = ["fountain_a", "fountain_b", "fountain_c"];
  *  may slip meanwhile (CSS pixels) */
 const HOLD_MS = 450;
 const HOLD_SLIP = 10;
+/** how far the street turns under a finger, in radians a CSS pixel */
+const LOOK = 0.0048;
 
 /** rain and snow: one flat stone ink each, so a drop is a clean line and a
  *  flake a clean dot instead of a shaded crumb */
@@ -1058,20 +1169,34 @@ uniform float uPxY;      // virtual pixels per world unit (vertical)
 uniform float uAtlas;
 uniform vec3 uCamOff;    // small shift toward the camera for depth
 uniform float uSnap;     // 1 when the camera is at rest on a detent
+${SEE_PAST}varying float vThin;
 void main() {
   vAmber = mod(aParam.z, 2.0);
   vec4 anchor = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
   anchor.xyz += uCamOff;
   vec4 clip = projectionMatrix * viewMatrix * anchor;
   vec2 pix = (clip.xy / clip.w * 0.5 + 0.5) * uRes;
-  float kf = aParam.x * uPxY / max(aRect.w, 1.0);
+  // a real lens: smaller the further off, and never quite a whole step
+  bool lens = projectionMatrix[3][3] < 0.5;
+  float kf = aParam.x * (lens ? uRes.y * 0.5 * projectionMatrix[1][1] / max(clip.w, 0.01) : uPxY) / max(aRect.w, 1.0);
   // the grain gets finer with distance (grain.ts), so this is nearly always
   // one or more; where it can go no finer, sprites shrink by clean halves
   // and thirds, or a tree would stand taller than the towers
   float k = kf < ${HALVE_BELOW.toFixed(2)} ? 1.0 / floor(1.0 / max(kf, 0.05) + 0.5)
     : max(1.0, uSnap > 0.5 ? floor(kf + 0.5) : kf); // same floor both ways: no pop as a zoom starts
+  if (lens) k = kf;
   vec2 corner = vec2(position.x + 0.5, position.y);
   vec2 sz = aRect.zw * k;
+  vThin = 0.0;
+  if (uYou.w > 0.0 && aParam.z < 1.5) {
+    // in front of you, and over you on the screen; or right up against the glass
+    vec2 you = (uYou.xy * 0.5 + 0.5) * uRes;
+    float wide = uRes.y * 0.07;
+    float over = 1.0 - smoothstep(0.0, wide * 0.6, abs(pix.x - you.x) - sz.x * 0.42 - wide);
+    over *= step(you.y - uRes.y * 0.11, pix.y + sz.y);
+    float front = smoothstep(0.5, 1.1, uYou.z - clip.w);
+    vThin = max(over * front, 1.0 - smoothstep(1.6, 2.6, clip.w)) * uYou.w;
+  }
   vec2 p = pix + vec2((corner.x - 0.5) * sz.x, corner.y * sz.y);
   if (uSnap > 0.5) p = floor(p + 0.5);
   vec2 ndc = p / uRes * 2.0 - 1.0;
@@ -1086,13 +1211,48 @@ const SPRITE_FRAG = `
 precision highp float; // half floats cannot address an atlas this size
 varying vec2 vUv2;
 varying float vAmber;
-uniform sampler2D uTex;
+varying float vThin;
+${SEE_PAST}uniform sampler2D uTex;
 void main() {
+  if (vThin > 0.0 && woven(gl_FragCoord.xy) < vThin) discard;
   float a = texture2D(uTex, vUv2).a;
   if (a > 0.94) discard; // transparent
   float i = floor(a * 32.0);
   if (vAmber > 0.5) i += 10.0; // the amber you: same drawing, second ramp
   gl_FragColor = vec4(0.0, 0.0, 0.0, (i + 0.5) / 32.0);
+}
+`;
+
+/** a big thing in the round: the same paint as a sprite's, on its own sides */
+const SOLID_VERT = `
+varying vec2 vAt;
+void main() {
+  vAt = uv;
+#ifdef USE_INSTANCING
+  gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+#else
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+#endif
+}
+`;
+const SOLID_FRAG = `
+precision highp float;
+varying vec2 vAt;
+uniform sampler2D uTex;
+uniform float uSheer; // 1: all of it is thin while it is nearer than you are
+${SEE_PAST}void main() {
+  if (uYou.w > 0.0) {
+    float off = 1.0 / gl_FragCoord.w;
+    vec2 to = (gl_FragCoord.xy / uGlass * 2.0 - 1.0 - uYou.xy) * vec2(uGlass.x / uGlass.y, 1.0);
+    float hole = 1.0 - smoothstep(0.2, 0.34, length(to * vec2(1.25, 0.8)));
+    hole = off < uYou.z - 0.7 ? hole : 0.0;
+    hole = max(hole, 1.0 - smoothstep(1.2, 2.2, off)); // right up against the glass
+    hole = max(hole, uSheer * smoothstep(0.5, 1.5, uYou.z - off) * 0.86);
+    if (woven(gl_FragCoord.xy) < hole * uYou.w) discard;
+  }
+  float a = texture2D(uTex, vAt).r;
+  if (a > 0.94) discard;
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (floor(a * 32.0) + 0.5) / 32.0);
 }
 `;
 
@@ -1138,6 +1298,13 @@ const benchesOf = (standing: Handles["trees"], ornaments: { id: string; x: numbe
   ...ornaments.filter((o) => o.id === "bench").map((o) => ({ ...o, name: "orn_bench" })),
 ];
 
+/** empty rows at the foot of a drawing */
+const bareRows = (name: string): number => {
+  const rows = SPRITES[name] ?? [];
+  let n = 0;
+  while (n < rows.length && !/[^.]/.test(rows[rows.length - 1 - n])) n += 1;
+  return n;
+};
 /** wherever you can sit down or play that there may be several of, or that
  *  comes from the depot */
 const seatsOf = (standing: Handles["trees"], ornaments: Ornament[]): { id: OutingId; name: string; x: number; z: number }[] => [
@@ -1194,6 +1361,10 @@ export function City3D({
   look,
   emote,
   replay = null,
+  street = false,
+  onStreet,
+  onStride,
+  onBeside,
   onFail,
 }: {
   plan: CityPlan;
@@ -1231,7 +1402,8 @@ export function City3D({
   onCreatureTap: (hit: { key: string; kind: string; seed: number; x: number; y: number }, later?: boolean) => void;
   /** tapped the island itself — world coords, for the calendar inverse */
   /** true: nothing to open there, so it is somewhere to go */
-  onGroundTap?: (x: number, z: number) => boolean;
+  /** `walking`: down in the street, where the ground is only for walking on */
+  onGroundTap?: (x: number, z: number, walking?: boolean) => boolean;
   /** and you did set off */
   onStroll?: () => void;
   /** a key of the piano goes down: so many semitones above its lowest */
@@ -1276,6 +1448,15 @@ export function City3D({
   /** the city is growing again from its first page: how far it has got. The
    *  plan then ends with the month being built */
   replay?: Replay | null;
+  /** down in the street, behind your own back, instead of over the map */
+  street?: boolean;
+  /** two fingers took it down or up again, or it had to come up. "aboard": it
+   *  cannot go down now, you are on something that has to land first */
+  onStreet?: (now: boolean | "aboard") => void;
+  /** you held a finger down in the street, and set off */
+  onStride?: () => void;
+  /** down in the street: you are beside something to do, or no longer */
+  onBeside?: (beside: boolean) => void;
   onFail: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1296,7 +1477,7 @@ export function City3D({
   onDrawnRef.current = onDrawn;
   const rafRef = useRef<number | null>(null);
   const lastDrawRef = useRef(0);
-  const dragRef = useRef<{ x: number; y: number; yaw: number; moved: boolean; pan: boolean; px: number; pz: number } | null>(null);
+  const dragRef = useRef<{ x: number; y: number; yaw: number; moved: boolean; pan: boolean; px: number; pz: number; tilt: number; tip: boolean; t: number } | null>(null);
   /* a second finger ever touched down — the fingers that lift afterwards
      are ending a rotate/zoom, and none of them may land as a tap */
   const gestureRef = useRef(false);
@@ -1310,6 +1491,13 @@ export function City3D({
     pz: number;
     ang: number;
     yaw: number;
+    /** where the two came down, and what they turned out to mean */
+    from: [{ x: number; y: number }, { x: number; y: number }];
+    kind: "tilt" | "map" | null;
+    back: number;
+    /** which one moved last, and how often without the other */
+    last: number;
+    alone: number;
   } | null>(null);
   /** per-file eased floor count — new buildings rise, edits grow smoothly */
   const growRef = useRef(new Map<string, number>());
@@ -1350,6 +1538,7 @@ export function City3D({
   const flightRef = useRef<number | null>(null);
   /** the balloon comes down for you, and the dome opens for you: 0 to 1 */
   const balloonRef = useRef<Glide>({ from: 0, since: 0, to: 0, dur: BALLOON_DOWN });
+  const domeOpen = (t: number) => Math.max(glideAt(domeRef.current, t), t % 150 > 126 ? Math.min(1, (t % 150) - 126, 150 - (t % 150)) : 0);
   const domeRef = useRef<Glide>({ from: 0, since: 0, to: 0, dur: 2.4 });
   /** somebody you waved to from up there: you go over once you are down */
   const calledRef = useRef<{ key: string; kind: string; seed: number; x: number; y: number } | null>(null);
@@ -1395,6 +1584,61 @@ export function City3D({
     loopRef.current?.();
   }, [plan, focus, matches, weather, levelCap, writeMode, emote, replay]);
   const loopRef = useRef<(() => void) | null>(null);
+  /** the way down to the street and up again */
+  const streetRef = useRef({
+    want: false,
+    /** how far down: 0 the map, 1 behind you */
+    p: 0,
+    /** on its way by itself */
+    tween: null as { t0: number; from: number; to: number; dur: number } | null,
+    /** or in the hand of two fingers */
+    hand: null as { from: number; y: number; at: number; t: number; speed: number } | null,
+    /** the map's own turn, the street's, and where the sky is the map's */
+    map: Math.PI / 4,
+    way: Math.PI / 4,
+    sky: Math.PI / 4,
+    /** the side the big round things showed the map when you came down */
+    front: Math.PI / 4,
+    tilt: streetTilt,
+    back: BACK,
+    room: BACK,
+    /** it swings in behind you as you walk, until you look about for yourself */
+    follow: false,
+    /** let go of while still turning: radians a second */
+    spin: 0,
+    /** it has been all the way down: the map comes back over you */
+    been: false,
+    /** asked for while the opening had the picture */
+    later: false,
+    /** what it is easing round to, until you look about for yourself */
+    look: null as { yaw: number | null; tilt: number | null } | null,
+    /** how far from you it looks: on something big, at the whole of it */
+    lead: { x: 0, y: 0, z: 0 },
+    /** and how much of it there is before you, which is not to be seen through */
+    hollow: 0,
+    /** for how long it has been turned away from where you are riding */
+    aside: 0,
+  });
+  /** the one thing with an arrow over it, in the street */
+  const arrowRef = useRef<{ at: Play; near: boolean; since: number; on: { x: number; y: number; z: number } } | null>(null);
+  /** where you sit, when you are part of something */
+  const seatRef = useRef<{ x: number; y: number; z: number } | null>(null);
+  const onBesideRef = useRef(onBeside);
+  onBesideRef.current = onBeside;
+  /** which way a thing stands, `p` of the way down: on the map it faces you */
+  const standsAt = (id: OutingId, p = streetRef.current.p): number => {
+    const st = streetRef.current;
+    if (p === 0) return settledYawRef.current;
+    if (id === "tram" || id === "house") return 0;
+    if (id === "cinema") return hRef.current?.animSpots.find((s) => s.id === "cinema")?.way ?? 0;
+    if (id === "balloon" || id === "stroll" || overhead(id)) return yawRef.current;
+    const own = id === "carousel" || id === "observatory" || id === "rocket";
+    return st.map + around((own ? st.front : Math.round(st.front / Math.PI) * Math.PI) - st.map) * p;
+  };
+  const onStreetRef = useRef(onStreet);
+  onStreetRef.current = onStreet;
+  /** where you were last drawn */
+  const youRef = useRef({ x: 0, y: 0, z: 0, facing: 0, moving: false });
 
   /* ---------- frame ---------- */
 
@@ -1404,9 +1648,10 @@ export function City3D({
     const canvas = canvasRef.current;
     if (!h || !canvas) return null;
     const onScreen = (v: THREE.Vector3) => {
-      v.project(h.camera);
+      const { x: gx, z: gz } = v;
+      v.project(glassOf(h));
       if (v.z > 1) return null;
-      return { x: (v.x * 0.5 + 0.5) * canvas.clientWidth, y: (-v.y * 0.5 + 0.5) * canvas.clientHeight };
+      return { gx, gz, x: (v.x * 0.5 + 0.5) * canvas.clientWidth, y: (-v.y * 0.5 + 0.5) * canvas.clientHeight };
     };
     if (key === PET_KEY) {
       const at = petHeadRef.current;
@@ -1414,6 +1659,7 @@ export function City3D({
     }
     const c = h.creatures.find((cc) => cc.key === key);
     if (!c) return null;
+    if (h.down && c.kind === "you") return onScreen(new THREE.Vector3(youRef.current.x, youRef.current.y + SPRITE_WORLD_H.you + 0.15, youRef.current.z));
     // where they are drawn, not where the bare schedule has them: whoever has
     // talked to you or run from the dog is on a clock of their own
     const p = poseAt(c, stateRef.current.plan, now / 1000 + (shiftRef.current.get(key) ?? 0));
@@ -1599,7 +1845,7 @@ export function City3D({
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     const caster = new THREE.Raycaster();
-    caster.setFromCamera(ndc, h.camera);
+    caster.setFromCamera(ndc, glassOf(h));
     const hit = caster.intersectObject(h.ground, false)[0];
     return hit ? { x: hit.point.x, z: hit.point.z } : null;
   }, []);
@@ -1782,7 +2028,9 @@ export function City3D({
           : o.id !== "aurora" && o.id !== "stroll" && !h.animSpots.some((s) => s.id === o.id);
         if (o.phase !== "home" && gone) o = headHome(o, pl, things, you1.block, t);
         const landed = balloonRef.current.to === 1 && glideAt(balloonRef.current, t) === 1;
-        const next = goOn(o, pl, things, you1.block, t, Math.max(0, Math.min(0.1, t - offsetPrevTRef.current)), landed);
+        const since = Math.max(0, Math.min(0.1, t - offsetPrevTRef.current));
+        const was = o.phase;
+        const next = strideRef.current ? strideOn(o, strideRef.current, t, since) : goOn(o, pl, things, you1.block, t, since, landed);
         outPose = next.pose;
         leaving = next.pose;
         offsetRef.current.delete(you1.key);
@@ -1791,13 +2039,22 @@ export function City3D({
           you1.stand = undefined;
           shifts.set(you1.key, clockAt(you1, pl, t, next.outing.at));
         } else {
+          // behind you there is a lens, and it does not go back to your round
+          if (streetRef.current.want && next.outing.phase === "home") next.outing = stepOffRef.current(next.outing);
           outingRef.current = next.outing;
+          if (next.outing.phase === "there" && was !== "there") {
+            if (next.outing.id === "carousel") {
+              const by = streetRef.current.p > 0 && h.animSpots.find((s) => s.id === "carousel");
+              next.outing.horse = nearestHorse(t, by ? Math.atan2(next.outing.at.x - by.x, next.outing.at.z - by.z) - standsAt("carousel") : 0);
+            }
+            if (streetRef.current.want) lookOnRef.current(next.outing);
+          }
           // the camera may have gone round to the other side since you got on
-          if (next.outing.id === "tram" && next.outing.phase === "there") next.outing.side = Math.cos(settledYawRef.current) > -0.1 ? 1 : -1;
+          if (next.outing.id === "tram" && next.outing.phase === "there" && streetRef.current.p === 0) next.outing.side = Math.cos(settledYawRef.current) > -0.1 ? 1 : -1;
           if (next.outing.id === "slide" && next.outing.phase === "there" && next.outing.bench) {
             // it lets you off at the other end
             const on = slideAt(t - next.outing.since - HOP);
-            const foot = on.last && on.pose === "land" && turned({ x: on.across * TEXEL, z: 0.3 }, settledYawRef.current);
+            const foot = on.last && on.pose === "land" && turned({ x: on.across * TEXEL, z: 0.3 }, standsAt("slide"));
             if (foot) next.outing.at = { x: next.outing.bench.x + foot.x, z: next.outing.bench.z + foot.z };
           }
           if (next.outing.id === "rocket" && next.outing.phase === "there") flightRef.current = next.outing.since;
@@ -1861,6 +2118,7 @@ export function City3D({
       nextRef.current = null;
       startOutingRef.current(id, bench);
     }
+    seatRef.current = null;
     const poses = h.creatures.map((c) => (leaving && c === you1 ? leaving : poseAt(c, pl, t + (shifts.get(c.key) ?? 0))));
     // the opening: you are on the newest month's front street — the camera
     // looks from the south-east, so there is only sea before you and no tower
@@ -2227,6 +2485,7 @@ export function City3D({
         },
       });
     }
+    if (youAt >= 0) youRef.current = poses[youAt];
     petPrevTRef.current = t;
     houseRef.current = indoors(outingRef.current, t) && !encRef.current ? "home" : house && youAt >= 0 && inDoorway(house, poses[youAt]) ? "open" : "shut";
 
@@ -2256,6 +2515,10 @@ export function City3D({
     };
     // drawings keep to whole pixels, so beside the city they are a little too
     // big or too small: by this much
+    const down = streetRef.current.p;
+    /** up a drawing and up the thing itself are not the same from the map, which
+     *  sees it from above; in the street they are */
+    const rise = 1 / CE + (1 - 1 / CE) * down;
     const su = h.spriteMat?.uniforms;
     const trueSize = su ? su.uPxY.value * TEXEL : 1;
     const drawn = spriteScale(trueSize, !su || su.uSnap.value > 0.5) / trueSize;
@@ -2263,6 +2526,19 @@ export function City3D({
      *  just this side of it (or just behind) */
     const perchAt = (thing: Handles["animSpots"][number], on: Perch, side: 1 | -1, above = 0) => {
       const d0 = thing.drift?.(t);
+      if (down > 0) {
+        // it has a real height down there, and a real place
+        // and it is drawn a little nearer than it is, which is taken back
+        const p = turned({ x: on.x, z: on.z }, thing.round ? thing.way ?? 0 : 0);
+        const out = (on.out ?? 0) - 0.3;
+        p.x += Math.sin(yawRef.current) * out;
+        p.z += Math.cos(yawRef.current) * out;
+        return {
+          x: thing.x + (d0?.x ?? 0) + p.x,
+          y: thing.y + (d0?.y ?? 0) + ((on.up + above) * TEXEL * (thing.round === "house" ? 1 / CE : rise)),
+          z: thing.z + (d0?.z ?? 0) + p.z,
+        };
+      }
       const s2 = Math.sin(ELEVATION);
       const c2 = Math.cos(ELEVATION);
       // the drawing was picked for the angle the camera last rested at, but it
@@ -2294,6 +2570,7 @@ export function City3D({
     /** drawn in front of your house or the cat's, when that is where they are */
     const bed = nest && heldRef.current?.id !== "nest" ? { x: nest.x, z: nest.z, way: NEST_WAY, ...NEST_SIZE[ornArt(nest) as NestArt] } : null;
     const clear = <T extends { x: number; y: number; z: number }>(p: T): T => {
+      if (streetRef.current.p > 0) return p; // a real lens has nothing to put right
       const k = Math.max(
         house ? beforeHouse(house, p, yawRef.current, ELEVATION) : 0,
         bed ? beforeHouse(bed, p, yawRef.current, ELEVATION) : 0,
@@ -2302,6 +2579,12 @@ export function City3D({
     };
     /** on the side of the film where the chairs are, not behind it */
     const inFront = (thing: Handles["animSpots"][number]) => Math.cos(yawRef.current - (thing.way ?? 0)) > -0.1;
+    /** somebody facing that way, as the lens has them */
+    const turnedTo = (facing: number): { dir: "S" | "E" | "N"; mirror: 0 | 1 } => {
+      const by = facing - yawRef.current;
+      const [x, z] = [Math.sin(by), Math.cos(by)];
+      return Math.abs(x) >= Math.abs(z) - 1e-6 ? { dir: "E", mirror: x < 0 ? 1 : 0 } : { dir: z > 0 ? "S" : "N", mirror: 0 };
+    };
     /** which way across the screen */
     const leftward = (from: Ground, to: Ground) =>
       (to.x - from.x) * Math.cos(camYaw) - (to.z - from.z) * Math.sin(camYaw) < 0 ? 1 : 0;
@@ -2329,11 +2612,118 @@ export function City3D({
       q.setXYZ(0, high * TEXEL, 0, front);
       r.needsUpdate = q.needsUpdate = true;
     };
+    /** furniture: along the streets, whichever way you look at it. On the way
+     *  down it turns there from where it faced the map */
+    const faced = streetRef.current.map;
+    const along = (to: number) => faced + around(to - faced) * down;
+    const half = Math.round(streetRef.current.front / Math.PI) * Math.PI;
+    const shop: Record<string, { x: number; y: number; z: number; way: number }[]> = {};
+    const furnish = (name: string, x: number, y: number, z: number, way = half): boolean => {
+      if (down === 0 || !(THICK[name] || name.startsWith("rail_"))) return false;
+      (shop[name] ??= []).push({ x, y, z, way: name.startsWith("rail_") ? way : along(way) });
+      return true;
+    };
+    /** the same, put up in the round. `tall`: how high a unit of it is; `px`: it
+     *  is measured in drawn pixels; `shape` and `what`: when to build it anew,
+     *  and when to paint it */
+    const erect = (id: SolidId, at: Ground & { y: number }, way: number, tall: number, px: boolean, shape: string, what: string, make: () => Strip[]) => {
+      let own = h.solids[id];
+      if (!own || own.built !== shape || own.drawn !== what) {
+        const strips = make();
+        if (!own) {
+          own = { mesh: new THREE.Mesh(solidShape(strips), solidInk(h, solidPaint(strips))), built: shape, drawn: what };
+          own.mesh.frustumCulled = false;
+          h.scene.add(own.mesh);
+          h.solids[id] = own;
+        } else {
+          if (own.built !== shape) {
+            own.mesh.geometry.dispose();
+            own.mesh.geometry = solidShape(strips);
+          }
+          const u = own.mesh.material.uniforms.uTex;
+          (u.value as THREE.DataTexture).dispose();
+          u.value = solidPaint(strips);
+        }
+        own.built = shape;
+        own.drawn = what;
+      }
+      const wide = px ? TEXEL : 1;
+      own.mesh.visible = true;
+      own.mesh.position.set(at.x, at.y, at.z);
+      own.mesh.rotation.y = way;
+      own.mesh.scale.set(wide, tall * wide, wide);
+    };
+    /** somebody drawn, stood inside one of them: not a step nearer than they are */
+    const inside = (name: string, at: Ground & { y: number }, way: number, on: { x: number; y: number; z: number }, mirror = 0, rows = Infinity) => {
+      const p = turned({ x: on.x, z: on.z }, way);
+      const yaw = yawRef.current;
+      place(name, at.x + p.x - Math.sin(yaw) * 0.3, at.y + on.y, at.z + p.z - Math.cos(yaw) * 0.3, (h.spriteFrames[name]?.h ?? 0) * TEXEL, mirror, 0, rows);
+    };
+    for (const own of Object.values(h.solids)) own.mesh.visible = false;
+    /** everything with a front of its own on the map keeps the one it had when
+     *  you came down, and eases into the next on the way up */
+    const front = streetRef.current.map + around(streetRef.current.front - streetRef.current.map) * down;
+    /** true once it is standing there */
+    const putUp = (sp: Handles["animSpots"][number]): boolean => {
+      const d = sp.drift?.(t);
+      const at = { x: sp.x + (d?.x ?? 0), y: sp.y + (d?.y ?? 0), z: sp.z + (d?.z ?? 0) };
+      switch (sp.solid) {
+        case "house":
+          erect("house", at, 0, 1, false, "house", houseRef.current, () => houseSolid(houseRef.current));
+          return true;
+        case "cinema": {
+          const n = cinemaFrame(t);
+          const way = sp.way ?? 0;
+          erect("cinema", at, way, CE * rise, false, "cinema", `${n}`, () => cinemaSolid(n));
+          const rel = yawRef.current - way;
+          const c = Math.cos(rel);
+          const look = c > 0.4 ? "N" : c < -0.4 ? "S" : "E"; // they look at the film, not at you
+          CINEMA_CROWD.forEach((on, i) => inside(`crowd_${i}_${look}`, at, way, { ...on, y: on.y * CE * rise }, look === "E" && Math.sin(rel) < 0 ? 1 : 0));
+          return true;
+        }
+        case "tram":
+          erect("tram", at, 0, 1, false, "tram", "tram", tramSolid);
+          return true;
+        case "carousel": {
+          const n = carouselStep(t);
+          erect("carousel", at, front, rise, true, `${n}`, `${n}`, () => rideSolid(n));
+          for (const on of rideHorses(n)) {
+            const [name, flip] = horseSeen(on.angle + front - yawRef.current);
+            inside(name, at, front, { x: on.x * TEXEL, y: on.y * TEXEL * rise, z: on.z * TEXEL }, flip ? 1 : 0);
+          }
+          const flag = turned({ x: 0.26, z: 0 }, yawRef.current);
+          inside(`pennant_${n % 4 < 2 ? 0 : 1}`, at, 0, { ...flag, y: 72 * TEXEL * rise });
+          return true;
+        }
+        case "rocket": {
+          // the fins stay on their own corners, whichever side the window is
+          const skew = Math.round(front / (Math.PI / 4)) % 2 ? Math.PI / 4 : 0;
+          erect("rocket", at, front, rise, true, `${skew}`, `${skew}`, () => rocketSolid(skew));
+          if (rocketAt(t, flightRef.current).fire) {
+            const name = `rocket_flame_${Math.floor(t * 11) % 3}`;
+            inside(name, at, 0, { x: 0, y: (3 * rise - (h.spriteFrames[name]?.h ?? 0)) * TEXEL, z: 0 });
+          }
+          return true;
+        }
+        case "gantry": {
+          const holding = flightFrom(t, flightRef.current) === null;
+          erect("gantry", at, 0, rise, true, `${holding}`, `${holding}`, () => gantrySolid(holding));
+          return true;
+        }
+        case "observatory": {
+          const n = domeState(domeOpen(t), t);
+          erect("observatory", at, front, rise, true, `${n}`, `${n}`, () => observatorySolid(n));
+          return true;
+        }
+        default:
+          return false;
+      }
+    };
     for (const own of Object.values(h.rounds ?? {})) own.mesh.visible = false;
     const mineAt = h.animSpots.find((s) => s.id === "house");
-    if (mineAt) stand("house", mineAt, houseRef.current, (into, yaw) => drawHouse(into, yaw, houseRef.current));
+    if (mineAt && down === 0) stand("house", mineAt, houseRef.current, (into, yaw) => drawHouse(into, yaw, houseRef.current));
     const film = h.animSpots.find((s) => s.id === "cinema");
-    if (film) {
+    if (film && down === 0) {
       const off = inHand("cinema");
       const n = cinemaFrame(t);
       stand("cinema", { x: film.x + (off?.x ?? 0), y: film.y + (off?.y ?? 0), z: film.z + (off?.z ?? 0) }, `${n} ${film.way}`,
@@ -2356,10 +2746,19 @@ export function City3D({
         const asleep = at?.what === "nest" && at.since !== null && t - at.since > 4;
         const cat = at?.what !== "nest" || at.since === null ? null
           : !asleep ? "pet_S_i" : art === "orn_petbox" ? "pet_curl" : "pet_S_shut";
+        if (down > 0) {
+          const bed = { x: orn.x, y: 0, z: orn.z };
+          const kind = art as NestArt;
+          erect("nest", bed, NEST_WAY, CE * rise, false, art, art, () => nestSolid(kind));
+          const on = NEST_CAT[kind];
+          if (cat) inside(cat, bed, NEST_WAY, { x: 0, y: (cat === "pet_curl" ? 0.3 : on.up) * CE * rise, z: on.near }, 0, on.rows);
+          continue;
+        }
         stand("nest", { x: orn.x + (off?.x ?? 0), y: off?.y ?? 0, z: orn.z + (off?.z ?? 0) }, `${art} ${cat} ${petArtRef.current.worn}`,
           (into, yaw) => drawNest(into, yaw, art as NestArt, cat && petArtRef.current.rows[cat]), off ? 2 : 0);
         continue;
       }
+      if (furnish(art, orn.x, 0, orn.z)) continue;
       place(art, orn.x + (off?.x ?? 0), off?.y ?? 0, orn.z + (off?.z ?? 0), spriteHeight(art), 0, off ? 2 : 0);
     }
     for (let i = 0; i < h.creatures.length; i += 1) {
@@ -2389,7 +2788,17 @@ export function City3D({
         /** where you sit, and the drawing for it: `over` is how high above it a
          *  thought hangs, `rows` how much of a drawing of all of you shows */
         let seat: { name: string; on: Perch; side: 1 | -1; mirror: number; over: number; rows?: number; heart?: boolean } | null = null;
-        if (out.id === "tram") {
+        const way = standsAt(out.id);
+        /** sat on something, whichever side of you this is */
+        const sat = (facing: number, side = "hero_swing_1") => {
+          const { dir, mirror: flip } = turnedTo(facing);
+          return { name: dir === "S" ? "hero_bench" : dir === "N" ? "hero_bench_N" : side, mirror: flip };
+        };
+        if (out.id === "tram" && down > 0) {
+          // at the back of the roof, with your cat before you
+          const { dir, mirror: flip } = turnedTo((-out.end * Math.PI) / 2);
+          seat = { name: `you_${dir}_i`, on: { x: out.end * 0.75, z: 0, up: TRAM_TOP / rise }, side: 1, mirror: flip, over: ROOF_YOU + 1, rows: ROOF_YOU };
+        } else if (out.id === "tram") {
           // head and shoulders out of the roof, facing the way it goes
           const ahead = (-out.end * Math.PI) / 2 - camYaw;
           const [ex, ez] = [Math.sin(ahead), Math.cos(ahead)];
@@ -2398,15 +2807,18 @@ export function City3D({
         } else if (out.id === "rocket") {
           if (venue.pick(t) >= 0) seat = { name: "hero_window", on: porthole(camYaw), side: 1, mirror: 0, over: 0 };
         } else if (out.id === "ferris" || out.id === "balloon") {
-          seat = { name: "you_S_i", on: out.id === "ferris" ? cabin(camYaw, t, out.since) : basket(camYaw), side: 1, mirror: 0, over: ROOF_YOU + 1, rows: ROOF_YOU };
+          // over the roofs you look where the lens does
+          const from = down > 0 && out.id === "ferris" ? "you_N_i" : "you_S_i";
+          seat = { name: from, on: out.id === "ferris" ? { ...cabin(way, t, out.since), out: 0.3 } : basket(camYaw), side: 1, mirror: 0, over: ROOF_YOU + 1, rows: ROOF_YOU };
         } else if (out.id === "observatory") {
           // in at the door, up the stairs, and out from behind the rail
           const left = (out.until ?? Infinity) - t;
           const shown = Math.min(age, left) - STAIRS;
           if (shown > 0) {
-            perch("hero_rail_E", venue, balcony(camYaw), 1, 0, 0, 16 * Math.min(1, shown / 0.3));
+            const { dir: to, mirror: flip } = down > 0 ? turnedTo(way + Math.PI / 2) : { dir: "E", mirror: 0 };
+            perch(`hero_rail_${to}`, venue, down > 0 ? onWalk(way) : balcony(way), 1, flip, 0, 16 * Math.min(1, shown / 0.3));
           } else {
-            const door = perchAt(venue, doorstep(camYaw), 1);
+            const door = perchAt(venue, doorstep(way), 1);
             const on = hopAt(hopRef.current, door, t, toCamera, 0);
             if (on) place(`you_N_${Math.floor(age * 6) % 2 ? "a" : "b"}`, on.x, on.y, on.z, spriteHeight("you_N_a"), 0, 1);
             else last.set(door.x, door.y, door.z);
@@ -2415,11 +2827,12 @@ export function City3D({
           hopRef.current.last = { x: last.x, y: last.y, z: last.z };
           if (m) perch(METEORS[m.step], venue, skyward(camYaw, m.across, m.up), 1, 0);
         } else if (isToy(out.id)) {
-          const on = (at: { across: number; up: number }) => skyward(camYaw, at.across, at.up);
+          const on = (at: { across: number; up: number }) => skyward(way, at.across, at.up);
           const since = age - HOP;
           if (out.id === "swing") {
             const s2 = swingAt(since, (out.until ?? Infinity) - t);
-            seat = { name: `hero_swing_${s2.pose}`, on: on(swingSeat(s2)), side: 1, mirror: 0, over: 21 };
+            const as = down > 0 ? sat(way + Math.PI / 2, `hero_swing_${s2.pose}`) : { name: `hero_swing_${s2.pose}`, mirror: 0 };
+            seat = { ...as, on: { ...on(swingSeat(s2)), out: 0.14 }, side: 1, over: 21 };
           } else if (out.id === "slide") {
             const s2 = slideAt(since);
             const step = Math.floor(since * 6) % 2 ? "a" : "b";
@@ -2428,6 +2841,14 @@ export function City3D({
               on: on(s2), side: 1, mirror: s2.pose === "back" ? 1 : 0, over: 25, ...(s2.pose === "peek" && { rows: 15 }),
               heart: s2.pose === "land",
             };
+            if (down > 0 && s2.pose !== "land") {
+              // the ladder is up one end of it, and you come down the other
+              const { dir: to, mirror: flip } = turnedTo(way + (s2.pose === "back" ? -1 : 1) * (Math.PI / 2));
+              seat.mirror = flip;
+              seat.on.out = s2.pose === "climb" ? 0.4 : 0.24;
+              if (to !== "E") seat.name = s2.pose === "down" ? (to === "S" ? "hero_bench" : "hero_bench_N") : `you_${to}_${s2.pose === "peek" ? "i" : step}`;
+              else if (s2.pose === "climb" && Math.cos(yawRef.current - way) < 0) seat.name = "you_N_" + step;
+            }
           } else {
             const beat = tuneBeat(since - SINK);
             if (beat !== beatRef.current) {
@@ -2435,9 +2856,20 @@ export function City3D({
               if (key !== null) onKeyRef.current?.(key);
             }
             beatRef.current = beat;
-            perch("piano_stool", venue, on(STOOL_AT), 1, 0);
+            // it stands before the keys: on the map that is further down, here it
+            // is nearer
+            const stool = { ...on({ across: STOOL_AT.across, up: 0 }) };
+            stool.x += Math.sin(way) * 0.62;
+            stool.z += Math.cos(way) * 0.62;
+            perch("piano_stool", venue, down > 0 ? stool : on(STOOL_AT), 1, 0);
             for (const n of notesAt(since - SINK)) perch(n.name, venue, on(n), 1, 0);
             seat = { name: `hero_piano_${Math.max(0, beat) % 2}`, on: on(PIANO_SEAT), side: 1, mirror: 0, over: 19, heart: false };
+            if (down > 0) {
+              const { dir: to, mirror: flip } = turnedTo(way + Math.PI);
+              seat.on = { ...stool, up: 5, out: 0.06 };
+              seat.mirror = flip;
+              if (to !== "N") seat.name = to === "S" ? "hero_bench" : "hero_swing_0";
+            }
           }
         } else if (out.id === "bicycle") {
           const here = { ...venue, ...(age < MOUNT ? out.bench : out.at) };
@@ -2451,7 +2883,10 @@ export function City3D({
             const name = rideFrame(way.way, out.ride?.rode ?? 0);
             // the nearer wheel is lower on the screen than the spot it is on
             const near = (RIDE_FOOT * TEXEL) / Math.sin(ELEVATION);
-            const by = clear({ x: here.x + Math.sin(yawRef.current) * near, y: 0, z: here.z + Math.cos(yawRef.current) * near });
+            const by = down > 0
+              // here the wheels are on the ground, wherever they are drawn
+              ? { x: here.x, y: -bareRows(name) * TEXEL, z: here.z }
+              : clear({ x: here.x + Math.sin(yawRef.current) * near, y: 0, z: here.z + Math.cos(yawRef.current) * near });
             place(name, by.x, by.y, by.z, h.spriteFrames[name].h * TEXEL, way.mirror, 0);
             hopRef.current.last = saddle;
             const over = skyward(camYaw, 0, RIDE_ROWS + 1);
@@ -2461,18 +2896,24 @@ export function City3D({
             else if (age > MOUNT && age < 3.2) perch("emote_heart", here, over, 1, 0);
           }
         } else if (out.id === "bench") {
-          seat = { name: "hero_bench", on: benchSeat(camYaw), side: 1, mirror: 0, over: 24 };
+          seat = { name: "hero_bench", on: benchSeat(way), side: 1, mirror: 0, over: 24 };
+          if (down > 0) {
+            Object.assign(seat, sat(way));
+            // from behind, no lower than lets you be seen over the back of it
+            seat.on.up = seat.name === "hero_swing_1" ? 3 : seat.name === "hero_bench_N" ? 5 : 0;
+          }
         } else if (out.id === "carousel") {
           // whichever horse was at the front when you got there
-          const horse = nearestHorse(out.since);
-          const { name, mirror: turnedRound, behind } = riderSeen(t, horse);
-          seat = { name, on: horseBack(camYaw, t, horse), side: behind ? -1 : 1, mirror: turnedRound, over: 24 };
+          const horse = out.horse ?? nearestHorse(out.since);
+          const { name, mirror: turnedRound, behind } = riderSeen(t, horse, down > 0 ? way - yawRef.current : 0);
+          seat = { name, on: { ...horseBack(way, t, horse), out: 0.08 }, side: behind ? -1 : 1, mirror: turnedRound, over: 24 };
         } else {
           // eyes on the screen: from its corners that is your back, like the rest
           const gaze = (venue.way ?? 0) + Math.PI - camYaw;
           const back = Math.abs(Math.sin(gaze)) > 0.9 ? "E" : Math.cos(gaze) > 0 ? "S" : "N";
           seat = { name: `you_${back}_i`, on: cinemaSeat, side: inFront(venue) ? 1 : -1, mirror: back === "E" && Math.sin(gaze) < 0 ? 1 : 0, over: 17, rows: 15 };
         }
+        seatRef.current = { x: last.x, y: last.y, z: last.z };
         if (seat) {
           const to = perchAt(venue, seat.on, seat.side);
           const up = hopAt(hopRef.current, to, t, toCamera);
@@ -2485,6 +2926,7 @@ export function City3D({
             const rows = seat.rows && seat.rows + (h.spriteFrames[seat.name].h - seat.rows) * (1 - sunk);
             place(seat.name, to.x, to.y, to.z, (h.spriteFrames[seat.name]?.h ?? 0) * TEXEL, seat.mirror, 1, rows);
             hopRef.current.last = to;
+            seatRef.current = to;
             // heard you: down as soon as it can
             if (out.asked !== undefined && t - out.asked < 1.8) perch("emote_notice", venue, seat.on, 1, 0, seat.over);
             else if (seat.heart ?? (out.id !== "rocket" && age > HOP + SINK && age < 3.2)) perch("emote_heart", venue, seat.on, seat.side, 0, seat.over);
@@ -2583,8 +3025,14 @@ export function City3D({
       const tall = (name: string) => (h.spriteFrames[name]?.h ?? 0) * TEXEL;
       const head = (name: string) => { petHeadRef.current = { x: last.x, y: last.y + tall(name), z: last.z }; };
       const seat = mine?.bench ? { ...mine.bench, y: 0, frames: [], pick: () => 0 } : mine && h.animSpots.find((s) => s.id === mine.id);
+      const stands = mine ? standsAt(mine.id) : camYaw;
+      /** in the street it is seen from every side; its eyes shut only from the front */
+      const petTo = (facing: number): [name: string, mirror: number] => {
+        const { dir, mirror: flip } = turnedTo(facing);
+        return [`pet_${dir}_${dir === "S" && petted ? "shut" : flick && dir !== "N" ? "f" : "i"}`, flip];
+      };
       const beside = (on: Perch, right: number, up: number): Perch => ({
-        x: on.x + Math.cos(camYaw) * right * TEXEL, z: on.z - Math.sin(camYaw) * right * TEXEL, up: on.up + up,
+        x: on.x + Math.cos(stands) * right * TEXEL, z: on.z - Math.sin(stands) * right * TEXEL, up: on.up + up,
       });
       const flick = (t + 1.3) % 3.7 < 0.35;
       const seated = Boolean(mine && seat && (mine.id === "tram" || mine.id === "cinema" || mine.bench));
@@ -2599,7 +3047,10 @@ export function City3D({
         hop.last = { x: last.x, y: last.y, z: last.z };
         petHeadRef.current = { x: last.x, y: last.y + Math.min(tall(name), (rows ?? Infinity) * TEXEL), z: last.z };
       };
-      if (mine && seat && mine.id === "tram") {
+      if (mine && seat && mine.id === "tram" && down > 0) {
+        const [name, flip] = petTo((-mine.end * Math.PI) / 2);
+        settle(name, { x: -mine.end * 0.95, z: 0, up: TRAM_TOP / rise }, 1, flip, ROOF_PET);
+      } else if (mine && seat && mine.id === "tram") {
         settle(petted ? "pet_S_shut" : flick ? "pet_S_f" : "pet_S_i", tramRoof(camYaw, true), 1, 0, ROOF_PET);
       } else if (mine && seat && mine.id === "cinema") {
         const rel = (seat.way ?? 0) + Math.PI - camYaw;
@@ -2610,13 +3061,17 @@ export function City3D({
         // on the ground beside it, looking on
         const { across, up } = TOY_CAT[mine.id];
         const look = mine.id === "swing" ? "E" : "S";
+        const [name, flip] = petTo(stands + (mine.id === "swing" ? Math.PI / 2 : mine.id === "piano" ? -Math.PI / 2 : 0));
+        if (down > 0) settle(name, skyward(stands, across, 0), 1, flip);
+        else
         settle(petted ? "pet_S_shut" : `pet_${look}_${flick ? "f" : "i"}`, skyward(camYaw, across, up), 1, 0);
       } else if (mine?.bench && seat) {
         const wide = ornamentsRef.current.some((o) => o.id === "bench" && Math.hypot(o.x - seat.x, o.z - seat.z) < 0.1);
         // family: up on your lap, and asleep before you know it
         const lap = care.close === 3 && t - mine.since > 3;
         const name = lap ? "pet_curl" : petted ? "pet_S_shut" : flick ? "pet_S_f" : "pet_S_i";
-        settle(name, beside(skyward(camYaw, 0, 0), lap ? 1 : 7, lap ? 0 : wide ? 7 : 5), 1, 0);
+        const [turnedPet, flip] = petTo(stands);
+        settle(down > 0 && !lap ? turnedPet : name, beside(skyward(stands, 0, 0), lap ? 1 : 7, lap ? 0 : (wide ? 7 : 5) + (down > 0 && turnedPet.startsWith("pet_N") ? 3 : 0)), 1, down > 0 && !lap ? flip : 0);
       } else if (cat.play?.what === "nest" && cat.play.since !== null && nest) {
         // where its ears are drawn: at the rim of the box, or in the doorway
         petHeadRef.current = { x: nest.x, y: ornArt(nest) !== "orn_pethouse" ? 1.2 : Math.cos(yawRef.current - NEST_WAY) > 0.3 ? 0.5 : 1.9, z: nest.z };
@@ -2675,9 +3130,10 @@ export function City3D({
       if (care.close >= 1) put("pet_bowl", laid.bowl);
       if (care.close >= 2) matAt.set(laid.mat.x + dx, laid.mat.z + dz, laid.mat.hw, laid.mat.hd);
       if (care.close >= 3) {
-        put("pet_sign", laid.sign);
+        if (!furnish("pet_sign", laid.sign.x, 0, laid.sign.z, streetRef.current.front)) put("pet_sign", laid.sign);
         const yaw = yawRef.current;
         for (const rail of laid.rails) {
+          if (furnish(rail.on === null ? "rail_end" : "rail_on", rail.x, 0, rail.z, rail.on === "z" ? -Math.PI / 2 : 0)) continue;
           // which way the next post is on the screen, from where you look now
           const right = rail.on === "x" ? Math.cos(yaw) : -Math.sin(yaw);
           const down = rail.on === "x" ? Math.sin(yaw) : Math.cos(yaw);
@@ -2695,8 +3151,16 @@ export function City3D({
     // standing things; the groves among them sway in travelling gusts — a wave of wind, not a metronome
     for (const tr of h.trees) {
       const gust = Math.sin(t * 0.9 - (tr.x + tr.z) * 0.22) > 0.86;
+      if (furnish(tr.name, tr.x, 0, tr.z)) continue;
       const nm = gust && h.spriteFrames[tr.name + "_b"] ? tr.name + "_b" : tr.name;
       place(nm, tr.x, 0, tr.z, spriteHeight(tr.name), tr.mirror, 0);
+    }
+    // something to do: a word about it, without a word
+    const arrow = arrowRef.current;
+    if (arrow) {
+      const name = arrow.near ? "arrow_near" : "arrow_far";
+      const bob = Math.floor((t - arrow.since) * (arrow.near ? 2.5 : 1.2)) % 2;
+      place(name, arrow.on.x, arrow.on.y + bob * 2 * TEXEL, arrow.on.z, spriteHeight(name), 0, 3);
     }
     // there it is, the thing you asked to see
     const visit = visitRef.current;
@@ -2716,7 +3180,9 @@ export function City3D({
     // fixed-point animations: water, boats, lanterns, the hourly bell
     for (const sp of h.animSpots) {
       const fi = sp.pick(t);
-      if (fi < 0 || sp.round) continue;
+      if (fi < 0) continue;
+      if (down > 0 && (sp.flat || putUp(sp))) continue;
+      if (sp.round) continue;
       const own = sp.drift?.(t);
       const off = inHand(sp.goods ?? sp.id);
       const d = off ? { x: off.x + (own?.x ?? 0), y: off.y + (own?.y ?? 0), z: off.z + (own?.z ?? 0) } : own;
@@ -2724,6 +3190,7 @@ export function City3D({
       if (sp.seen) {
         // set towards the camera until its last row meets the ground there
         const v = sp.seen(camYaw, t);
+        if (furnish(v.name, sp.x, sp.y, sp.z)) continue;
         const near = (v.foot * TEXEL) / Math.sin(ELEVATION);
         place(
           v.name,
@@ -2738,6 +3205,24 @@ export function City3D({
     }
     // the chimney goes round with the house: so does its smoke
     if (mineAt) perch(smokeSeen(t, houseRef.current === "home"), mineAt, chimney, 1, 0);
+    for (const mesh of Object.values(h.thick)) mesh.visible = false;
+    for (const [name, list] of Object.entries(shop)) {
+      let mesh = h.thick[name];
+      if (!mesh || mesh.instanceMatrix.count < list.length) {
+        const strips = name.startsWith("rail_") ? railed(SPRITES.pet_rail_end, name === "rail_on") : sawn(SPRITES[name], THICK[name]);
+        const made = solidMesh(h, strips, list.length, name.startsWith("ferris_") ? 1 : 0);
+        if (mesh) scrap(h, mesh);
+        h.scene.add(made);
+        mesh = h.thick[name] = made;
+      }
+      mesh.visible = true;
+      mesh.count = list.length;
+      const e = new THREE.Euler();
+      const q = new THREE.Quaternion();
+      const size = new THREE.Vector3(TEXEL, TEXEL * rise, TEXEL);
+      list.forEach((p, i) => mesh.setMatrixAt(i, m.compose(last.set(p.x, p.y, p.z), q.setFromEuler(e.set(0, p.way, 0)), size)));
+      mesh.instanceMatrix.needsUpdate = true;
+    }
     for (; si < h.spriteMesh.count; si += 1) rect.setXYZW(si, 0, 0, 0, 0);
     h.spriteMesh.instanceMatrix.needsUpdate = true;
     rect.needsUpdate = true;
@@ -2771,7 +3256,9 @@ export function City3D({
     // The clock is summed frame by frame — rescaling a running total would
     // send every flake jumping each time the camera moves.
     const cam = h.camera;
-    const u = (cam.top - cam.bottom) / VIEW_DEFAULT;
+    // in the street it falls round you and on ahead, at a size between the two
+    const sp = streetRef.current.p;
+    const u = ((cam.top - cam.bottom) / VIEW_DEFAULT) ** (1 - sp) * 0.62 ** sp;
     const fall = weatherFallRef.current;
     const dtW = Math.max(0, Math.min(0.1, t - fall.t));
     fall.t = t;
@@ -2798,7 +3285,8 @@ export function City3D({
     // slides the window across the rain, not the rain across the ground.
     const viewW = (cam.right - cam.left) / u;
     const viewD = VIEW_DEFAULT / Math.sin(ELEVATION);
-    const side = Math.min(90, Math.max(36, Math.hypot(viewW, viewD) * 1.05));
+    // the street sees a slice of it, so there it falls closer together
+    const side = Math.min(90, Math.max(36, Math.hypot(viewW, viewD) * 1.05)) * (1 - sp) + 24 * sp;
     const wrap = (v: number) => (((v % side) + side) % side) - side / 2;
     const { x: ox, z: oz } = fall;
     const cx = viewCenterRef.current.x;
@@ -2809,7 +3297,7 @@ export function City3D({
       const ph = seeds[i * 3 + 2];
       if (w === "rain") {
         const y = H - ((fall.rain + ph * H * 5) % H);
-        m.makeScale(0.05 * u, 0.62 * u, 0.05 * u); // one pixel wide, eight long
+        m.makeScale((0.05 + 0.015 * sp) * u, 0.62 * u, (0.05 + 0.015 * sp) * u); // one pixel wide, eight long
         m.setPosition(cx + wrap(sx + y * 0.06 - ox) * u, y * u, cz + wrap(sz - oz) * u);
       } else {
         const y = H - ((fall.snow + ph * H * 2) % H);
@@ -2825,6 +3313,306 @@ export function City3D({
     h.weatherMesh.instanceMatrix.needsUpdate = true;
     return true;
   }, []);
+
+  /** what the lens cannot go through */
+  const wallsRef = useRef<{ plan: CityPlan; cap: number; boxes: { x: number; z: number; half: number; tall: number }[] } | null>(null);
+  const walls = useCallback(() => {
+    const { plan: pl, levelCap: cap } = stateRef.current;
+    if (wallsRef.current?.plan !== pl || wallsRef.current.cap !== cap) {
+      wallsRef.current = {
+        plan: pl, cap,
+        boxes: pl.lots.filter((l) => l.floors > 0).map((l) => ({ x: l.x, z: l.z, half: l.half, tall: Math.min(l.floors, cap) * FLOOR_H + 0.4 })),
+      };
+    }
+    // and the big things, unless you are in among one of them
+    const out = outingRef.current;
+    const on = out && aboard(out) ? out.id : null;
+    const big: Partial<Record<SolidId, [half: number, tall: number]>> = { house: [1.5, 2.6], observatory: [1.3, 3.2], rocket: [0.7, 4], carousel: [1.8, 4.2] };
+    const you = youRef.current;
+    return [
+      ...wallsRef.current.boxes,
+      ...(hRef.current?.animSpots ?? []).flatMap((s) => {
+        const as = s.solid && big[s.solid];
+        return as && s.id !== on && Math.max(Math.abs(s.x - you.x), Math.abs(s.z - you.z)) > as[0] + 0.3 ? [{ x: s.x, z: s.z, half: as[0], tall: as[1] }] : [];
+      }),
+    ];
+  }, []);
+
+  /** you stop where you are, and wait to be told where to go */
+  const standStill = useCallback((facing: number, path: Ground[] = []) => {
+    const you = hRef.current?.creatures.find((c) => c.kind === "you");
+    if (!you) return;
+    const from = { x: youRef.current.x, z: youRef.current.z };
+    const t = lastDrawRef.current / 1000;
+    outingRef.current = { ...setOff("stroll", from, path, t), facing };
+    you.stand = from;
+    setOffRef.current = true;
+    leaveAtRef.current = null;
+    offsetRef.current.delete(you.key);
+    alongRef.current = false;
+  }, []);
+
+  /** nothing else has the picture: a page, a replay, the opening */
+  const streetFree = () =>
+    !stateRef.current.writeMode && !stateRef.current.replay && !replayCamRef.current && !overtureHoldRef.current &&
+    !overtureTweenRef.current?.sweep && !overtureStopRef.current && !wonderRef.current;
+
+  /** down you go: which way to look, and you stop to be stood behind */
+  const readyStreet = useCallback((): true | false | "aboard" => {
+    const st = streetRef.current;
+    const h = hRef.current;
+    if (!h || !h.creatures.some((c) => c.kind === "you") || stateRef.current.plan.blocks.length === 0) return false;
+    if (!streetFree() || encRef.current || heldRef.current || placingRef.current) return false;
+    const t = lastDrawRef.current / 1000;
+    const out = outingRef.current;
+    // on something there is room behind you on: you stay on it
+    const on = out && aboard(out) && staysDown(out.id) ? out : null;
+    if (out && !on && airborne(out, t)) return "aboard";
+    if (st.p === 0) {
+      st.map = yawRef.current;
+      st.way = streetHeading(youRef.current, yawRef.current, walls());
+      st.sky = st.way;
+      st.front = st.map;
+      st.tilt = streetTilt;
+      st.back = BACK;
+      st.room = roomBehind(youRef.current, st.way, walls(), BACK);
+      st.been = false;
+      st.lead = { x: 0, y: 0, z: 0 };
+      if (on) {
+        lookOnRef.current(on, 1);
+        st.way = st.look?.yaw ?? on.facing + Math.PI;
+        st.sky = st.way;
+      }
+    }
+    st.follow = on?.id === "bicycle";
+    st.spin = 0;
+    panTargetRef.current = null;
+    visitRef.current = null;
+    alongRef.current = false;
+    if (!on && (!out || out.id !== "stroll" || out.phase !== "walk")) {
+      // off the bench, out of the door: on to clear ground first
+      const clear = out && aboard(out) ? standAtRef.current(youRef.current) : null;
+      standStill(st.way + Math.PI, clear ? wayTo(stateRef.current.plan, [], youRef.current, clear) : []);
+    }
+    return true;
+  }, [standStill, walls]);
+  const standAtRef = useRef<(at: Ground) => Ground | null>(() => null);
+  const endStrideRef = useRef<() => void>(() => {});
+
+  /** the lens comes round to where you are best seen on it */
+  const lookOn = (o: Outing, p = streetRef.current.p) => {
+    const st = streetRef.current;
+    const h = hRef.current;
+    const spot = o.bench ?? h?.animSpots.find((s) => s.id === o.id) ?? o.at;
+    const ways = looks(o, spot, standsAt(o.id, p), yawRef.current);
+    // with a wall right behind you there is no picture: then from one side
+    const boxes = walls();
+    const room = (to: number) => roomBehind(spot, to, boxes, st.back);
+    const yaw = ways.find((to) => room(to) >= Math.min(6, st.back)) ?? [...ways].sort((a, b) => room(b) - room(a))[0] ?? null;
+    st.look = { yaw, tilt: looksUp(o.id) ?? streetTilt };
+    st.follow = yaw === null;
+    st.spin = 0;
+  };
+  const lookOnRef = useRef(lookOn);
+  lookOnRef.current = lookOn;
+  /** off it, and there you stay, on clear ground beside it */
+  const stepOff = (o: Outing): Outing => {
+    const t = lastDrawRef.current / 1000;
+    const from = { x: o.at.x, z: o.at.z };
+    const to = standAtRef.current(from);
+    const st = streetRef.current;
+    st.look = { yaw: null, tilt: streetTilt };
+    st.follow = false;
+    alongRef.current = false;
+    return { ...setOff("stroll", from, to ? wayTo(stateRef.current.plan, [], from, to) : [], t), facing: yawRef.current + Math.PI };
+  };
+  const stepOffRef = useRef(stepOff);
+  stepOffRef.current = stepOff;
+
+  const askStreet = useCallback((want: boolean) => {
+    const st = streetRef.current;
+    if (st.want !== want) {
+      st.want = want;
+      // from above it goes along with you again
+      if (!want) {
+        st.look = null;
+        const out = outingRef.current;
+        if (out && aboard(out)) alongRef.current = true;
+      }
+      onStreetRef.current?.(want);
+    }
+    loopRef.current?.();
+  }, []);
+
+  /** a finger held down in the street: you walk on for as long as it is */
+  const strideRef = useRef<{
+    /** the finger that leads you, where it was put down, and where it is */
+    finger: number; x0: number; x: number;
+    /** when you set off, and how far you have come */
+    since: number; gone: number;
+    may: (from: Ground, to: Ground) => boolean;
+  } | null>(null);
+  const strideOn = (o: Outing, st: NonNullable<typeof strideRef.current>, t: number, dt: number): ReturnType<typeof goOn> => {
+    const way = yawRef.current + Math.PI;
+    const far = strideSpeed(t - st.since) * dt;
+    // no longer than a small step at a time, or a slow frame steps over a wall
+    const n = Math.max(1, Math.ceil(far / 0.15));
+    let at: Ground = { x: o.at.x, z: o.at.z };
+    let came = 0;
+    for (let i = 0; i < n; i += 1) {
+      const to = stepOn(at, way, far / n, st.may);
+      if (!to) break;
+      came += Math.hypot(to.x - at.x, to.z - at.z);
+      at = to;
+    }
+    st.gone += came;
+    const moving = dt === 0 || came > dt * 0.4;
+    return {
+      outing: { ...o, id: "stroll", phase: "walk", at, path: [], facing: way },
+      pose: { ...at, y: 0, facing: way, moving, phase: moving ? phaseToGo(-st.gone) : 0 },
+      done: false,
+    };
+  };
+
+  /** the lens, one frame further on its way down or up. True while it moves */
+  const stepStreet = useCallback((now: number, dt: number): boolean => {
+    const st = streetRef.current;
+    const t = now / 1000;
+    if (st.later && streetFree()) {
+      st.later = false;
+      const may = readyStreet();
+      if (may === true) askStreet(true);
+      else onStreetRef.current?.(may);
+    }
+    const out = outingRef.current;
+    // you wait for as long as somebody is standing behind you
+    if (out?.id === "stroll" && out.phase === "there") {
+      if (st.want) out.until = Infinity;
+      else if (out.until === Infinity) out.until = t + 6;
+    }
+    if (!st.want && st.p === 0 && !st.hand) {
+      if (arrowRef.current?.near) onBesideRef.current?.(false);
+      arrowRef.current = null;
+      return false;
+    }
+    const free = streetFree();
+    // the city has something to show from above: a new storey, a month, a purchase
+    if (st.want && free && panTargetRef.current) {
+      st.want = false;
+      onStreetRef.current?.(false);
+    }
+    if (st.want && free && !out && !encRef.current) standStill(youRef.current.facing);
+    const before = st.p;
+    if (!st.hand) {
+      const goal = st.want && free ? 1 : 0;
+      if ((st.tween ? st.tween.to : st.p) !== goal) {
+        if (goal === 0 && st.p === 1) {
+          st.map = mapHeading(yawRef.current, st.map);
+          st.way = yawRef.current;
+        }
+        st.spin = 0;
+        st.tween = { t0: now, from: st.p, to: goal, dur: prefersReducedMotion() ? 1 : 350 + 750 * Math.abs(goal - st.p) };
+      }
+      if (st.tween) {
+        const k = Math.min(1, Math.max(0, (now - st.tween.t0) / st.tween.dur));
+        // out of a hand it keeps going; from a standstill it starts gently
+        const e = st.tween.from > 0 && st.tween.from < 1 ? 1 - (1 - k) ** 3 : k * k * (3 - 2 * k);
+        st.p = st.tween.from + (st.tween.to - st.tween.from) * e;
+        if (k >= 1) {
+          st.p = st.tween.to;
+          st.tween = null;
+        }
+      }
+    }
+    if (st.p > 0 && (st.p < 1 || before < 1)) {
+      yawRef.current = yawTargetRef.current = st.map + (st.way - st.map) * st.p;
+    } else if (before > 0 && st.p === 0) {
+      yawRef.current = yawTargetRef.current = st.map;
+    } else if (st.p === 1) {
+      const you = youRef.current;
+      const led = strideRef.current;
+      if (led) {
+        if (!st.want || encRef.current || !free) endStrideRef.current();
+        else yawRef.current = yawTargetRef.current = yawRef.current + steer(led.x - led.x0) * (dt / 1000);
+      }
+      if (st.look && !dragRef.current && !led) {
+        const { yaw, tilt } = st.look;
+        const k = 1 - Math.exp(-dt / 420);
+        if (yaw !== null) {
+          const most = (dt / 1000) * 2.2;
+          const by = Math.max(-most, Math.min(most, around(yaw - yawRef.current) * k));
+          yawRef.current = yawTargetRef.current = yawRef.current + by;
+        }
+        if (tilt !== null) st.tilt += (tilt - st.tilt) * k;
+        if ((yaw === null || Math.abs(around(yaw - yawRef.current)) < 0.002) && (tilt === null || Math.abs(tilt - st.tilt) < 0.002)) st.look = null;
+      }
+      // out on the bicycle it does not stay turned aside for long
+      if (out?.ride && !st.follow && !dragRef.current && !led) {
+        st.aside += dt;
+        if (st.aside > 2500) st.follow = true;
+      } else st.aside = 0;
+      if (st.follow && you.moving && !dragRef.current) {
+        // round behind you as you go, no faster than a head turns
+        const by = around(you.facing + Math.PI - yawRef.current) * (1 - Math.exp(-dt / 600));
+        const most = (dt / 1000) * 2.2;
+        yawRef.current = yawTargetRef.current = yawRef.current + Math.max(-most, Math.min(most, by));
+      }
+      if (Math.abs(st.spin) > 0.02 && !dragRef.current) {
+        yawRef.current = yawTargetRef.current = yawRef.current + (st.spin * dt) / 1000;
+        st.spin *= Math.exp(-dt / 200);
+      }
+    }
+    if (st.p === 1) st.been = true;
+    if (st.been && free) {
+      // the map is over you again, when it is a map again
+      panRef.current.x = youRef.current.x - centerRef.current.x;
+      panRef.current.z = youRef.current.z - centerRef.current.z;
+    }
+    // standing about, you look where the lens does: it is always your back
+    const still = outingRef.current;
+    if (st.want && st.p > 0 && still?.id === "stroll" && still.phase === "there" && !encRef.current) still.facing = yawRef.current + Math.PI;
+    // on something, it is that you look at; up on the wheel, from as high
+    const you = youRef.current;
+    const seat = seatRef.current;
+    const on = still && aboard(still) ? still : null;
+    const venue = on && (on.bench ?? hRef.current?.animSpots.find((s) => s.id === on.id));
+    const to = { x: 0, y: 0, z: 0 };
+    if (on && venue && on.id !== "bicycle") {
+      const at = seat && (on.id === "tram" || on.id === "cinema") ? seat : venue;
+      to.x = at.x - you.x;
+      to.z = at.z - you.z;
+      to.y = on.id === "ferris" && seat ? Math.max(0, seat.y - 0.4) : on.id === "tram" || on.id === "observatory" ? 1 : on.id === "carousel" ? 0.4 : 0;
+    }
+    const k = st.p === 0 ? 1 : 1 - Math.exp(-dt / 420);
+    for (const a of ["x", "y", "z"] as const) st.lead[a] += (to[a] - st.lead[a]) * k;
+    st.hollow += ((on ? hollowOf(on.id) : 0) - st.hollow) * k;
+    const mid = { x: you.x + st.lead.x, z: you.z + st.lead.z };
+    const boxes = walls();
+    const room = roomBehind(mid, yawRef.current, st.lead.y > 0.05 ? boxes.map((b) => ({ ...b, tall: b.tall - st.lead.y })) : boxes, st.back);
+    st.room += (room - st.room) * (1 - Math.exp(-dt / (room < st.room ? 90 : 420)));
+    // what there is to do here
+    const was = arrowRef.current;
+    const h = hRef.current;
+    let found: ReturnType<typeof nearestPlay> = null;
+    if (h && st.want && st.p === 1 && free && !encRef.current && (!still || still.id === "stroll")) {
+      const all: Play[] = [
+        ...h.animSpots.flatMap((s): Play[] => {
+          if (!s.id || overhead(s.id)) return [];
+          const at = s.id === "balloon" ? h.landing ?? s : s;
+          const d = s.id === "balloon" ? undefined : s.drift?.(t);
+          return [{ id: s.id, x: at.x + (d?.x ?? 0), z: at.z + (d?.z ?? 0) }];
+        }),
+        ...seatsOf(h.trees, ornamentsRef.current).map((b) => ({ id: b.id, x: b.x, z: b.z, bench: { x: b.x, z: b.z } })),
+      ];
+      const lens = h.walk.projectionMatrix.elements[0];
+      found = nearestPlay(you, yawRef.current, st.room, 1 / lens, all, wallsRef.current?.boxes ?? [], was);
+    }
+    const same = was && found && samePlay(was.at, found.at) && was.near === found.near;
+    const shows = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.y + 0.8, p.z).project(h!.walk).y < 0.62;
+    arrowRef.current = found && { ...found, since: same ? was.since : t, on: arrowAt(found.at, yawRef.current, shows) };
+    if (Boolean(was?.near) !== Boolean(found?.near)) onBesideRef.current?.(Boolean(found?.near));
+    return true;
+  }, [standStill, walls, readyStreet, askStreet]);
 
   const frame = useCallback(
     (now: number) => {
@@ -2887,6 +3675,8 @@ export function City3D({
         applyCreatures(0);
         applyWeather(0);
       }
+      if (stepStreet(now, dt)) animating = true;
+      const down = streetRef.current.p;
 
       // sizing: a drawn pixel is a whole number of the screen's own. On a 3x
       // phone that needs the real density — at 2x it came out four and a half
@@ -2970,8 +3760,9 @@ export function City3D({
         : overtureHoldRef.current
           ? { near: overtureNearRef.current, far: SWEEP_VIEW }
           : null;
-      const lens = writing ? null : span;
-      const near = lens ? lens.near : view;
+      const lens = writing || down > 0 ? null : span;
+      // down there the grain is the usual one, however close you came from
+      const near = lens ? lens.near : down > 0 ? Math.exp(Math.log(view) * (1 - down) + Math.log(VIEW_DEFAULT) * down) : view;
       const S = grainFor(dh, dpr, near);
       const room = lens ? Math.max(lens.far, view) / near : 1;
       const density = dh / S / near; // drawn pixels to a world unit
@@ -3030,11 +3821,69 @@ export function City3D({
       h.camera.updateMatrixWorld(); // taps are read through this one; it is never rendered
       viewCenterRef.current.x = cx;
       viewCenterRef.current.z = cz;
+      h.down = down > 0;
+      let tilt = ELEVATION;
+      const see = h.buildingMat!.uniforms.uYou.value as THREE.Vector4;
+      see.set(0, 0, 0, 0);
+      const turnSky = h.quantMat.uniforms.uTurn.value as THREE.Vector3;
+      turnSky.set(0, 0, 0);
+      if (down > 0) {
+        const st = streetRef.current;
+        const you = youRef.current;
+        let [sx, sz] = [you.x + st.lead.x, you.z + st.lead.z];
+        if (encC && encC.blend > 0.005) {
+          // two people talking: the middle of them
+          sx += ((encC.target.x - you.x) / 2) * encC.blend;
+          sz += ((encC.target.z - you.z) / 2) * encC.blend;
+        }
+        // what they say is written under them, so they move up for it
+        const lift = 0.3 * (encC?.blend ?? 0) * down;
+        const l = lensAt(down, view, aspect, st.room, st.tilt);
+        tilt = l.tilt;
+        // over you well before it is down, or you would be out of the picture
+        const q = 1 - (1 - down) ** 3;
+        const tx = cx + (sx - cx) * q;
+        const tz = cz + (sz - cz) * q;
+        const yaw = yawRef.current;
+        const aim = l.aim + st.lead.y * q;
+        const tall = Math.tan(l.fov / 2);
+        const close = Math.max(0.15, l.dist * 0.02);
+        for (const [cam, w, hgt] of [[h.walk, 1, 1], [h.streetEye, (vw * S) / dw, (vh * S) / dh]] as const) {
+          cam.position.set(
+            tx + Math.sin(yaw) * Math.cos(l.tilt) * l.dist,
+            aim + Math.sin(l.tilt) * l.dist,
+            tz + Math.cos(yaw) * Math.cos(l.tilt) * l.dist,
+          );
+          cam.lookAt(tx, aim, tz);
+          const y = tall * close * hgt;
+          const x = tall * close * aspect * w;
+          cam.projectionMatrix.makePerspective(-x, x, y, -y, close, l.dist + 1500);
+          cam.projectionMatrix.elements[9] = (l.drop - lift) / hgt;
+          cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+          cam.updateMatrixWorld();
+        }
+        const seen = seatRef.current ?? you;
+        const at = new THREE.Vector4(seen.x, seen.y + 0.9, seen.z, 1).applyMatrix4(h.streetEye.matrixWorldInverse).applyMatrix4(h.streetEye.projectionMatrix);
+        // whoever you are talking to may stand nearer than you do
+        see.set(at.x / at.w, at.y / at.w, at.w - 1.6 * (encC?.blend ?? 0) - st.hollow, Math.max(0, Math.min(1, (down - 0.55) / 0.4)));
+        // the sky goes round with you, and up and down
+        const round = skyRound(aspect, l.fov);
+        if (down > 0.2) {
+          turnSky.set(
+            (-round * around(yaw - st.sky) * down) / (2 * Math.PI),
+            ((Math.tan(streetTilt) - Math.tan(st.tilt)) * down) / (2 * tall),
+            round,
+          );
+        }
+        // what falls, falls round you and up the street
+        viewCenterRef.current.x = tx - Math.sin(yaw) * 2 * down;
+        viewCenterRef.current.z = tz - Math.cos(yaw) * 2 * down;
+      }
 
       // draw on a pixel grid that is fixed to the ground: the eye stands on
       // whole pixels and the leftover fraction goes to the lens, so nothing
       // in the picture re-rounds itself while the camera slides
-      const steady =
+      const steady = down === 0 &&
         Math.abs(yawRef.current - yawTargetRef.current) < 1e-4 &&
         (lens !== null || (viewGoalRef.current === null && !zooming));
       const eye = h.eye;
@@ -3063,7 +3912,7 @@ export function City3D({
         gx = (((Math.floor(px) - vw / 2) % 4) + 4) % 4;
         gy = (((Math.floor(py) - vh / 2) % 4) + 4) % 4;
       }
-      const scale = (S * near) / view; // device pixels to a drawn one
+      const scale = down > 0 ? S : (S * near) / view; // device pixels to a drawn one
       let midX = vw / 2 + fx;
       let midY = vh / 2 + fy;
       if (scale === S) {
@@ -3104,15 +3953,18 @@ export function City3D({
       if (h.spriteMat) {
         const su = h.spriteMat.uniforms;
         (su.uRes.value as THREE.Vector2).set(vw, vh);
-        su.uPxY.value = density;
+        su.uPxY.value = down > 0 ? 1 / TEXEL : density;
+        (su.uYou.value as THREE.Vector4).copy(see);
+        (su.uGlass.value as THREE.Vector2).set(vw, vh);
+        (h.buildingMat!.uniforms.uGlass.value as THREE.Vector2).set(vw, vh);
         const settled = steady;
         su.uSnap.value = settled ? 1 : 0;
-        if (settled) settledYawRef.current = yawRef.current;
+        if (settled || down > 0) settledYawRef.current = yawRef.current;
         (su.uCamOff.value as THREE.Vector3)
           .set(
-            Math.sin(yawRef.current) * Math.cos(ELEVATION),
-            Math.sin(ELEVATION),
-            Math.cos(yawRef.current) * Math.cos(ELEVATION),
+            Math.sin(yawRef.current) * Math.cos(tilt),
+            Math.sin(tilt),
+            Math.cos(yawRef.current) * Math.cos(tilt),
           )
           .multiplyScalar(0.3);
       }
@@ -3128,7 +3980,7 @@ export function City3D({
       const qu = h.quantMat.uniforms;
       (h.buildingMat!.uniforms.uGrid.value as THREE.Vector2).set(gx, gy);
       h.renderer.setRenderTarget(h.rt);
-      h.renderer.render(h.scene, eye);
+      h.renderer.render(h.scene, down > 0 ? h.streetEye : eye);
       // the sky hangs still behind the glass: drawn to the screen's measure
       // and at one grain, or every zoom would reshuffle the stars
       const K = baseGrain(dh);
@@ -3168,7 +4020,7 @@ export function City3D({
       }
       return animating;
     },
-    [applyInstances, applyCreatures, applyWeather, turnTo, stepHeld],
+    [applyInstances, applyCreatures, applyWeather, turnTo, stepHeld, stepStreet],
   );
 
   const loop = useCallback(() => {
@@ -3351,6 +4203,20 @@ export function City3D({
 
 
 
+  /* the key in the corner */
+  useEffect(() => {
+    const st = streetRef.current;
+    st.later = false;
+    if (street === st.want) return;
+    if (street && (overtureStopRef.current || overtureHoldRef.current)) {
+      st.later = true;
+      return;
+    }
+    const may = street ? readyStreet() : true;
+    if (may === true) askStreet(street);
+    else onStreetRef.current?.(may);
+  }, [street, readyStreet, askStreet]);
+
   /* ---------- scene lifecycle ---------- */
 
   useEffect(() => {
@@ -3427,6 +4293,7 @@ export function City3D({
         uMoon: { value: 0 },
         uLevel: { value: 1 },
         uSky: { value: new THREE.Vector3(0, 0, 0) },
+        uTurn: { value: new THREE.Vector3(0, 0, 0) },
         uMode: { value: 0 },
         uLens: { value: new THREE.Vector4(1, 1, 0, 0) },
         uGrid: { value: new THREE.Vector2(0, 0) },
@@ -3443,6 +4310,9 @@ export function City3D({
       camera,
       rt,
       eye: camera.clone(),
+      streetEye: new THREE.PerspectiveCamera(),
+      walk: new THREE.PerspectiveCamera(),
+      down: false,
       cityRt,
       skyRt,
       lensScene,
@@ -3459,6 +4329,8 @@ export function City3D({
       spriteRect: null,
       spriteParam: null,
       rounds: null,
+      solids: {},
+      thick: {},
       ground: null,
       groundMat: new THREE.ShaderMaterial({
         uniforms: {
@@ -3486,7 +4358,7 @@ export function City3D({
       weatherMesh: null,
       beam: null,
       buildingMat: new THREE.ShaderMaterial({
-        uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uGrid: { value: new THREE.Vector2(0, 0) }, uTime: { value: 0 }, uWx: { value: 0 } },
+        uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uGrid: { value: new THREE.Vector2(0, 0) }, uTime: { value: 0 }, uWx: { value: 0 }, uYou: { value: new THREE.Vector4() }, uGlass: { value: new THREE.Vector2(1, 1) } },
         vertexShader: BUILDING_VERT,
         fragmentShader: BUILDING_FRAG,
       }),
@@ -3508,6 +4380,8 @@ export function City3D({
           uAtlas: { value: atlas.size },
           uCamOff: { value: new THREE.Vector3() },
           uSnap: { value: 1 },
+          uYou: { value: new THREE.Vector4() },
+          uGlass: { value: new THREE.Vector2(1, 1) },
         },
         vertexShader: SPRITE_VERT,
         fragmentShader: SPRITE_FRAG,
@@ -3580,6 +4454,8 @@ export function City3D({
 
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      const gone = hRef.current;
+      if (gone) for (const mesh of [...Object.values(gone.solids).map((own) => own.mesh), ...Object.values(gone.thick)]) scrap(gone, mesh);
       renderer.dispose();
       rt.dispose();
       cityRt.dispose();
@@ -3697,7 +4573,8 @@ export function City3D({
         id: "observatory", x: ox2, y: 0, z: oz2,
         frames: DOME_FRAMES, pick: () => 0,
         // on its own it opens now and then, to see what is up
-        seen: (_, t) => domeSeen(Math.max(glideAt(domeRef.current, t), t % 150 > 126 ? Math.min(1, (t % 150) - 126, 150 - (t % 150)) : 0), t),
+        seen: (_, t) => domeSeen(domeOpen(t), t),
+        solid: "observatory",
       });
     }
 
@@ -3726,6 +4603,7 @@ export function City3D({
         pick: () => 0,
         drift: (t) => ({ x: tramAt(t) * reach, y: 0, z: 0 }),
         seen: tramSeen,
+        solid: "tram",
       });
     }
 
@@ -4036,12 +4914,12 @@ export function City3D({
     }
     if (decor.cinema && plan.blocks.length > 0) {
       const at = standOn("cinema", Math.min(1, plan.blocks.length - 1), 5.6, true);
-      spots.push({ id: "cinema", x: at.x, y: 0, z: at.z, frames: [], pick: cinemaFrame, round: "cinema", way: screenWay(plan.lots, at) });
+      spots.push({ id: "cinema", x: at.x, y: 0, z: at.z, frames: [], pick: cinemaFrame, round: "cinema", solid: "cinema", way: screenWay(plan.lots, at) });
     }
     if (decor.carousel && plan.blocks.length > 0) {
       const at = standOn("carousel", plan.blocks.length - 1, 3.4, true);
       const ride = { id: "carousel" as const, x: at.x, y: 0, z: at.z, frames: CAROUSEL_FRAMES, pick: () => 0 };
-      spots.push({ ...ride, seen: (_, t) => carouselSeen(t) }, { ...ride, seen: (_, t) => roofSeen(t) });
+      spots.push({ ...ride, solid: "carousel", seen: (_, t) => carouselSeen(t) }, { ...ride, flat: true, seen: (_, t) => roofSeen(t) });
     }
     if (decor.rocket && plan.blocks.length > 0) {
       const at = standOn("rocket", plan.blocks.length - 1, 1.6, true);
@@ -4057,11 +4935,13 @@ export function City3D({
         pick: (t) => (flight(t).gone ? -1 : 0),
         drift: (t) => ({ x: 0, y: flight(t).up, z: 0 }),
         seen: (yaw, t) => rocketSeen(yaw, t, flightRef.current),
+        solid: "rocket",
       }, {
         id: "rocket", x: rx - GANTRY_OFF, y: 0.1, z: at.z,
         frames: STEAM_FRAMES,
         pick: () => 0,
         seen: (yaw, t) => gantrySeen(yaw, t, flightRef.current),
+        solid: "gantry",
       }, {
         goods: "rocket", x: rx, y: 0, z: at.z,
         frames: STEAM_FRAMES,
@@ -4160,7 +5040,7 @@ export function City3D({
 
     // your own house, from the first evening: it turns with the city
     const house = hasPet ? homeOf(plan.blocks) : null;
-    if (house) spots.push({ id: "house", x: house.x, y: 0, z: house.z, frames: [], pick: () => 0, round: "house" });
+    if (house) spots.push({ id: "house", x: house.x, y: 0, z: house.z, frames: [], pick: () => 0, round: "house", solid: "house" });
 
     // the island itself: a terrain-mapped plane with an organic coastline
     {
@@ -4500,7 +5380,7 @@ export function City3D({
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     const caster = new THREE.Raycaster();
-    caster.setFromCamera(ndc, h.camera);
+    caster.setFromCamera(ndc, glassOf(h));
     const hit = caster.intersectObject(h.mesh, false)[0];
     return hit?.instanceId === undefined ? null : (h.boxesPerInstance[hit.instanceId] ?? null);
   }, []);
@@ -4551,16 +5431,24 @@ export function City3D({
         if (c.kind === "bird") continue; // you can't greet a courier ship
         // aboard something you are not standing where your feet are
         if (c.kind === "you" && outingRef.current && aboard(outingRef.current)) continue;
+        // and from behind you are in your own way: it is the street ahead that was meant
+        if (c.kind === "you" && h.down) continue;
         const pos = projectCreature(c.key, lastDrawRef.current);
         if (!pos) continue;
-        const d = Math.hypot(pos.x - px, pos.y - py + 8); // aim at the body
+        // aim at the body: down in the street there is a good deal of it
+        const tall = h.down ? canvas.clientHeight * sizeAt(h, pos.gx, 1, pos.gz) * (SPRITE_WORLD_H[c.kind] ?? 1) : 0;
+        const d = h.down
+          ? Math.abs(pos.x - px) < Math.max(tall * 0.35, 16) && py > pos.y - 4 && py < pos.y + tall * 1.1 ? radius / (1 + tall) : Infinity
+          : Math.hypot(pos.x - px, pos.y - py + 8);
         if (d < bestD) {
           bestD = d;
           best = { key: c.key, kind: c.kind, seed: c.seed, x: pos.x, y: pos.y };
         }
       }
       const cat = projectCreature(PET_KEY, lastDrawRef.current);
-      if (cat && Math.hypot(cat.x - px, cat.y - py + 8) < bestD) best = { key: PET_KEY, kind: "cat", seed: 0, ...cat };
+      const catTall = cat && h.down ? canvas.clientHeight * sizeAt(h, cat.gx, 0.5, cat.gz) : 0;
+      if (cat && (h.down ? Math.abs(cat.x - px) < catTall * 0.5 && py > cat.y - 4 && py < cat.y + catTall * 1.1 : Math.hypot(cat.x - px, cat.y - py + 8) < bestD))
+        best = { key: PET_KEY, kind: "cat", seed: 0, x: cat.x, y: cat.y };
       return best;
     },
     [projectCreature],
@@ -4576,18 +5464,40 @@ export function City3D({
     const py = clientY - rect.top;
     const t = lastDrawRef.current / 1000;
     const yaw = settledYawRef.current;
-    // CSS pixels to a drawn one
-    const grain = (canvas.clientHeight / (h.camera.top - h.camera.bottom)) * TEXEL;
     const toward = (p: Ground) => p.x * Math.sin(yaw) + p.z * Math.cos(yaw);
     const lot = building ? stateRef.current.plan.lots.find((l) => l.file === building) : undefined;
     const hidden = (at: Ground) => lot !== undefined && toward(lot) > toward(at);
     /** drawn pixels right of and above the foot of a drawing */
     const from = (x: number, y: number, z: number) => {
-      const p = new THREE.Vector3(x, y, z).project(h.camera);
+      const p = new THREE.Vector3(x, y, z).project(glassOf(h));
+      if (p.z > 1) return { right: Infinity, up: Infinity }; // behind you
+      // CSS pixels to a drawn one
+      const grain = canvas.clientHeight * sizeAt(h, x, y, z) * TEXEL;
       return {
         right: (px - (p.x * 0.5 + 0.5) * canvas.clientWidth) / grain,
         up: ((-p.y * 0.5 + 0.5) * canvas.clientHeight - py) / grain,
       };
+    };
+    /** in the street: from your eye out through the finger */
+    const sight = () => {
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2((px / canvas.clientWidth) * 2 - 1, 1 - (py / canvas.clientHeight) * 2), h.walk);
+      return ray.ray;
+    };
+    /** the finger on a box. Where the glass is cleared round you, whatever is
+     *  nearer than you are is not what was meant: you can see past it */
+    const touches = (box: THREE.Box3, turn?: THREE.Matrix4): boolean => {
+      const ray = sight();
+      const eye = ray.origin.clone();
+      if (turn) ray.applyMatrix4(turn.clone().invert());
+      const on = ray.intersectBox(box, new THREE.Vector3());
+      if (!on) return false;
+      if (turn) on.applyMatrix4(turn);
+      const you = h.buildingMat!.uniforms.uYou.value as THREE.Vector4;
+      const right = ((px / canvas.clientWidth) * 2 - 1 - you.x) * (canvas.clientWidth / canvas.clientHeight);
+      const up = 1 - (py / canvas.clientHeight) * 2 - you.y;
+      const cleared = you.w > 0 && Math.hypot(right * 1.25, up * 0.8) < 0.27;
+      return !(cleared && eye.distanceTo(on) < you.z - 0.7);
     };
     /** a drawing that moves: its foot, when the finger is on its ink */
     const onSpot = (sp: Handles["animSpots"][number]): Ground | null => {
@@ -4596,6 +5506,25 @@ export function City3D({
       const d = sp.drift?.(t);
       const at = { x: sp.x + (d?.x ?? 0), z: sp.z + (d?.z ?? 0) };
       const y = sp.y + (d?.y ?? 0);
+      const real = h.down && sp.solid && h.solids[sp.solid]?.mesh;
+      if (h.down && (real || sp.flat)) {
+        if (!real || !real.visible || hidden(at)) return null;
+        return touches(new THREE.Box3().setFromObject(real).expandByScalar(0.1)) ? at : null;
+      }
+      const cut = h.down && sp.seen ? h.thick[sp.seen(yaw, t).name] : undefined;
+      if (cut) {
+        // it stands along the street, so the finger is laid against that, not
+        // against the drawing that faced you from the map
+        if (!cut.visible || hidden(at)) return null;
+        cut.geometry.computeBoundingBox();
+        const box = cut.geometry.boundingBox!.clone().expandByScalar(2);
+        const m = new THREE.Matrix4();
+        for (let i = 0; i < cut.count; i += 1) {
+          cut.getMatrixAt(i, m);
+          if (Math.hypot(m.elements[12] - at.x, m.elements[14] - at.z) < 0.1 && touches(box, m)) return at;
+        }
+        return null;
+      }
       const reach = [0, -2, 2];
       const round = sp.round && h.rounds?.[sp.round];
       if (round) {
@@ -4635,7 +5564,16 @@ export function City3D({
     const under = underFinger(clientX, clientY, building);
     if (!h || !canvas || !under) return null;
     const { py } = under;
-    for (const sp of h.animSpots) if (sp.id && under.onSpot(sp)) return { id: sp.id };
+    let first: { id: OutingId; off: number } | null = null;
+    for (const sp of h.animSpots) {
+      const at = sp.id && under.onSpot(sp);
+      if (!sp.id || !at) continue;
+      if (!h.down) return { id: sp.id };
+      // one behind another, down in the street: the nearer
+      const off = Math.hypot(at.x - h.walk.position.x, at.z - h.walk.position.z);
+      if (!first || off < first.off) first = { id: sp.id, off };
+    }
+    if (first) return { id: first.id };
     // out on the bicycle: it is wherever you are
     const out = outingRef.current?.ride && outingRef.current.phase === "there" ? outingRef.current : null;
     if (out && under.onSmall("ride_8_0", out.at)) return { id: out.id, bench: out.bench };
@@ -4755,15 +5693,24 @@ export function City3D({
     const { plan: pl } = stateRef.current;
     const t = lastDrawRef.current / 1000;
     const from = whereYouAre(you, t);
-    const yaw = settledYawRef.current;
-    const near = Math.cos(yaw) > -0.1 ? 1 : -1; // the side of a tram line you are seen on
+    const st = streetRef.current;
+    /** you are seen from behind the whole time, and things stand as they stand */
+    const down = st.want && staysDown(id);
+    const yaw = down ? standsAt(id, 1) : st.p > 0 ? mapHeading(yawRef.current, st.map) : settledYawRef.current;
+    const near = down && spot ? (from.z < spot.z ? -1 : 1) : Math.cos(yaw) > -0.1 ? 1 : -1; // the side of a tram line you are seen on
     // round to the side of it you get on at
     const foot = isToy(id) ? turned({ x: TOY_FOOT[id].across * TEXEL, z: TOY_FOOT[id].near }, yaw) : null;
     // behind your chair, whichever way the screen faces
     const way = h.animSpots.find((s) => s.id === "cinema")?.way ?? 0;
     const aisle = turned({ x: cinemaSeat.x, z: cinemaSeat.z + 0.65 }, way);
-    if (id === "cinema" && spot) yawTargetRef.current = screenView(pl.lots, spot, way, yawTargetRef.current);
-    const goal = !spot
+    if (id === "cinema" && spot && !down) yawTargetRef.current = screenView(pl.lots, spot, way, yawTargetRef.current);
+    /** down here you go to the side of it you are on */
+    const side = spot ? Math.atan2(from.x - spot.x, from.z - spot.z) : 0;
+    const beside = (way: number, far: number) => ({ x: spot!.x + Math.sin(way) * far, z: spot!.z + Math.cos(way) * far });
+    const goal = down && id === "carousel" ? beside(side, RIDE.DISC * TEXEL + 0.35)
+      : down && id === "ferris" ? beside(Math.cos(side - yaw) < 0 ? yaw + Math.PI : yaw, 1.3)
+      : down && id === "observatory" ? beside(yaw, 1.8)
+      : !spot
       ? { x: from.x - Math.sin(yaw) * 9, z: from.z - Math.cos(yaw) * 9 } // up the screen: that is where it hangs
       : id === "cinema" ? { x: spot.x + aisle.x, z: spot.z + aisle.z }
       : id === "carousel" ? { x: spot.x + Math.sin(yaw) * 1.4, z: spot.z + Math.cos(yaw) * 1.4 }
@@ -4784,7 +5731,16 @@ export function City3D({
     setOffRef.current = true;
     leaveAtRef.current = null;
     offsetRef.current.delete(you.key);
+    if (down) {
+      st.follow = true;
+      st.look = null;
+      st.spin = 0;
+      if (o.phase === "there") lookOnRef.current(o); // it is up in the sky: no need to go anywhere
+      loopRef.current?.();
+      return;
+    }
     alongRef.current = true;
+    askStreet(false); // up there only the map has room for it
     if (!overhead(id)) {
       // the camera waits for you there
       const to = o.path[o.path.length - 1] ?? goal;
@@ -4801,7 +5757,7 @@ export function City3D({
       }
     }
     loopRef.current?.();
-  }, [whereYouAre]);
+  }, [whereYouAre, askStreet]);
 
   startOutingRef.current = startOuting;
 
@@ -4839,14 +5795,15 @@ export function City3D({
     const things = inTheWay();
     const t = lastDrawRef.current / 1000;
     const shows = (p: Ground) => {
-      const v = new THREE.Vector3(p.x, 0.8, p.z).project(h.camera);
-      return Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15;
+      const v = new THREE.Vector3(p.x, 0.8, p.z).project(glassOf(h));
+      return v.z < 1 && Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15;
     };
     const start = whereYouAre(you, t);
     const { from, path } = nearer(start, wayTo(pl, things, start, to), shows);
     outingRef.current = {
       ...setOff("stroll", from, path, t),
-      facing: settledYawRef.current, // and then you look round
+      // and then you look round, unless somebody is behind you
+      facing: streetRef.current.want ? Math.atan2(to.x - (path.at(-2) ?? from).x, to.z - (path.at(-2) ?? from).z) : settledYawRef.current,
       ...(to.yard && { stay: YARD_SECONDS }),
     };
     you.stand = from;
@@ -4854,10 +5811,161 @@ export function City3D({
     leaveAtRef.current = null;
     offsetRef.current.delete(you.key);
     alongRef.current = false;
+    streetRef.current.follow = true;
     loopRef.current?.();
     return true;
   }, [whereYouAre, standAt]);
   strollToRef.current = strollTo;
+  standAtRef.current = standAt;
+  /** down in the street: a few steps on, the way you are looking */
+  const walkOn = useCallback(() => {
+    const { x, z } = youRef.current;
+    return strollTo({ x: x - Math.sin(yawRef.current) * 7, z: z - Math.cos(yawRef.current) * 7 });
+  }, [strollTo]);
+  /** the finger has been down long enough: off you go, the way you look */
+  const startStride = useCallback((finger: number, x: number) => {
+    const h = hRef.current;
+    const terr = terrainRef.current;
+    const st = streetRef.current;
+    const drag = dragRef.current;
+    if (!h || !terr || !drag || drag.moved || st.p !== 1 || !st.want || encRef.current || !streetFree()) return;
+    drag.moved = true; // whatever comes of it, letting go is no tap
+    if (!onGroundTap?.(youRef.current.x, youRef.current.z, true)) return;
+    const out = outingRef.current;
+    const t = lastDrawRef.current / 1000;
+    if (out && aboard(out) && (airborne(out, t) || out.id === "house")) {
+      // down first; and out at the door, for the lens looks in at it
+      outingRef.current = airborne(out, t) ? letDown(out, t) : stepOffRef.current(out);
+      loop();
+      return;
+    }
+    st.look = { yaw: null, tilt: streetTilt };
+    const land = (p: Ground) => {
+      const i = Math.floor(((p.x - terr.minX) / terr.worldW) * terr.w);
+      const j = Math.floor(((p.z - terr.minZ) / terr.worldH) * terr.h);
+      const id = i < 0 || j < 0 || i >= terr.w || j >= terr.h ? 0 : terr.data[j * terr.w + i];
+      return id === T_GRASS || id === T_PATH || id === T_PLAZA;
+    };
+    const wide: Record<string, number> = { carousel: RIDE.DISC * TEXEL + 0.3, observatory: 1.5, rocket: 1 };
+    const things: GoRound[] = [
+      ...h.trees.map((o) => ({ x: o.x, z: o.z, r: 0.6 })),
+      ...ornamentsRef.current.map((o) => ({ x: o.x, z: o.z, r: 0.8 })),
+      // the tram is never where it was: nobody waits for it to have gone by
+      ...h.animSpots.filter((o) => o.y < 1 && o.solid !== "tram" && o.solid !== "house").flatMap((o): GoRound[] =>
+        o.solid === "cinema"
+          ? [-1, -0.5, 0, 0.5, 1].map((k) => {
+              const p = turned({ x: (k * SCREEN.w) / 2, z: -SCREEN.back }, o.way ?? 0);
+              return { x: o.x + p.x, z: o.z + p.z, r: 0.7 };
+            })
+          : [{ x: o.x, z: o.z, r: wide[o.solid ?? ""] ?? 0.8 }]),
+    ];
+    st.follow = false;
+    st.spin = 0;
+    thenRef.current = null;
+    nextRef.current = null;
+    calledRef.current = null;
+    standStill(yawRef.current + Math.PI);
+    strideRef.current = {
+      finger, x0: x, x, since: lastDrawRef.current / 1000, gone: 0,
+      may: treads(stateRef.current.plan, things, land, ornamentsRef.current.some((o) => o.id === "nest")),
+    };
+    onStride?.();
+    loop();
+  }, [loop, onGroundTap, onStride, standStill]);
+  const endStride = useCallback(() => {
+    if (!strideRef.current) return;
+    strideRef.current = null;
+    if (encRef.current) return;
+    const at = { x: youRef.current.x, z: youRef.current.z };
+    standStill(yawRef.current + Math.PI);
+    // not in the middle of the rails, nor half in a hedge
+    const clear = standAtRef.current(at);
+    if (clear && Math.hypot(clear.x - at.x, clear.z - at.z) > 0.35) {
+      strollToRef.current(clear);
+      streetRef.current.follow = false;
+    }
+    loopRef.current?.();
+  }, [standStill]);
+  endStrideRef.current = endStride;
+  useEffect(() => {
+    // called away with the finger still down: nobody will say it was lifted
+    const away = () => endStrideRef.current();
+    window.addEventListener("blur", away);
+    document.addEventListener("visibilitychange", away);
+    return () => {
+      window.removeEventListener("blur", away);
+      document.removeEventListener("visibilitychange", away);
+    };
+  }, []);
+  /** whether a finger is on you, seen from behind. What comes between is drawn
+   *  thin enough to look through, so it does not count */
+  const onMyBack = (clientX: number, clientY: number): boolean => {
+    const h = hRef.current;
+    const canvas = canvasRef.current;
+    if (!h?.down || !canvas || encRef.current || (outingRef.current && aboard(outingRef.current))) return false;
+    const rect = canvas.getBoundingClientRect();
+    const { x, y, z } = youRef.current;
+    const feet = new THREE.Vector3(x, y, z).project(h.walk);
+    const tall = canvas.clientHeight * sizeAt(h, x, y + 1, z) * SPRITE_WORLD_H.you;
+    const dx = clientX - rect.left - ((feet.x + 1) / 2) * canvas.clientWidth;
+    const up = ((1 - feet.y) / 2) * canvas.clientHeight - (clientY - rect.top);
+    return Math.abs(dx) < tall * 0.3 && up > 0 && up < tall * 1.05;
+  };
+
+  /** whether it is on the arrow: a finger wide, at least */
+  const arrowUnder = (clientX: number, clientY: number): Play | null => {
+    const h = hRef.current;
+    const canvas = canvasRef.current;
+    const arrow = arrowRef.current;
+    if (!h?.down || !canvas || !arrow) return null;
+    const rect = canvas.getBoundingClientRect();
+    const p = new THREE.Vector3(arrow.on.x, arrow.on.y + 0.35, arrow.on.z);
+    p.project(h.walk);
+    if (p.z > 1) return null;
+    const off = Math.hypot(((p.x + 1) / 2) * canvas.clientWidth - clientX + rect.left, ((1 - p.y) / 2) * canvas.clientHeight - clientY + rect.top);
+    return off < 30 ? arrow.at : null;
+  };
+
+  /** two fingers, or a mouse, take hold of the lens */
+  const holdStreet = useCallback((y: number, at: number): boolean => {
+    const st = streetRef.current;
+    if (st.p === 0 || !st.want) {
+      const may = readyStreet();
+      if (may !== true) {
+        if (may) onStreetRef.current?.(may);
+        return false;
+      }
+    } else if (st.p === 1) {
+      st.map = mapHeading(yawRef.current, st.map);
+      st.way = yawRef.current;
+    }
+    st.tween = null;
+    st.hand = { from: st.p, y, at: y, t: at, speed: 0 };
+    return true;
+  }, [readyStreet]);
+  const tipStreet = useCallback((y: number, at: number) => {
+    const st = streetRef.current;
+    const hand = st.hand;
+    if (!hand) return;
+    const tall = canvasRef.current?.clientHeight ?? 800;
+    const p = tipped(hand.from, y - hand.y, tall);
+    const dt = Math.max(1, at - hand.t) / 1000;
+    hand.speed += ((p - st.p) / dt - hand.speed) * Math.min(1, dt / 0.06);
+    hand.at = y;
+    hand.t = at;
+    st.p = p;
+    loopRef.current?.();
+  }, []);
+  /** and let go of it: on to whichever end it was going for */
+  const dropStreet = useCallback((at: number) => {
+    const st = streetRef.current;
+    const hand = st.hand;
+    if (!hand) return;
+    st.hand = null;
+    const on = landsDown(st.p, hand.from, at - hand.t > 90 ? 0 : hand.speed);
+    st.tween = null;
+    askStreet(on);
+  }, [askStreet]);
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
     if (stateRef.current.replay) return; // it is being shown to you: nothing here to tap or drag
@@ -4874,6 +5982,7 @@ export function City3D({
       return;
     }
     endPress();
+    endStride(); // a second finger, or one that was never seen to lift
     if (pointersRef.current.size === 2) {
       // second finger: switch from drag to pinch-zoom
       if (encRef.current) encRef.current.viewBack = null;
@@ -4889,6 +5998,11 @@ export function City3D({
         pz: panRef.current.z,
         ang: Math.atan2(b.y - a.y, b.x - a.x),
         yaw: yawRef.current,
+        from: [{ ...a }, { ...b }],
+        kind: null,
+        back: streetRef.current.back,
+        last: -1,
+        alone: 0,
       };
       dragRef.current = null;
       return;
@@ -4901,15 +6015,29 @@ export function City3D({
       pan: event.shiftKey || event.button === 1 || event.pointerType === "touch",
       px: panRef.current.x,
       pz: panRef.current.z,
+      tilt: streetRef.current.tilt,
+      tip: false,
+      t: event.timeStamp,
     };
-    if (onMove && event.button === 0 && !event.shiftKey && !heldRef.current && !overtureStopRef.current && !overtureHoldRef.current && !wonderRef.current && !encRef.current) {
+    streetRef.current.spin = 0;
+    if (onMove && streetRef.current.p === 0 && event.button === 0 && !event.shiftKey && !heldRef.current && !overtureStopRef.current && !overtureHoldRef.current && !wonderRef.current && !encRef.current) {
       const id = pickMovable(event.clientX, event.clientY);
       if (id) pressRef.current = { id, x: event.clientX, y: event.clientY, timer: window.setTimeout(pickUp, HOLD_MS) };
+    }
+    const out = outingRef.current;
+    if (streetRef.current.p === 1 && streetRef.current.want && event.button === 0 && !encRef.current && !(out && aboard(out) && !staysDown(out.id)) && !stateRef.current.writeMode) {
+      const { pointerId, clientX, clientY } = event;
+      const timer = window.setTimeout(() => {
+        const on = pointersRef.current.get(pointerId);
+        pressRef.current = null;
+        if (on) startStride(pointerId, on.x);
+      }, STRIDE_MS);
+      pressRef.current = { id: "", x: clientX, y: clientY, timer };
     }
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {}
-  }, [endPress, letGo, onMove, pickMovable, pickUp]);
+  }, [endPress, endStride, letGo, onMove, pickMovable, pickUp, startStride]);
 
   const onPointerMove = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -4924,6 +6052,15 @@ export function City3D({
         loop();
         return;
       }
+      const led = strideRef.current;
+      if (led) {
+        if (event.pointerId !== led.finger) return;
+        led.x = event.clientX;
+        // gone well past a full turn: the middle comes along, so that turning
+        // back answers at once
+        led.x0 = Math.min(led.x + STEER_FULL, Math.max(led.x - STEER_FULL, led.x0));
+        return;
+      }
       const press = pressRef.current;
       if (press && event.isPrimary) {
         // a resting finger is never quite still
@@ -4935,6 +6072,25 @@ export function City3D({
         const [a, b] = [...pointersRef.current.values()];
         const pinch = pinchRef.current;
         const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        const st = streetRef.current;
+        if (!pinch.kind) {
+          pinch.alone = pinch.last === event.pointerId ? pinch.alone + 1 : 1;
+          pinch.last = event.pointerId;
+          const kind = twoFingers(pinch.from, [a, b], st.p > 0, pinch.alone);
+          if (!kind) return;
+          pinch.kind = kind === "tilt" && !holdStreet((a.y + b.y) / 2, event.timeStamp) ? "map" : kind;
+          // from here on, or the first few points would come all at once
+          Object.assign(pinch, { dist, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, ang: Math.atan2(b.y - a.y, b.x - a.x) });
+        }
+        if (pinch.kind === "tilt") {
+          tipStreet((a.y + b.y) / 2, event.timeStamp);
+          return;
+        }
+        if (st.p > 0) {
+          if (st.p === 1 && dist > 0) st.back = clampBack(pinch.back * (pinch.dist / dist));
+          loop();
+          return;
+        }
         if (pinch.dist > 0 && dist > 0) {
           viewGoalRef.current = null;
           viewRef.current = clampView(pinch.view * (pinch.dist / dist));
@@ -4976,9 +6132,35 @@ export function City3D({
       if (drag) {
         const dx = event.clientX - drag.x;
         const dy = event.clientY - drag.y;
-        if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+        const first = !drag.moved && Math.abs(dx) + Math.abs(dy) > 4;
+        if (first) drag.moved = true;
         if (drag.moved) {
           event.currentTarget.style.cursor = "";
+          const st = streetRef.current;
+          if (drag.tip) {
+            tipStreet(event.clientY, event.timeStamp);
+            return;
+          }
+          if (st.p > 0) {
+            // looking about: what you take hold of stays under your finger
+            if (st.p < 1) return;
+            if (first) Object.assign(drag, { x: event.clientX, y: event.clientY, yaw: yawRef.current });
+            const yaw = drag.yaw + (event.clientX - drag.x) * LOOK;
+            const dt = Math.max(1, event.timeStamp - drag.t) / 1000;
+            st.spin += ((yaw - yawRef.current) / dt - st.spin) * Math.min(1, dt / 0.05);
+            drag.t = event.timeStamp;
+            st.follow = false;
+            st.look = null;
+            st.tilt = clampTilt(drag.tilt - (event.clientY - drag.y) * LOOK * 0.6);
+            yawRef.current = yawTargetRef.current = yaw;
+            loop();
+            return;
+          }
+          // with a mouse, straight up does what two fingers do
+          if (first && !drag.pan && dy < 0 && -dy > Math.abs(dx) * 1.6 && holdStreet(event.clientY, event.timeStamp)) {
+            drag.tip = true;
+            return;
+          }
           if (drag.pan) {
             panTargetRef.current = null;
             alongRef.current = false;
@@ -5018,13 +6200,18 @@ export function City3D({
         pickNest(event.clientX, event.clientY, null, true));
       event.currentTarget.style.cursor = answers ? "pointer" : "";
     },
-    [loop, onHover, raycast, clampView, turnTo, endPress, panTo, pickCreature, pickOuting, pickNest],
+    [loop, onHover, raycast, clampView, turnTo, endPress, panTo, pickCreature, pickOuting, pickNest, holdStreet, tipStreet],
   );
 
   const onPointerUp = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
       pointersRef.current.delete(event.pointerId);
       endPress();
+      if (strideRef.current) {
+        endStride();
+        dragRef.current = null;
+        return;
+      }
       if (heldRef.current && heldRef.current.since === null) {
         heldRef.current.finger = { x: event.clientX, y: event.clientY };
         letGo(true);
@@ -5032,7 +6219,8 @@ export function City3D({
       }
       if (pointersRef.current.size < 2 && pinchRef.current) {
         pinchRef.current = null;
-        scheduleViewSnap();
+        if (streetRef.current.hand) dropStreet(event.timeStamp);
+        else if (streetRef.current.p === 0) scheduleViewSnap();
       }
       if (gestureRef.current) {
         // this finger is ending a two-finger gesture, not making a point.
@@ -5045,6 +6233,15 @@ export function City3D({
       const drag = dragRef.current;
       dragRef.current = null;
       if (!drag) return; // a tap goes down here before it comes up
+      if (drag.tip) {
+        dropStreet(event.timeStamp);
+        return;
+      }
+      if (drag.moved && streetRef.current.p > 0) {
+        if (event.timeStamp - drag.t > 80) streetRef.current.spin = 0; // it had come to rest
+        loop();
+        return;
+      }
       if (drag.moved) {
         if (!drag.pan) {
           // snap yaw to the nearest 45° detent
@@ -5059,8 +6256,18 @@ export function City3D({
         onPlace?.(g && cellUnder(spots, g));
         return;
       }
+      const arrow = arrowUnder(event.clientX, event.clientY);
+      if (arrow) {
+        if (onOutingTap?.(arrow.id)) startOuting(arrow.id, arrow.bench);
+        return;
+      }
       // residents first — they are small targets, buildings are not
       const creature = pickCreature(event.clientX, event.clientY);
+      // your own back is in the way of the street ahead, and that is what was meant
+      if (onMyBack(event.clientX, event.clientY)) {
+        if (onGroundTap?.(youRef.current.x, youRef.current.z, true) && walkOn()) onStroll?.();
+        return;
+      }
       const out = outingRef.current;
       const t = lastDrawRef.current / 1000;
       const up = out !== null && airborne(out, t);
@@ -5097,6 +6304,15 @@ export function City3D({
         ? null
         : pickOuting(event.clientX, event.clientY, hit === "__billboard__" ? null : hit);
       const same = venue && out?.id === venue.id && (!venue.bench || (out.bench?.x === venue.bench.x && out.bench.z === venue.bench.z));
+      if (streetRef.current.p > 0 && streetRef.current.want && out && aboard(out) && !out.ride) {
+        // down here there is no key for it: a touch anywhere, and you are off
+        if (t - out.since > 1 && onGroundTap?.(youRef.current.x, youRef.current.z, true)) {
+          outingRef.current = up ? letDown(out, t) : stepOffRef.current(out);
+          onStroll?.();
+          loop();
+        }
+        return;
+      }
       if (same && out.phase !== "home") {
         // on your way, or there: a touch of what you are riding lets you off
         if (aboard(out) && t - out.since > 1) {
@@ -5126,8 +6342,10 @@ export function City3D({
         return;
       }
       if (!hit && onGroundTap) {
-        const g = groundPoint(event.clientX, event.clientY);
-        const day = g !== null && stateRef.current.plan.blocks.some((b) => g.x >= b.x && g.x < b.x + BLOCK_SPAN_X && g.z >= b.z && g.z < b.z + BLOCK_SPAN_Z);
+        const walking = streetRef.current.p > 0;
+        const far = groundPoint(event.clientX, event.clientY);
+        const g = far && walking ? inSight(youRef.current, far) : far;
+        const day = g !== null && !walking && stateRef.current.plan.blocks.some((b) => g.x >= b.x && g.x < b.x + BLOCK_SPAN_X && g.z >= b.z && g.z < b.z + BLOCK_SPAN_Z);
         if (up) {
           calledRef.current = null; // never mind
           nextRef.current = null;
@@ -5153,10 +6371,10 @@ export function City3D({
           return;
         }
         // nobody else wants that touch: you walk there
-        if (g && onGroundTap(g.x, g.z) && strollTo(g)) onStroll?.();
+        if (g && onGroundTap(g.x, g.z, walking) && strollTo(g)) onStroll?.();
       }
     },
-    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, standAt, strollTo, onStroll, onBillboardTap, pickOuting, pickNest, startOuting, onOutingTap, onNestTap, endPress, letGo, onPlace],
+    [loop, onOpen, raycast, scheduleViewSnap, pickCreature, onCreatureTap, groundPoint, onGroundTap, standAt, strollTo, onStroll, onBillboardTap, pickOuting, pickNest, startOuting, onOutingTap, onNestTap, endPress, endStride, letGo, onPlace, dropStreet, walkOn],
   );
 
   /** pan in camera-relative screen axes → world */
@@ -5182,6 +6400,14 @@ export function City3D({
   const onWheel = useCallback(
     (event: React.WheelEvent<HTMLCanvasElement>) => {
       if (stateRef.current.replay) return;
+      if (streetRef.current.p > 0) {
+        const st = streetRef.current;
+        if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) yawTargetRef.current -= event.deltaX * 0.003;
+        else st.back = clampBack(st.back * (event.deltaY > 0 ? 1.06 : 0.94));
+        st.follow = false;
+        loop();
+        return;
+      }
       // horizontal scroll pans; vertical zooms (pinch on trackpads too)
       if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
         panBy(event.deltaX * 1.4, 0);
@@ -5207,6 +6433,18 @@ export function City3D({
         target?.isContentEditable
       )
         return;
+      if (streetRef.current.p > 0) {
+        if (stateRef.current.writeMode) return;
+        const turn = { ArrowLeft: 1, ArrowRight: -1, q: 1, Q: 1, e: -1, E: -1, ArrowDown: 4 }[event.key];
+        if (turn) {
+          streetRef.current.follow = false;
+          yawTargetRef.current += turn * YAW_DETENT;
+          loop();
+        } else if (event.key === "ArrowUp") {
+          if (onGroundTap?.(youRef.current.x, youRef.current.z, true)) walkOn();
+        } else if (event.key === "Escape" && !encRef.current) askStreet(false);
+        return;
+      }
       const step = 90;
       if (event.key === "ArrowLeft") panBy(-step, 0);
       else if (event.key === "ArrowRight") panBy(step, 0);
@@ -5222,7 +6460,7 @@ export function City3D({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [panBy, loop]);
+  }, [panBy, loop, askStreet, walkOn, onGroundTap]);
 
   /* every finger leaves for itself. A lifted finger also "leaves", and that
      used to end the whole gesture: the second one to lift from a pinch then
@@ -5230,10 +6468,12 @@ export function City3D({
   const onPointerLeave = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
     pointersRef.current.delete(event.pointerId);
     endPress();
+    if (strideRef.current?.finger === event.pointerId) endStride();
     letGo(false);
-    if (pointersRef.current.size < 2 && pinchRef.current) {
+    if (pointersRef.current.size < 2 && (pinchRef.current || (streetRef.current.hand && pointersRef.current.size === 0))) {
       pinchRef.current = null;
-      scheduleViewSnap();
+      if (streetRef.current.hand) dropStreet(event.timeStamp);
+      else if (streetRef.current.p === 0) scheduleViewSnap();
     }
     if (pointersRef.current.size === 0) {
       dragRef.current = null;
@@ -5243,7 +6483,7 @@ export function City3D({
       hoverRef.current = null;
       onHover(null, 0, 0);
     }
-  }, [onHover, scheduleViewSnap, endPress, letGo]);
+  }, [onHover, scheduleViewSnap, endPress, letGo, dropStreet]);
 
   return (
     <canvas

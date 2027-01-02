@@ -87,10 +87,12 @@ const FACES: Face[] = [
   ...box(DOOR_X - DOOR.w / 2 - 0.12, 0, Z, DOOR.w + 0.24, 0.12, 0.42, (_s, _k, lit) => ["9", "8"][lit], () => "6"),
 ];
 
+export const HOUSE_FACES = FACES;
+
 /** shut: nobody in, a lamp left on; open: somebody in the doorway; home: you
  *  are in, and every light is on */
 export type HouseState = "shut" | "open" | "home";
-const LIGHTS: Record<HouseState, Record<string, string>> = {
+export const LIGHTS: Record<HouseState, Record<string, string>> = {
   shut: { U: "f", L: "e", D: "c", W: "f", K: "7" },
   open: { U: "f", L: "e", D: "f", W: "g", K: "f" },
   home: { U: "g", L: "f", D: "d", W: "g", K: "7" },

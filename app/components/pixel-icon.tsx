@@ -64,7 +64,7 @@ export function PixelIcon({
     <canvas
       ref={ref}
       className="depot-thumb"
-      style={{ width: Math.round(w0 * scale), height: Math.round(h0 * scale) }}
+      style={dot ? { width: w0 * dot, height: h0 * dot } : { width: Math.round(w0 * scale), height: Math.round(h0 * scale) }}
       aria-hidden="true"
     />
   );

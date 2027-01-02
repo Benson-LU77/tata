@@ -365,6 +365,13 @@ const scenery: Face[] = [
 ];
 const fronts: Face[] = litFront.map((rows) => ({ o: [-W / 2, UP, -BACK], a: [W, 0, 0], b: [0, H, 0], paint: papered(rows, H) }));
 
+/** all of it with this picture on */
+export const cinemaFaces = (frame: number): Face[] => [fronts[frame], ...scenery];
+/** the people, where they sit, and what each is drawn as from this side */
+export const CINEMA_CROWD = CROWD.map(([r, i]) => ({ x: ROWS[r].at[i], y: 0.36, z: ROWS[r].z }));
+export const CROWD_PX: Record<string, string[]> = Object.fromEntries(
+  dressed.flatMap((one, n) => Object.entries(one).map(([way, rows]) => [`crowd_${n}_${way}`, rows])));
+
 /** the whole place from `yaw`, counted from straight in front of the screen */
 export function drawCinema(into: Uint8Array, yaw: number, frame: number): View {
   const c = Math.cos(yaw);
