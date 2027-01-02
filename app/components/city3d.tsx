@@ -14,6 +14,7 @@ import {
 import { type Hop, HOP, SINK, grounded, hopAt, hopStep } from "../lib/city/hop";
 import { nearer, stepOn, strollSpot, throughGate, treads, type Round as GoRound } from "../lib/city/stroll";
 import { type SpriteAtlas, buildAtlas } from "../lib/city/sprites/atlas";
+import { DRIPS, LID, wetName } from "../lib/city/sprites/brolly";
 import { SPRITES, SPRITE_WORLD_H, TEXEL, spriteHeight } from "../lib/city/sprites/data";
 import {
   type Perch, BURSTS, BURST_SIZE, BURST_STEPS, TRAM_VIEWS, TRAM_WIRE,
@@ -147,6 +148,7 @@ uniform float uMode;  // 0 the city, 1 the sky behind it
 uniform vec4 uLens;   // picture to screen: scale, then offset
 uniform vec2 uGrid;   // keeps the dither nailed to the ground as it slides
 uniform vec3 uSky;    // owned sky: x sister planet, y periodic comet, z aurora
+uniform float uRain;  // it is raining, and you are under it
 uniform vec3 uTurn;   // down in the street it goes round: screens right, screens up, and how many make it whole
 
 float bayer(vec2 p) {
@@ -172,6 +174,11 @@ float rays(float x) {
   float i = floor(x);
   float f = fract(x);
   return mix(hash21(vec2(mod(i, 251.0), 3.0)), hash21(vec2(mod(i + 1.0, 251.0), 3.0)), f * f * (3.0 - 2.0 * f));
+}
+
+float puff(vec2 p) {
+  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + 1.0), u.x), u.y);
 }
 
 // one curtain of the northern lights: how bright, this far along and up
@@ -335,6 +342,15 @@ void main() {
       float glow = max(curtain(ax, suv.y, 0.0), curtain(ax, suv.y, 1.0) * 0.7) * meets;
       float tone = floor(glow * 11.0 + bayer(vp) * 0.9 + 0.2);
       if (tone > 0.5 && lum < 0.36) ink = min(tone, 7.0);
+    }
+
+    // rain clouds, long and ragged, going over. What you have earned shines through
+    if (uRain > 0.5) {
+      vec2 q = vec2(vp.x / uRes.y + uTime * 0.004, suv.y);
+      float n = puff(q * vec2(2.6, 9.0)) * 0.55 + puff(q * vec2(7.0, 21.0) + 31.0) * 0.28 + puff(q * vec2(19.0, 47.0) + 77.0) * 0.17;
+      n = n * (uTurn.z > 0.5 ? 0.3 + 0.7 * smoothstep(0.0, 0.7, meets) : 1.0) + bayer(vp) * 0.05;
+      float cloud = n > 0.62 ? 3.0 : n > 0.53 ? 2.0 : n > 0.42 ? 1.0 : 0.0;
+      if (cloud > 0.5) { lum = 0.0; ink = cloud; } else lum = min(lum, 0.3);
     }
 
     // constellations: one lights per level and never goes dark —
@@ -515,6 +531,9 @@ void main() {
   vLocal = position * vSize;
   vTint = aTint;
   vInfo = aInfo;
+#ifdef MIRROR
+  w.y = -w.y; // the same city, hanging under the street
+#endif
   gl_Position = projectionMatrix * viewMatrix * w;
 }
 `;
@@ -540,6 +559,7 @@ uniform float uSkin;
 uniform vec2 uGrid; // the picture's place on the ground's pixel grid, mod 4
 uniform float uTime;
 uniform float uWx;
+uniform float uDown; // 1 down in the street
 
 const float COL = 0.375;
 const float PXU = 0.0937;  // one pixel across a wall
@@ -557,6 +577,11 @@ float lamp(vec2 cell, float chance) {
 }
 
 void main() {
+#ifdef MIRROR
+  if (vInfo.z > 6.5 && vInfo.z < 7.5) discard;
+  if (vWorld.y < 0.02) discard;
+#endif
+  bool st = uDown > 0.5;
   if (uYou.w > 0.0) {
     float off = 1.0 / gl_FragCoord.w;
     vec2 to = (gl_FragCoord.xy / uGlass.xy * 2.0 - 1.0 - uYou.xy) * vec2(uGlass.x / uGlass.y, 1.0);
@@ -648,8 +673,10 @@ void main() {
         if (inside && cf > 0.25 && cf < 0.75) {
           if (f > 0.3 && f < 0.8) {
             L = f > 0.64 ? glass : glass + 0.6;
-            if (lamp(cell, chance) > 0.5) glow = lit;
-          } else if (f > 0.14 && f <= 0.3) L += 1.0;
+            if (lamp(cell, chance) > 0.5) glow = st && f > 0.64 ? 6.0 : lit;
+          } else if (st && f > 0.17 && f <= 0.3) L += 1.6;
+          else if (st && f <= 0.17) L -= 1.0;
+          else if (!st && f > 0.14 && f <= 0.3) L += 1.0;
         }
       } else if (style < 1.5) {
         // brick: courses, a stone band each storey
@@ -660,8 +687,8 @@ void main() {
         if (f < 0.16) L += 1.6;
         if (inside && cf > 0.25 && cf < 0.75 && f > 0.36 && f < 0.86) {
           L = glass;
-          if (lamp(cell, chance) > 0.5) glow = lit;
-        }
+          if (lamp(cell, chance) > 0.5) glow = st && f > 0.7 ? 6.0 : lit;
+        } else if (st && inside && cf > 0.25 && cf < 0.75 && f > 0.2 && f <= 0.36) L += 1.6;
       } else if (style < 2.5) {
         // glass tower: slim mullions, a slab line per storey, the sky
         // lying across it in one long diagonal
@@ -676,7 +703,7 @@ void main() {
         // offices: long dark ribbons between concrete, desks still lit
         if (u > 0.16 && w - u > 0.16 && down > 0.2 && f > 0.3 && f < 0.8) {
           L = cf < 0.25 ? glass + 1.0 : glass;
-          if (cf >= 0.25 && lamp(cell, chance) > 0.5) glow = lit;
+          if (cf >= 0.25 && lamp(cell, chance) > 0.5) glow = st && f > 0.64 ? 6.0 : lit;
         } else if (f > 0.8) L -= 1.0;
         else if (f < 0.16) L += 1.0;
       } else {
@@ -705,7 +732,11 @@ void main() {
       L = side ? 3.0 : 5.0;
       if (up > 0.46) {
         float k = floor(u / PXU);
-        if (shop < 0.5) L = mod(floor(k / 2.0), 2.0) < 0.5 ? (side ? 5.0 : 7.0) : (side ? 2.0 : 3.0);
+        if (shop < 0.5) {
+          bool pale = mod(floor(k / 2.0), 2.0) < 0.5;
+          L = pale ? (side ? 5.0 : 7.0) : (side ? 2.0 : 3.0);
+          if (st && up < 0.53) L = pale ? L - 1.0 : 1.0; // its hem goes in and out
+        }
         else if (shop < 1.5) {
           L = side ? 1.0 : 2.0;
           if (!side && up < 0.56 && mid < w * 0.32 && hash(vec2(k, rnd * 200.0)) > 0.42) glow = 8.0;
@@ -726,8 +757,9 @@ void main() {
           if (open && hash(vec2(bay, rnd * 77.0)) > 0.35) {
             glow = up < 0.22 && hash(vec2(floor(u / PXU), rnd * 31.0)) > 0.5 ? 6.0 : 8.0;
           } else if (up > 0.34) L += 1.0;
-        }
-      }
+          if (st && up > 0.34 && glow > 0.0) glow = 6.0; // the shade of what hangs over it
+        } else if (st) L = side ? 4.0 : 6.0; // the frame between the panes
+      } else if (st && up <= 0.13) L = side ? 1.0 : 2.0; // the panel the window stands on
       // the building's own outline: under snow the paving is the very grey of
       // this wall, and without it the upper floors stood on nothing
       if (glow < 0.0 && !(door && up < 0.07)) {
@@ -775,6 +807,10 @@ void main() {
 
   L = (glow > 0.0 ? glow + min(0.0, adj + 1.2) : (top ? min(L + adj, 8.0) : L + adj));
   float i = clamp(floor(L + 0.5), 0.0, 9.0);
+#ifdef MIRROR
+  // what the wet has of it: the lights, a good deal dimmer, and hardly the walls
+  i = glow > 0.0 ? max(7.0, i - 1.0) : max(2.0, i - 1.0);
+#endif
   if (amber) {
     // tonight's building wears the amber ramp, step for step
     float a = 0.0;
@@ -817,6 +853,7 @@ uniform vec2 uMin;
 uniform vec2 uInv;
 uniform float uWx;   // 0 clear, 1 rain, 2 snow, 3 fog
 uniform float uYaw;
+uniform float uDown;  // 1 down in the street
 uniform float uTime;
 uniform float uAurora; // the northern lights are up, and the water has them
 uniform vec4 uMat;     // your cat's mat: its middle, and half its size
@@ -835,6 +872,11 @@ float vn(vec2 p) {
   float c = hash21(i + vec2(0.0, 1.0));
   float d = hash21(i + vec2(1.0, 1.0));
   return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+// how deep the rain lies here, and from where on it is water
+const float BANK = 0.57;
+float pool(vec2 p) {
+  return vn(p / vec2(1.15, 0.95) + 40.0) * 0.82 + vn(p / 0.42 + 9.0) * 0.18;
 }
 uniform vec4 uCape;     // your cat's land: its middle, which way the sea is (0: none), where its neck begins
 uniform vec2 uCapeSize;
@@ -875,6 +917,15 @@ void main() {
   float L;
   bool snow = uWx > 1.5 && uWx < 2.5;
   bool rain = uWx > 0.5 && uWx < 1.5;
+  bool st = uDown > 0.5;
+  // in the rain the road stands under water, and more of it seen along it than from above
+  float wet = rain && st && id > 1.5 && id < 3.5 ? pool(p) : 0.0;
+#ifdef WATER
+  if (wet <= BANK) discard;
+  L = 1.0; // nothing in it but the night, and then the city over that
+  gl_FragColor = vec4(0.0, 0.0, 0.0, (20.0 + L + 0.5) / 32.0);
+  return;
+#endif
 
   // what lies a hand's breadth away: kerbs and shorelines live here
   float e1 = idAt(p + vec2(0.1, 0.0));
@@ -919,11 +970,11 @@ void main() {
     vec2 slab = vec2(floor(p.x / 1.0 + mod(row, 2.0) * 0.5), row);
     vec2 f = vec2(fract(p.x / 1.0 + mod(row, 2.0) * 0.5), fract(p.y / 0.5));
     float k = hash21(slab + 3.0);
-    L = k > 0.82 ? 5.0 : 4.0;
+    L = k > (st ? 0.93 : 0.82) ? 5.0 : 4.0;
     if (f.x < 0.07 || f.y < 0.14) L = 3.0;
     else if (k < 0.05 && hash21(floor(p / 0.12)) > 0.6) L = 3.0; // a worn one
     if (snow) L = (f.x < 0.07 || f.y < 0.14) ? 3.0 : 4.0;
-    if (rain) {
+    if (rain && !st) {
       float pd = vn(p / 1.4 + 40.0);
       if (pd > 0.74) {
         // standing water holds the sky: paler than the road it lies on, dark
@@ -937,6 +988,13 @@ void main() {
       }
     }
     if (lo < 1.5 || hi > 2.5) L = 6.0;
+    else if (st) {
+      // the step of the kerb throws a line of shade on the stones
+      vec2 s = vec2(0.2, 0.0);
+      float a = min(min(idAt(p + s), idAt(p - s)), min(idAt(p + s.yx), idAt(p - s.yx)));
+      float b = max(max(idAt(p + s), idAt(p - s)), max(idAt(p + s.yx), idAt(p - s.yx)));
+      if (!snow && (a < 1.5 || b > 2.5)) L = 2.0;
+    }
   } else if (id < 3.5) {
     // plaza: one flagstone per half-day, a seam between the days
     vec2 day = fract(p / 3.0);
@@ -993,6 +1051,14 @@ void main() {
     if (room > 0.75) L = edge > 0.41 ? 9.0 : 8.0;
     else if (room > 0.25) L = edge > 0.46 ? 3.0 : edge > 0.41 ? 8.0 : 6.0;
     else L = clamp(L - 1.0, 0.0, 4.0); // snow lies as pale as the light does
+  }
+  if (wet > 0.0) {
+    // standing water: the city is under it, upside down, and only a speck of the
+    // road comes through
+    if (wet > BANK && hash21(floor(p / 0.06)) > 0.03) discard;
+    vec2 away = -vec2(sin(uYaw), cos(uYaw)) * 0.07; // pale along the near bank, dark under the far one
+    if (pool(p + away) > BANK) L = 6.0;
+    else if (pool(p - away) > BANK) L = 1.0;
   }
   if (lo < 0.5) L = 3.0; // the island's own edge, against open space
   if (rain && id < 3.5) L = max(0.0, L - 0.6);
@@ -1091,6 +1157,11 @@ type Handles = {
   /** what is put together out of parts, by its name */
   thick: Record<string, THREE.InstancedMesh>;
   ground: THREE.Mesh | null;
+  /** the street in the rain: where water lies, and the city upside down in it */
+  water: THREE.Mesh | null;
+  waterMat: THREE.ShaderMaterial;
+  mirror: THREE.InstancedMesh | null;
+  mirrorMat: THREE.ShaderMaterial;
   groundMat: THREE.ShaderMaterial | null;
   creatures: Creature[];
   weatherMesh: THREE.InstancedMesh | null;
@@ -1109,7 +1180,7 @@ const sizeAt = (h: Handles, x: number, y: number, z: number) =>
  *  near you, and what is fine from the map is coarse beside your shoulder */
 const STREET_GRAIN = 1.34;
 const fineTexture = (atlas: SpriteAtlas) => {
-  const tex = new THREE.DataTexture(finerSheet(atlas), atlas.size * 2, atlas.size * 2, THREE.RedFormat, THREE.UnsignedByteType);
+  const tex = new THREE.DataTexture(finerSheet(atlas), atlas.size * 2, atlas.tall * 2, THREE.RedFormat, THREE.UnsignedByteType);
   tex.needsUpdate = true;
   return tex;
 };
@@ -1151,7 +1222,21 @@ const scrap = (h: Handles, mesh: THREE.Mesh) => {
   if (mesh instanceof THREE.InstancedMesh) mesh.dispose();
 };
 
-const WEATHER_N = 480;
+/** how many pieces of weather there can be, and how many flakes of it are snow */
+const WEATHER_N = 900;
+const FLAKES = 480;
+/** rain comes in four depths: how long a drop is from the map and in the street
+ *  (in pixels), how fast, how pale, how wide in the street, and over how much of it */
+const RAIN = [
+  { long: 1.5, px: 22, fast: 1.9, pace: 1.2, pale: 0.75, wide: 1.5, room: 9 },
+  { long: 1.0, px: 15, fast: 1.5, pace: 1.08, pale: 0.65, wide: 1.2, room: 14 },
+  { long: 0.7, px: 10, fast: 1.2, pace: 0.96, pale: 0.55, wide: 1, room: 20 },
+  { long: 0.45, px: 6, fast: 1, pace: 0.88, pale: 0.45, wide: 1, room: 30 },
+];
+/** more of the middle two than of the nearest and the furthest */
+const DEPTH = [0, 1, 1, 2, 2, 3];
+/** how many places there are for a drop to land, from the map and in the street */
+const LANDINGS = [110, 70];
 
 const FOUNTAIN_FRAMES = ["fountain_a", "fountain_b", "fountain_c"];
 
@@ -1189,7 +1274,7 @@ void main() {
  * vertex shader snaps each quad to the virtual-pixel grid at an integer
  * texel scale, so the art lands exactly as drawn — the sprite-sheet look
  * of the reference pieces, inside a true 3D city. One quad per creature
- * plus one optional overlay (umbrella) per person when it rains.
+ * (in the rain, a person and the umbrella over them are one drawing).
  */
 const SPRITE_VERT = `
 attribute vec4 aRect;   // atlas rect in texels: x, y, w, h
@@ -1198,7 +1283,7 @@ varying vec2 vUv2;
 varying float vAmber;
 uniform vec2 uRes;
 uniform float uPxY;      // virtual pixels per world unit (vertical)
-uniform float uAtlas;
+uniform vec2 uAtlas;
 uniform vec3 uCamOff;    // small shift toward the camera for depth
 uniform float uSnap;     // 1 when the camera is at rest on a detent
 ${SEE_PAST}varying float vThin;
@@ -1702,6 +1787,10 @@ export function City3D({
   const youRef = useRef({ x: 0, y: 0, z: 0, facing: 0, moving: false });
 
   /* ---------- frame ---------- */
+
+  /** in the rain everybody is so much taller for the umbrella, as a part of themselves */
+  const lidRef = useRef(0);
+  useEffect(() => { lidRef.current = weather === "rain" ? (LID * TEXEL) / SPRITE_WORLD_H.person : 0; }, [weather]);
 
   /** project a creature's head to CSS pixel coords on the canvas */
   const projectCreature = useCallback((key: string, now: number) => {
@@ -3138,10 +3227,13 @@ export function City3D({
       // a sitting cat flicks its tail now and then
       if (!p.moving && c.kind === "cat" && (t + (c.seed % 5)) % 3.7 < 0.35) sname = `cat_${dir}_f`;
       if (out && venue) {
-        sname = `you_up_${dir}`;
-        if (t - out.since < 1.8) place("emote_notice", p.x, p.y + SPRITE_WORLD_H.you + 0.15, p.z, spriteHeight("emote_notice"), 0, 0);
+        if (w !== "rain") sname = `you_up_${dir}`; // nobody looks up from under an umbrella
+        if (t - out.since < 1.8) place("emote_notice", p.x, p.y + SPRITE_WORLD_H.you + (w === "rain" ? LID * TEXEL : 0) + 0.15, p.z, spriteHeight("emote_notice"), 0, 0);
       }
       if (!h.spriteFrames[sname]) sname = `${look2}_${dir}_i`;
+      const umbrella = w === "rain" && (c.kind === "person" || c.kind === "you") ? wetName(sname, Math.floor(t * 9) % DRIPS) : "";
+      const wet = Boolean(h.spriteFrames[umbrella]);
+      if (wet) sname = umbrella;
       place(
         sname,
         p.x,
@@ -3149,30 +3241,47 @@ export function City3D({
         p.z,
         // the frame's own height, not the kind's: frames differ by a row, and
         // that row once tipped a walking cat onto the next whole scale
-        spriteHeight(sname),
+        wet ? h.spriteFrames[sname].h * TEXEL : spriteHeight(sname),
         mirror,
-        (c.kind === "you" ? 1 : 0) + front,
+        (c.kind === "you" && !wet ? 1 : 0) + front, // under an umbrella only you are amber, and that is in the drawing
       );
-      if (w === "rain" && (c.kind === "person" || c.kind === "you")) {
-        // held in the off hand, a quarter of the way up, turning with them
-        place("umbrella", p.x, p.y + SPRITE_WORLD_H[c.kind] * 0.25, p.z, spriteHeight("umbrella"), mirror, front);
-      }
+      /** where a thought hangs: clear of the umbrella, if there is one */
+      const over = p.y + SPRITE_WORLD_H[c.kind] + (wet ? LID * TEXEL : 0);
       const em = stateRef.current.emote;
       if (em && em.key === c.key && now < em.until) {
-        place(em.icon, p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight(em.icon), 0, front);
+        place(em.icon, p.x, over + 0.15, p.z, spriteHeight(em.icon), 0, front);
       }
       // it is not here yet
       if (c.kind === "you" && out?.phase === "wait" && t - out.since > 0.5) {
         // clear of the tallest hat there is
         const dots = `emote_wait_${1 + (Math.floor((t - out.since) * 2) % 3)}`;
-        place(dots, p.x, p.y + SPRITE_WORLD_H.you + 0.45, p.z, spriteHeight(dots), 0, 0);
+        place(dots, p.x, over + 0.45, p.z, spriteHeight(dots), 0, 0);
       }
       if (enc && enc.phase === "walk" && c.key === enc.key && !(em && em.key === c.key && now < em.until)) {
-        place("emote_notice", p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight("emote_notice"), 0, front);
+        place("emote_notice", p.x, over + 0.15, p.z, spriteHeight("emote_notice"), 0, front);
       }
       const q = stateRef.current.quest;
       if (q && !q.done && !stillRef.current && q.key === c.key && !(enc && enc.key === c.key)) {
-        place("emote_question", p.x, p.y + SPRITE_WORLD_H[c.kind] + 0.15, p.z, spriteHeight("emote_question"), 0, 0);
+        place("emote_question", p.x, over + 0.15, p.z, spriteHeight("emote_question"), 0, 0);
+      }
+    }
+    if (w === "rain") {
+      // where the drops come down: each in its own time, and never twice in one place
+      const view = Math.max(9, (h.camera.right - h.camera.left) * 1.3);
+      const wide = view * (1 - down) + 13 * down;
+      const ahead = 3.5 * down; // in the street you look on from where you are
+      const mx = viewCenterRef.current.x - Math.sin(yawRef.current) * ahead;
+      const mz = viewCenterRef.current.z - Math.cos(yawRef.current) * ahead;
+      const many = Math.round(LANDINGS[0] * (1 - down) + LANDINGS[1] * down);
+      const chance = (n: number, k: number) => { const v = Math.sin(n * k) * 43758.5453; return v - Math.floor(v) - 0.5; };
+      for (let i = 0; i < many; i += 1) {
+        const life = t * 1.9 + i * 0.6180339;
+        const turn = Math.floor(life);
+        const step = Math.floor((life - turn) * 8);
+        if (step > 3) continue;
+        const name = `drop_${step}`;
+        const tall = (h.spriteFrames[name]?.h ?? 0) * TEXEL * (1 - 0.35 * down);
+        place(name, mx + chance((turn % 997) * 91 + i, 12.9898) * wide, 0.02, mz + chance((turn % 997) * 57 + i, 78.233) * wide, tall, 0, 0);
       }
     }
     const cat = petRef.current;
@@ -3488,14 +3597,59 @@ export function City3D({
     const { x: ox, z: oz } = fall;
     const cx = viewCenterRef.current.x;
     const cz = viewCenterRef.current.z;
-    for (let i = 0; i < WEATHER_N; i += 1) {
+    // in the street they are all in front of you, and half as many will do
+    const street = sp >= 0.5;
+    const many = w === "snow" ? FLAKES : street ? WEATHER_N / 2 : WEATHER_N;
+    h.weatherMesh.count = many;
+    for (let i = 0; i < many; i += 1) {
       const sx = seeds[i * 3] * 1024;
       const sz = seeds[i * 3 + 1] * 1024;
       const ph = seeds[i * 3 + 2];
       if (w === "rain") {
-        const y = H - ((fall.rain + ph * H * 5) % H);
-        m.makeScale((0.05 + 0.015 * sp) * u, 0.62 * u, (0.05 + 0.015 * sp) * u); // one pixel wide, eight long
-        m.setPosition(cx + wrap(sx + y * 0.06 - ox) * u, y * u, cz + wrap(sz - oz) * u);
+        // the near ones long, pale and quick; the far ones short, dim and slow; all on one slant
+        const d = RAIN[DEPTH[i % DEPTH.length]];
+        const yaw = yawRef.current;
+        const you = youRef.current;
+        if (!street) {
+          const y = H - ((fall.rain * d.fast + ph * H * 5) % H);
+          const len = d.long * u;
+          const x = cx + wrap(sx + y * 0.13 - ox) * u;
+          const z = cz + wrap(sz - y * 0.13 - oz) * u;
+          // dry under your umbrella: what would be drawn across you there is left out
+          const [dx, dz] = [x - you.x, z - you.z];
+          const across = (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / TEXEL;
+          const up = (y * u * Math.cos(ELEVATION) - (dx * Math.sin(yaw) + dz * Math.cos(yaw)) * Math.sin(ELEVATION)) / TEXEL;
+          if (Math.abs(across) < 13 && up > -len / TEXEL && up < 26) m.makeScale(0, 0, 0);
+          else {
+            m.makeScale(0.05 * u, len, 0.05 * u);
+            m.elements[4] = len * 0.13;
+            m.elements[6] = -len * 0.13;
+          }
+          m.setPosition(x, y * u, z);
+        } else {
+          // down here a drop is a pixel wide however near it comes: how far off it
+          // is makes it long or short, and none of it is right in your face
+          const HIGH = 11;
+          const inRoom = (v: number) => (((v % d.room) + d.room) % d.room) - d.room / 2;
+          const eye = h.streetEye.position;
+          const [mx, mz] = [eye.x - (Math.sin(yaw) * d.room) / 2, eye.z - (Math.cos(yaw) * d.room) / 2];
+          const y = HIGH - ((fall.rain * d.pace + ph * HIGH * 5) % HIGH);
+          const x = mx + inRoom(sx + y * 0.1 - mx);
+          const z = mz + inRoom(sz - y * 0.1 - mz);
+          const off = Math.hypot(x - eye.x, z - eye.z);
+          const toYou = Math.hypot(you.x - eye.x, you.z - eye.z);
+          const across = (((x - eye.x) * Math.cos(yaw) - (z - eye.z) * Math.sin(yaw)) / Math.max(off, 0.1)) * toYou;
+          const dry = off < toYou + 0.6 && Math.abs(across) < 0.95 && y < 3.6;
+          const px = (off * 2 * Math.tan((h.streetEye.fov * Math.PI) / 360)) / h.rt.height;
+          const len = d.px * px;
+          if (off < 3.2 || dry) m.makeScale(0, 0, 0);
+          else {
+            m.makeScale(d.wide * px, len, d.wide * px);
+            m.elements[4] = len * 0.1 * Math.cos(yaw);
+            m.elements[6] = -len * 0.1 * Math.sin(yaw);
+          }
+          m.setPosition(x, y, z);
+        }
       } else {
         const y = H - ((fall.snow + ph * H * 2) % H);
         m.makeScale(0.09 * u, 0.09 * u, 0.09 * u);
@@ -4042,6 +4196,11 @@ export function City3D({
       viewCenterRef.current.x = cx;
       viewCenterRef.current.z = cz;
       h.down = down > 0;
+      h.groundMat!.uniforms.uDown.value = down;
+      h.buildingMat!.uniforms.uDown.value = down;
+      h.quantMat.uniforms.uRain.value = stateRef.current.weather === "rain" ? down : 0;
+      // the whole city a second time over: only when there is water to see it in
+      for (const m of [h.water, h.mirror]) if (m) m.visible = down > 0.5 && stateRef.current.weather === "rain";
       let tilt = ELEVATION;
       const see = h.buildingMat!.uniforms.uYou.value as THREE.Vector4;
       see.set(0, 0, 0, 0);
@@ -4478,6 +4637,7 @@ export function City3D({
       minFilter: THREE.NearestFilter,
       magFilter: THREE.NearestFilter,
       depthBuffer: true,
+      stencilBuffer: true,
     });
 
     const cityRt = new THREE.WebGLRenderTarget(320, 270, {
@@ -4532,6 +4692,7 @@ export function City3D({
         uLevel: { value: 1 },
         uSky: { value: new THREE.Vector3(0, 0, 0) },
         uTurn: { value: new THREE.Vector3(0, 0, 0) },
+        uRain: { value: 0 },
         uMode: { value: 0 },
         uLens: { value: new THREE.Vector4(1, 1, 0, 0) },
         uGrid: { value: new THREE.Vector2(0, 0) },
@@ -4542,6 +4703,55 @@ export function City3D({
     });
     quantScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), quantMat));
 
+    const groundMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: null },
+        uMin: { value: new THREE.Vector2() },
+        uInv: { value: new THREE.Vector2() },
+        uWx: { value: 0 },
+        uDown: { value: 0 },
+        uYaw: { value: 0 },
+        uTime: { value: 0 },
+        uAurora: { value: 0 },
+        uOpen: { value: null },
+        uOpenAt: { value: new THREE.Vector4() },
+        uMat: { value: new THREE.Vector4() },
+        uGoal: { value: new THREE.Vector3() },
+        uCape: { value: new THREE.Vector4() },
+        uCapeSize: { value: new THREE.Vector2(1, 1) },
+        uPlot: { value: new THREE.Vector3(0, 1, 1) },
+      },
+      vertexShader: GROUND_VERT,
+      fragmentShader: GROUND_FRAG,
+    });
+    const buildingMat = new THREE.ShaderMaterial({
+      uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uGrid: { value: new THREE.Vector2(0, 0) }, uTime: { value: 0 }, uWx: { value: 0 }, uDown: { value: 0 }, uYou: { value: new THREE.Vector4() }, uGlass: { value: new THREE.Vector3(1, 1, 0) } },
+      vertexShader: BUILDING_VERT,
+      fragmentShader: BUILDING_FRAG,
+    });
+    // the water in the street and the town in it: the same two paints, and a mark
+    // on the picture so that the town shows nowhere but in the water
+    const waterMat = new THREE.ShaderMaterial({
+      uniforms: groundMat.uniforms,
+      defines: { WATER: 1 },
+      vertexShader: GROUND_VERT,
+      fragmentShader: GROUND_FRAG,
+      depthWrite: false,
+      stencilWrite: true,
+      stencilRef: 1,
+      stencilFunc: THREE.AlwaysStencilFunc,
+      stencilZPass: THREE.ReplaceStencilOp,
+    });
+    const mirrorMat = new THREE.ShaderMaterial({
+      uniforms: buildingMat.uniforms,
+      defines: { MIRROR: 1 },
+      vertexShader: BUILDING_VERT,
+      fragmentShader: BUILDING_FRAG,
+      side: THREE.BackSide, // turned over, it is inside out
+      stencilWrite: true,
+      stencilRef: 1,
+      stencilFunc: THREE.EqualStencilFunc,
+    });
     hRef.current = {
       renderer,
       scene,
@@ -4571,42 +4781,23 @@ export function City3D({
       solids: {},
       thick: {},
       ground: null,
-      groundMat: new THREE.ShaderMaterial({
-        uniforms: {
-          uMap: { value: null },
-          uMin: { value: new THREE.Vector2() },
-          uInv: { value: new THREE.Vector2() },
-          uWx: { value: 0 },
-          uYaw: { value: 0 },
-          uTime: { value: 0 },
-          uAurora: { value: 0 },
-          uOpen: { value: null },
-          uOpenAt: { value: new THREE.Vector4() },
-          uMat: { value: new THREE.Vector4() },
-          uGoal: { value: new THREE.Vector3() },
-          uCape: { value: new THREE.Vector4() },
-          uCapeSize: { value: new THREE.Vector2(1, 1) },
-          uPlot: { value: new THREE.Vector3(0, 1, 1) },
-        },
-        vertexShader: GROUND_VERT,
-        fragmentShader: GROUND_FRAG,
-      }),
+      groundMat,
+      water: null,
+      waterMat,
+      mirror: null,
+      mirrorMat,
       creatures: [],
       trees: [],
       animSpots: [],
       weatherMesh: null,
       beam: null,
-      buildingMat: new THREE.ShaderMaterial({
-        uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uGrid: { value: new THREE.Vector2(0, 0) }, uTime: { value: 0 }, uWx: { value: 0 }, uYou: { value: new THREE.Vector4() }, uGlass: { value: new THREE.Vector3(1, 1, 0) } },
-        vertexShader: BUILDING_VERT,
-        fragmentShader: BUILDING_FRAG,
-      }),
+      buildingMat,
     };
 
     // resident sprites: one atlas texture, one material for the whole cast
     {
       const atlas = buildAtlas({ ...composeYou(DEFAULT_LOOK), ...outingFrames(composeYou(DEFAULT_LOOK)), ...composeCitizens(), ...composePet() });
-      const tex = new THREE.DataTexture(atlas.data, atlas.size, atlas.size, THREE.RGBAFormat, THREE.UnsignedByteType);
+      const tex = new THREE.DataTexture(atlas.data, atlas.size, atlas.tall, THREE.RGBAFormat, THREE.UnsignedByteType);
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
       tex.needsUpdate = true;
@@ -4619,7 +4810,7 @@ export function City3D({
           uNear: { value: 0 },
           uRes: { value: new THREE.Vector2(1, 1) },
           uPxY: { value: 10 },
-          uAtlas: { value: atlas.size },
+          uAtlas: { value: new THREE.Vector2(atlas.size, atlas.tall) },
           uCamOff: { value: new THREE.Vector3() },
           uSnap: { value: 1 },
           uYou: { value: new THREE.Vector4() },
@@ -4645,7 +4836,7 @@ export function City3D({
         g.setAttribute("aParam", new THREE.InstancedBufferAttribute(new Float32Array(3), 3));
         const mat = new THREE.ShaderMaterial({
           // all but the sheet is shared with everybody else
-          uniforms: { ...hRef.current!.spriteMat!.uniforms, uTex: { value: tex }, uNear: { value: 0 }, uAtlas: { value: SHEET } },
+          uniforms: { ...hRef.current!.spriteMat!.uniforms, uTex: { value: tex }, uNear: { value: 0 }, uAtlas: { value: new THREE.Vector2(SHEET, SHEET) } },
           vertexShader: SPRITE_VERT,
           fragmentShader: SPRITE_FRAG,
           blending: THREE.NoBlending,
@@ -4716,6 +4907,7 @@ export function City3D({
     buildingsDirtyRef.current = true; // fresh mesh needs its matrices
     if (h.mesh) {
       h.scene.remove(h.mesh);
+      if (h.mirror) h.scene.remove(h.mirror);
       h.mesh.geometry.dispose(); // material is shared and lives on
     }
     const entries: Handles["boxesPerInstance"] = [];
@@ -5307,6 +5499,7 @@ export function City3D({
       gm.uniforms.uWx.value = weather === "rain" ? 1 : weather === "snow" ? 2 : weather === "fog" ? 3 : 0;
       if (h.ground) {
         h.scene.remove(h.ground);
+        if (h.water) h.scene.remove(h.water);
         h.ground.geometry.dispose();
       }
       const gGeo = new THREE.PlaneGeometry(terr.worldW, terr.worldH);
@@ -5316,6 +5509,12 @@ export function City3D({
       gMesh.frustumCulled = false;
       h.scene.add(gMesh);
       h.ground = gMesh;
+      h.water = new THREE.Mesh(gGeo, h.waterMat);
+      h.water.position.copy(gMesh.position);
+      h.water.frustumCulled = false;
+      h.water.renderOrder = -3; // the water first, then what is in it, then the town
+      h.water.visible = false;
+      h.scene.add(h.water);
     }
     const geo = new THREE.BoxGeometry(1, 1, 1);
     geo.translate(0, 0.5, 0); // origin at base — lets intro rise by scaling Y
@@ -5341,6 +5540,13 @@ export function City3D({
 
     h.scene.add(mesh);
     h.mesh = mesh;
+    h.mirror = new THREE.InstancedMesh(geo, h.mirrorMat, 0);
+    h.mirror.instanceMatrix = mesh.instanceMatrix; // wherever a wall goes, so does what the water has of it
+    h.mirror.count = mesh.count;
+    h.mirror.frustumCulled = false;
+    h.mirror.renderOrder = -2;
+    h.mirror.visible = false;
+    h.scene.add(h.mirror);
     h.boxesPerInstance = entries;
     h.movables = movables;
 
@@ -5382,7 +5588,7 @@ export function City3D({
         outingRef.current = carried(out, { x: to.x - from.x, z: to.z - from.z }, plan, things, c.block, lastDrawRef.current / 1000);
       }
     }
-    const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 96; // your cat and its yard, umbrellas, emotes, groves, spot animations, street ornaments
+    const slots = creatures.length * 2 + 8 + h.trees.length + h.animSpots.length + 96 + LANDINGS[0]; // your cat and its yard, where the rain lands, emotes, groves, spot animations, street ornaments
     if (slots > 0 && h.spriteMat) {
       const g = new THREE.PlaneGeometry(1, 1);
       g.translate(0, 0.5, 0);
@@ -5458,27 +5664,30 @@ export function City3D({
 
   /* the Mirror: a new look recomposes your nine frames into the atlas.
      Texture and frame table swap in the same tick — they must never
-     disagree, or every sprite in town samples the wrong rectangle. */
+     disagree, or every sprite in town samples the wrong rectangle.
+     When it rains, everybody's umbrella goes in with them. */
+  const raining = weather === "rain";
   useEffect(() => {
     const h = hRef.current;
     if (!h || !h.spriteMat) return;
     const cat = composePet(pet.wear, pet.close);
     petArtRef.current = { rows: cat, worn: `${pet.wear} ${pet.close}` };
     const you = composeYou(look);
-    const atlas = buildAtlas({ ...you, ...outingFrames(you), ...composeCitizens(), ...cat });
-    const tex = new THREE.DataTexture(atlas.data, atlas.size, atlas.size, THREE.RGBAFormat, THREE.UnsignedByteType);
+    const atlas = buildAtlas({ ...you, ...outingFrames(you), ...composeCitizens(), ...cat }, raining);
+    const tex = new THREE.DataTexture(atlas.data, atlas.size, atlas.tall, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
     tex.needsUpdate = true;
     const old = h.spriteMat.uniforms.uTex.value as THREE.DataTexture | null;
     h.spriteMat.uniforms.uTex.value = tex;
+    (h.spriteMat.uniforms.uAtlas.value as THREE.Vector2).set(atlas.size, atlas.tall);
     (h.spriteMat.uniforms.uFine.value as THREE.DataTexture | null)?.dispose();
     h.spriteMat.uniforms.uFine.value = null; // the next frame down there makes it again
     h.spriteFrames = atlas.frames;
     h.atlas = atlas;
     if (old) old.dispose();
     loop();
-  }, [look, pet.wear, pet.close, loop]);
+  }, [look, pet.wear, pet.close, raining, loop]);
 
   /* redraw on prop changes */
   useEffect(() => {
@@ -5594,7 +5803,7 @@ export function City3D({
     if (!h) return;
     if (h.weatherMesh) {
       const attr = h.weatherMesh.geometry.getAttribute("aTint") as THREE.InstancedBufferAttribute;
-      (attr.array as Float32Array).fill(weather === "snow" ? 0.95 : 0.65);
+      (attr.array as Float32Array).forEach((_, i, all) => { all[i] = weather === "snow" ? 0.95 : RAIN[DEPTH[Math.floor(i / 3) % DEPTH.length]].pale; });
       attr.needsUpdate = true;
     }
     h.quantMat.uniforms.uFog.value = weather === "fog" ? 1 : 0;
@@ -5683,8 +5892,10 @@ export function City3D({
         if (!pos) continue;
         // aim at the body: down in the street there is a good deal of it
         const tall = h.down ? canvas.clientHeight * sizeAt(h, pos.gx, 1, pos.gz) * (SPRITE_WORLD_H[c.kind] ?? 1) : 0;
+        // and the umbrella over them is them too
+        const lid = c.kind === "person" ? tall * lidRef.current : 0;
         const d = h.down
-          ? Math.abs(pos.x - px) < Math.max(tall * 0.35, 16) && py > pos.y - 4 && py < pos.y + tall * 1.1 ? radius / (1 + tall) : Infinity
+          ? Math.abs(pos.x - px) < Math.max(tall * 0.35, 16) && py > pos.y - 4 - lid && py < pos.y + tall * 1.1 ? radius / (1 + tall) : Infinity
           : Math.hypot(pos.x - px, pos.y - py + 8);
         if (d < bestD) {
           bestD = d;
@@ -6158,7 +6369,7 @@ export function City3D({
     const tall = canvas.clientHeight * sizeAt(h, x, y + 1, z) * SPRITE_WORLD_H.you;
     const dx = clientX - rect.left - ((feet.x + 1) / 2) * canvas.clientWidth;
     const up = ((1 - feet.y) / 2) * canvas.clientHeight - (clientY - rect.top);
-    return Math.abs(dx) < tall * 0.3 && up > 0 && up < tall * 1.05;
+    return Math.abs(dx) < tall * 0.3 && up > 0 && up < tall * (1.05 + lidRef.current);
   };
 
   /** whether it is on the arrow: a finger wide, at least */

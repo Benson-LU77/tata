@@ -10,13 +10,16 @@
  * RGB is left black; only alpha carries meaning. Pure and testable.
  */
 
+import { brollies } from "./brolly";
 import { SPRITES } from "./data";
 import { inkAt } from "./ink";
 
 export type SpriteFrame = { x: number; y: number; w: number; h: number };
 
 export type SpriteAtlas = {
+  /** how wide it is, and how tall: it grows downwards when there is more to hold */
   size: number;
+  tall: number;
   data: Uint8Array;
   frames: Record<string, SpriteFrame>;
 };
@@ -60,10 +63,10 @@ function groundShadow(rows: string[]): string[] {
   return [...rows.slice(0, -1), chars.join("")];
 }
 
-export function buildAtlas(extra?: Record<string, string[]>): SpriteAtlas {
+/** `wet`: with everybody's umbrella too. Only when it rains: they are as much
+ *  again as a quarter of the sheet */
+export function buildAtlas(extra?: Record<string, string[]>, wet = false): SpriteAtlas {
   const size = 1024;
-  const data = new Uint8Array(size * size * 4);
-  for (let i = 3; i < data.length; i += 4) data[i] = 255; // all transparent
   const frames: Record<string, SpriteFrame> = {};
   let cx = 1;
   let cy = 1;
@@ -77,8 +80,10 @@ export function buildAtlas(extra?: Record<string, string[]>): SpriteAtlas {
       if (blink) sheet[`${name}_blink`] = blink;
     }
   }
+  if (wet) Object.assign(sheet, brollies(sheet));
   // the tall ones first: a row of them is as high as the highest in it
-  for (const [name, rows] of Object.entries(sheet).sort(([, a], [, b]) => b.length - a.length)) {
+  const order = Object.entries(sheet).sort(([, a], [, b]) => b.length - a.length);
+  for (const [name, rows] of order) {
     const w = rows[0].length;
     const h = rows.length;
     for (const r of rows) {
@@ -89,7 +94,16 @@ export function buildAtlas(extra?: Record<string, string[]>): SpriteAtlas {
       cy += shelf + 1;
       shelf = 0;
     }
-    if (cy + h + 1 > size) throw new Error("sprite atlas overflow — grow size");
+    frames[name] = { x: cx, y: cy, w, h };
+    cx += w + 1;
+    shelf = Math.max(shelf, h);
+  }
+  const tall = Math.max(size, Math.ceil((cy + shelf + 1) / 256) * 256);
+  if (tall > size * 2) throw new Error("sprite atlas overflow — grow size");
+  const data = new Uint8Array(size * tall * 4);
+  for (let i = 3; i < data.length; i += 4) data[i] = 255; // all transparent
+  for (const [name, rows] of order) {
+    const { x: cx, y: cy, w, h } = frames[name];
     for (let y = 0; y < h; y += 1) {
       for (let x = 0; x < w; x += 1) {
         const ch = rows[y][x];
@@ -99,9 +113,6 @@ export function buildAtlas(extra?: Record<string, string[]>): SpriteAtlas {
         data[((cy + y) * size + cx + x) * 4 + 3] = idx * 8 + 4;
       }
     }
-    frames[name] = { x: cx, y: cy, w, h };
-    cx += w + 1;
-    shelf = Math.max(shelf, h);
   }
-  return { size, data, frames };
+  return { size, tall, data, frames };
 }

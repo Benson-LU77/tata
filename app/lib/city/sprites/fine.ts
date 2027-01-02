@@ -99,8 +99,8 @@ export function finer(rows: string[], keep = false): string[] {
 
 /** the whole sheet of them, each at twice where it was: a byte to a pixel, in
  *  the same code as the sheet it is made from */
-export function finerSheet({ size, data, frames }: SpriteAtlas): Uint8Array {
-  const out = new Uint8Array(size * size * 4).fill(BARE);
+export function finerSheet({ size, tall, data, frames }: SpriteAtlas): Uint8Array {
+  const out = new Uint8Array(size * tall * 4).fill(BARE);
   for (const [name, f] of Object.entries(frames)) {
     const src = new Uint8Array(f.w * f.h);
     for (let y = 0; y < f.h; y += 1) {
