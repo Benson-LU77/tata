@@ -255,7 +255,7 @@ export const REPLIES: ReplyDef[] = [
   },
   {
     topics: ["quest"],
-    reply: { en: "Tonight, then.", zh: "今晚就寫。" },
+    reply: { en: "Today, then.", zh: "今天就寫。" },
     closers: [
       { en: "I'll look for your window.", zh: "我會看你的窗亮不亮。" },
       { en: "No rush. Ink is more patient than I am.", zh: "不急。墨水比我有耐心。" },
