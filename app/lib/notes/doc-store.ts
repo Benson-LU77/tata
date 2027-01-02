@@ -145,6 +145,22 @@ export function legacyTonightName() {
   return `${todayStamp()} Tonight.md`;
 }
 
+/* ---- the hours on a page ----
+   A page is a day, and a day is written in more than one sitting. */
+
+/** away from the page this long, and what comes next is another sitting */
+const SITTING = 30 * 60_000;
+const HOUR = /^#{6} (\d{2}):(\d{2})[ \t]*$/gm;
+
+/** when today's page was last written on, as far as anything can tell: the
+ *  hours standing on it, and when its file was last saved */
+function lastWritten(text: string, saved: number | null): number | null {
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const hours = [...text.matchAll(HOUR)].map((m) => midnight + (Number(m[1]) * 60 + Number(m[2])) * 60_000);
+  const known = [...hours, saved ?? 0].filter((t) => t >= midnight && t <= Date.now() + 60_000);
+  return known.length > 0 ? Math.max(...known) : null;
+}
+
 const SAVE_DELAY = 4000;
 /** the most typing a crash may take: a draft is written this long after the
  *  first unwritten keystroke, whether or not the hand has paused */
@@ -166,6 +182,11 @@ export function createDocStore() {
   let conflict: DocConflict | null = null;
   let docVersion = 0;
   let fillingOn: string | null = null;
+  /** the hour standing under the last words with nothing written below it.
+   *  It is on the screen only: see `written` */
+  let waiting: string | null = null;
+  let lastWords: number | null = null;
+  let locked = false;
 
   /* one write at a time: overlapping flushes carried the same stale base
      and raised a conflict against the user's own words */
@@ -204,15 +225,32 @@ export function createDocStore() {
 
   /* ---- internal helpers ---- */
 
-  /** adopt a document — the ONLY door through which file/content enter */
+  /** the page as it is to be kept: an hour nobody wrote under is not on it.
+   *  Everything that leaves this store goes through here */
+  function written(): string {
+    const text = doc.content.trimEnd();
+    if (!waiting || !text.endsWith(`\n${waiting}`)) return doc.content;
+    return `${text.slice(0, -waiting.length).trimEnd()}\n`;
+  }
+
+  /** adopt a document — the ONLY door through which file/content enter.
+   *  `last` is when it was last written on, for a page somebody comes back to:
+   *  the new hour is put there now and not at the first key, because a page
+   *  that changes under a hand breaks off the word being composed */
   function putDoc(
     file: string | null,
     text: string,
     baseMtime: number | null,
     baseContent: string | null,
     isDirty: boolean,
+    last: number | null = null,
   ) {
-    doc = { file, content: text, baseMtime, baseContent };
+    const back = !locked && last !== null && Date.now() - last >= SITTING
+      && file !== null && file.startsWith(todayStamp()) && countWords(text) > 0;
+    waiting = back ? `###### ${timeStamp()}` : null;
+    lastWords = last;
+    const content = waiting ? `${text.trimEnd()}\n\n${waiting}\n` : text;
+    doc = { file, content, baseMtime, baseContent };
     dirty = isDirty;
     docVersion += 1;
     const dark = baseMtime === null && text === ""; // there is no such page yet
@@ -254,7 +292,7 @@ export function createDocStore() {
   function parkSoon(file: string) {
     // another page's words are still waiting: write them, don't replace them
     if (parked && parked.file !== file) parkNow();
-    parked = { file, content: doc.content, seed, baseMtime: doc.baseMtime, updatedAt: Date.now() };
+    parked = { file, content: written(), seed, baseMtime: doc.baseMtime, updatedAt: Date.now() };
     draftTimer ??= window.setTimeout(parkNow, DRAFT_DELAY);
   }
 
@@ -290,7 +328,7 @@ export function createDocStore() {
     try {
       // one snapshot, taken together — file, text and base can never drift
       const d = doc;
-      const content = d.content;
+      const content = written();
       const isEmptyDraft = content.trim() === seed.trim();
       if (!client) {
         if (!isEmptyDraft) setStatus("offline");
@@ -306,7 +344,7 @@ export function createDocStore() {
       if (result.ok) {
         if (stillHere) {
           doc = { file, content: doc.content, baseMtime: result.mtime, baseContent: content };
-          dirty = doc.content !== content;
+          dirty = written() !== content;
         }
         if (result.verified === false) {
           // unverified landing: the journal keeps our copy until a seen one,
@@ -333,7 +371,7 @@ export function createDocStore() {
         if (retry.ok) {
           if (doc.file === d.file) {
             doc = { ...doc, baseMtime: retry.mtime, baseContent: content };
-            dirty = doc.content !== content;
+            dirty = written() !== content;
           }
           retireDraft(file);
           setStatus("saved");
@@ -403,7 +441,8 @@ export function createDocStore() {
               : draft.content;
             const carried = delta.trim().length > 0;
             const body = remote.content.trimEnd() + (carried ? `\n\n${delta.trim()}\n` : "\n");
-            putDoc(file, body, remote.mtime, remote.content, carried);
+            putDoc(file, body, remote.mtime, remote.content, carried,
+              lastWritten(body, Math.max(remote.mtime, carried ? draft.updatedAt : 0)));
             if (!carried) void drafts.remove(file);
             setStatus("idle");
             return;
@@ -411,7 +450,7 @@ export function createDocStore() {
         } catch {}
       }
       seed = draft.seed || freshSeed;
-      putDoc(file, draft.content, draft.baseMtime, null, true);
+      putDoc(file, draft.content, draft.baseMtime, null, true, lastWritten(draft.content, draft.updatedAt));
       setStatus(client ? "idle" : "offline");
       return;
     }
@@ -419,7 +458,8 @@ export function createDocStore() {
       try {
         const remote = await client.readDoc(file);
         if (seq !== openSeq) return;
-        putDoc(file, remote.content.trimEnd() + "\n", remote.mtime, remote.content, false);
+        putDoc(file, remote.content.trimEnd() + "\n", remote.mtime, remote.content, false,
+          lastWritten(remote.content, remote.mtime));
         setStatus("idle");
         return;
       } catch (err) {
@@ -447,7 +487,7 @@ export function createDocStore() {
     if (seq !== openSeq) return;
     if (draft && draft.content.trim() !== draft.seed.trim()) {
       seed = draft.seed;
-      putDoc(name, draft.content, draft.baseMtime, null, true);
+      putDoc(name, draft.content, draft.baseMtime, null, true, lastWritten(draft.content, draft.updatedAt));
       setStatus("idle");
       return;
     }
@@ -461,7 +501,7 @@ export function createDocStore() {
       const remote = await client!.readDoc(name);
       if (seq !== openSeq) return;
       seed = "";
-      putDoc(name, remote.content, remote.mtime, remote.content, false);
+      putDoc(name, remote.content, remote.mtime, remote.content, false, lastWritten(remote.content, remote.mtime));
       setStatus("idle");
     };
     try {
@@ -499,9 +539,28 @@ export function createDocStore() {
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!pending) return false;
     seed = pending.seed;
-    putDoc(pending.file, pending.content, pending.baseMtime, null, true);
+    putDoc(pending.file, pending.content, pending.baseMtime, null, true,
+      lastWritten(pending.content, pending.updatedAt));
     setStatus(client ? "idle" : "offline");
     return true;
+  }
+
+  /** the app is looked at again with a page open. True when the page got a
+   *  new hour; words still on their way are never touched */
+  function wake(): boolean {
+    if (dirty || saving || conflict || locked || status === "loading") return false;
+    const blank = doc.baseMtime === null && seed !== "" && doc.content.trim() === seed.trim();
+    if (blank) {
+      const fresh = `###### ${timeStamp()}\n`;
+      if (fresh === seed || (doc.file && !doc.file.startsWith(todayStamp()))) return false;
+      seed = fresh;
+      putDoc(doc.file, fresh, null, null, false);
+      return true;
+    }
+    const was = waiting;
+    if (lastWords === null || Date.now() - lastWords < SITTING || was === `###### ${timeStamp()}`) return false;
+    putDoc(doc.file, written(), doc.baseMtime, doc.baseContent, false, lastWords);
+    return waiting !== null;
   }
 
   function newPage() {
@@ -525,6 +584,7 @@ export function createDocStore() {
     // the tuple always travels together — text belongs to this file
     doc = { ...doc, file, content: next };
     dirty = true;
+    lastWords = Date.now();
     if (fillingOn === todayStamp()) markBegun(file);
     if (status === "saved") status = "idle";
     emit();
@@ -541,7 +601,7 @@ export function createDocStore() {
   function resolveTheirs() {
     if (!conflict) return;
     const file = doc.file;
-    const ours = doc.content;
+    const ours = written();
     const c = conflict;
     if (file && ours.trim().length > 0 && ours.trim() !== c.remote.trim()) {
       void drafts
@@ -569,7 +629,7 @@ export function createDocStore() {
     if (!conflict || !client) return;
     const d = doc;
     const file = d.file ?? newNoteName();
-    const content = d.content;
+    const content = written();
     const theirMtime = conflict.mtime;
     const theirContent = conflict.remote;
     conflict = null;
@@ -598,7 +658,7 @@ export function createDocStore() {
     if (!conflict || !client) return;
     const d = doc;
     const original = d.file ?? newNoteName();
-    const content = d.content;
+    const content = written();
     const copy = original.replace(/\.md$/, "") + ` (tata ${timeStamp().replace(":", ".")}).md`;
     setStatus("saving");
     try {
@@ -642,10 +702,15 @@ export function createDocStore() {
     },
     /** unsent words beyond the seed — the connect flow asks before
      *  deciding whether to keep the editor or jump to today */
-    hasUnsentWords: () => dirty && doc.content.trim() !== seed.trim(),
+    hasUnsentWords: () => dirty && written().trim() !== seed.trim(),
     openToday,
     open,
     resume,
+    wake,
+    /** pages that are only shown, like the sample city's, get no new hours */
+    setLocked(next: boolean) {
+      locked = next;
+    },
     newPage,
     /** a fresh page takes its name now, before its first word, because
      *  something is about to be laid beside it */

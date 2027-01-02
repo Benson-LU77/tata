@@ -222,6 +222,8 @@ export function NotesPanel({
     store.setCallbacks({ onSaved, onWords });
   }, [store, onSaved, onWords]);
 
+  useEffect(() => store.setLocked(Boolean(lockAll)), [store, lockAll]);
+
   useEffect(() => () => store.dispose(), [store]);
 
   useEffect(() => {
@@ -613,10 +615,12 @@ export function NotesPanel({
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden) void store.flush();
+      // looked at again hours later: what is written now is of this hour
+      else if (open && view === "edit" && store.wake()) cursorSoon(150);
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [store]);
+  }, [store, open, view, cursorSoon]);
 
   const say = useCallback((text: string) => setTip((was) => ({ text, n: (was?.n ?? 0) + 1 })), []);
   useEffect(() => {
