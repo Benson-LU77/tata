@@ -182,11 +182,13 @@ export function tramSeen(yaw: number): { name: string; mirror: number; foot: num
   return { ...v, mirror: eighth === 3 ? 1 : 0 };
 }
 
+/** seconds from one end of its line to the other, and how long it stands there */
+export const TRAM_RUN = 17;
+export const TRAM_STAND = 6;
 /** where along its line the tram is, -1 to 1: it eases out of each end, and
  *  stands there a while with its doors to the shore */
 export function tramAt(t: number): number {
-  const RUN = 17;
-  const STAND = 6;
+  const [RUN, STAND] = [TRAM_RUN, TRAM_STAND];
   const s = t % (2 * (RUN + STAND));
   const back = s >= RUN + STAND;
   const p = Math.min(1, (back ? s - RUN - STAND : s) / RUN);

@@ -365,6 +365,13 @@ const scenery: Face[] = [
 ];
 const fronts: Face[] = litFront.map((rows) => ({ o: [-W / 2, UP, -BACK], a: [W, 0, 0], b: [0, H, 0], paint: papered(rows, H) }));
 
+/** how much light a picture throws on the paving: 1 to 3 */
+const glow = litFront.map((rows) => {
+  const all = rows.join("");
+  const lit = [...all].filter((ch) => ch === "7" || ch === "6").length / all.length;
+  return lit > 0.3 ? 3 : lit > 0.12 ? 2 : 1;
+});
+export const cinemaGlow = (frame: number): number => glow[frame];
 /** all of it with this picture on */
 export const cinemaFaces = (frame: number): Face[] => [fronts[frame], ...scenery];
 /** the people, where they sit, and what each is drawn as from this side */

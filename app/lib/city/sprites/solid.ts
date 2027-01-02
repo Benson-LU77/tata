@@ -10,8 +10,9 @@ import { type NestArt, NEST_FACES } from "./nest";
 import { type HouseState, HOUSE_FACES, LIGHTS } from "./cottage";
 import { cinemaFaces } from "./cinema";
 import { type Face, type Lit, type Paint, type V, CE, PX, box } from "./round";
-import { TOWER, domePaint, domeProfile, frontInk, railPaint, scopeOut, walkPaint, wallPaint } from "./aloft";
-import { HULL, RIDE, type SpunPaint, finAt, horseUp, hullPaint, rideAngle, ridePaint, windowInk } from "./turning";
+import { TOWER, frontInk, railPaint, walkPaint, wallPaint } from "./aloft";
+import { HULL, type SpunPaint, finAt, hullPaint, windowInk } from "./turning";
+import { finer } from "./fine";
 import { TRAM_VIEWS, TRAM_WIRE, LANDMARKS_PX } from "./landmarks";
 import { inkAt } from "./ink";
 
@@ -26,6 +27,8 @@ export type Strip = {
 };
 
 const size = (units: number) => Math.max(1, Math.round(units - 1e-6));
+/** texels to a drawn pixel: you are right beside these */
+const FINE = 2;
 const len = (v: V) => Math.hypot(v[0], v[1], v[2]);
 const add = (a: V, b: V): V => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const by = (a: V, k: number): V => [a[0] * k, a[1] * k, a[2] * k];
@@ -38,7 +41,7 @@ function flat({ o, a, b, paint }: Face, lights: Record<string, string> = {}): St
   const lit: Lit = Math.abs(n[0]) > 0.5 || (n[1] > 0.1 && n[2] < -0.1) ? 1 : 0;
   return {
     posts: [[o, add(o, b)], [add(o, a), add(add(o, a), b)]],
-    w: size(la * PX), h: size(lb * CE * PX),
+    w: size(la * PX * FINE), h: size(lb * CE * PX * FINE),
     ink: (s, k) => {
       const c = paint(s * la, k * lb, lit);
       return c && (lights[c] ?? c);
@@ -49,7 +52,7 @@ function flat({ o, a, b, paint }: Face, lights: Record<string, string> = {}): St
 const ROUND = 40;
 /** a profile spun about the middle, in drawn pixels, listed the way you would
  *  climb it from outside. `inner`: the inside of it, one dark ink */
-function spun(profile: [number, number][], paint: SpunPaint, inner?: string): Strip[] {
+export function spun(profile: [number, number][], paint: SpunPaint, inner?: string): Strip[] {
   return profile.slice(1).map(([r1, z1], i) => {
     const [r0, z0] = profile[i];
     const at = (k: number, r: number, z: number): V => {
@@ -59,7 +62,7 @@ function spun(profile: [number, number][], paint: SpunPaint, inner?: string): St
     const posts = Array.from({ length: ROUND + 1 }, (_, k): [V, V] => [at(k, r0, z0), at(k, r1, z1)]);
     if (inner) return { posts: posts.reverse(), w: 1, h: 1, ink: () => inner };
     return {
-      posts, w: size(2 * Math.PI * Math.max(r0, r1)), h: size(Math.hypot(r1 - r0, z1 - z0)),
+      posts, w: size(2 * Math.PI * Math.max(r0, r1) * FINE), h: size(Math.hypot(r1 - r0, z1 - z0) * FINE),
       ink: (s, k) => {
         const a = s * 2 * Math.PI;
         const c = paint(a, z0 + (z1 - z0) * k, r0 + (r1 - r0) * k, Math.sin(a));
@@ -70,7 +73,7 @@ function spun(profile: [number, number][], paint: SpunPaint, inner?: string): St
 }
 
 /** a bar from one place to another, `t` thick: paler on top */
-function bar(a: V, b: V, ink: string | [top: string, side: string, under: string], t = 1): Strip[] {
+export function bar(a: V, b: V, ink: string | [top: string, side: string, under: string], t = 1): Strip[] {
   const d: V = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const way = by(d, 1 / (len(d) || 1));
   const across = Math.abs(way[1]) > 0.99 ? ([1, 0, 0] as V) : by(cross(way, [0, 1, 0]), 1 / len(cross(way, [0, 1, 0])));
@@ -83,14 +86,6 @@ function bar(a: V, b: V, ink: string | [top: string, side: string, under: string
     return { posts: [[add(a, e), add(b, e)], [add(a, c), add(b, c)]], w: 1, h: 1, ink: () => inks[i] };
   });
 }
-/** and its end, seen head on */
-const cap = (b: V, dir: V, t: number, ink: string): Strip => {
-  const across = by(cross(dir, [0, 1, 0]), t / 2 / len(cross(dir, [0, 1, 0])));
-  const up = by(cross(across, dir), 1);
-  const c = (i: number, j: number) => add(b, add(by(across, i), by(up, j)));
-  return { posts: [[c(1, -1), c(1, 1)], [c(-1, -1), c(-1, 1)]], w: 1, h: 1, ink: () => ink };
-};
-
 /* ---------- each of them ---------- */
 
 export const houseSolid = (state: HouseState) => HOUSE_FACES.map((f) => flat(f, LIGHTS[state]));
@@ -106,11 +101,14 @@ const sheet = (rows: string[], la: number, lb: number): Paint => (s, k) => {
 };
 const TRAM_L = SIDE[0].length / PX;
 const TRAM_D = END[0].length / PX;
-const FLANK = SIDE.slice(21);
-const TRAM_H = FLANK.length / (CE * PX);
+const BARE_FLANK = SIDE.slice(21);
+const TRAM_H = BARE_FLANK.length / (CE * PX);
+/** lit inside, where its doors slide apart: a pole, a seat, the step */
+const INSIDE = ["777777", "666666", "969969", "969969", "969969", "969969", "965569", "945549", "945549", "944449", "333333", "555555", "444444"];
+const FLANK = finer(BARE_FLANK.map((row, y) => (y < 3 || y > 15 ? row : [8, 28, 48].reduce((r, x) => r.slice(0, x) + INSIDE[y - 3] + r.slice(x + 6), row))));
 /** the roof without what stands up out of it */
-const LID = Array.from({ length: 13 }, (_, y) => SIDE[8 + y].split("").map((ch, x) => (x > 30 && x < 40 ? SIDE[8 + y][30] : ch)).join(""));
-const NOSE = END.slice(END.length - FLANK.length);
+const LID = finer(Array.from({ length: 13 }, (_, y) => SIDE[8 + y].split("").map((ch, x) => (x > 30 && x < 40 ? SIDE[8 + y][30] : ch)).join("")));
+const NOSE = finer(END.slice(END.length - BARE_FLANK.length));
 /** how high the rails are */
 const RAILS = 0.08;
 const tram: Strip[] = (() => {
@@ -142,32 +140,6 @@ export const tramSolid = () => tram;
 export const TRAM_TOP = (RAILS + TRAM_H) * PX;
 
 /* from here on in drawn pixels */
-
-/** the merry-go-round without its horses: they are drawn, and stand in it */
-export function rideSolid(step: number): Strip[] {
-  const { HORSES, RING, DISC, ROOF, EAVES, DECK } = RIDE;
-  const paint = ridePaint(step);
-  const tent: SpunPaint = (a, _z, r, side) => paint.tent(a, r, side, false);
-  return [
-    ...spun([[DISC, 0], [DISC, DECK], [6, DECK]], paint.deck),
-    ...spun([[6, DECK], [6, EAVES + 1]], paint.drum),
-    ...spun([[ROOF, EAVES - 4], [ROOF, EAVES + 1]], paint.hem),
-    ...spun([[ROOF, EAVES + 1], [6, EAVES + 13], [1, EAVES + 19]], tent),
-    ...spun([[ROOF, EAVES + 1], [6, EAVES + 13]], tent, "2"),
-    ...spun([[0, EAVES + 18.5], [2, EAVES + 20.5], [0, EAVES + 22]], () => "7"),
-    ...bar([0, EAVES + 20, 0], [0, EAVES + 29, 0], "6"),
-    ...rideHorses(step).slice(0, HORSES).flatMap(({ angle }) => {
-      const [x, z] = [Math.sin(angle) * RING, Math.cos(angle) * RING];
-      return bar([x, DECK, z], [x, EAVES + 5, z], "6");
-    }),
-  ];
-}
-/** where its horses are, and how high: round it, and up */
-export const rideHorses = (step: number) =>
-  Array.from({ length: RIDE.HORSES }, (_, i) => {
-    const angle = rideAngle(step) + (i / RIDE.HORSES) * 2 * Math.PI;
-    return { angle, x: Math.sin(angle) * RIDE.RING, y: horseUp(angle), z: Math.cos(angle) * RIDE.RING };
-  });
 
 /** `skew`: how far its fins are round from the side its window is on */
 export function rocketSolid(skew: number): Strip[] {
@@ -227,34 +199,25 @@ export function gantrySolid(holding: boolean): Strip[] {
   ];
 }
 
-export function observatorySolid(state: number): Strip[] {
-  const { DRUM, WALK, RAIL, BASE } = TOWER;
+/** the observatory up to its balcony: what is on top of it turns, and is in
+ *  rides.ts */
+export function towerSolid(): Strip[] {
+  const { DRUM, WALK, RAIL } = TOWER;
   const wall: SpunPaint = (a, z, r, side) =>
     (Math.cos(a) > 0 ? frontInk(Math.floor(side * DRUM + 0.5), Math.floor(z)) : null) ?? wallPaint(a, z, r, side);
-  const { long, dir, turn } = scopeOut(state);
-  const at = (k: number): V => [dir[0] * k, BASE + 2 + dir[2] * k, dir[1] * k];
   return [
     ...spun([[DRUM + 1.5, 0], [DRUM + 1.5, 2], [DRUM, 2], [DRUM, WALK]], wall),
     ...spun([[DRUM, WALK - 2.4], [DRUM + 4, WALK - 2.4]], walkPaint, undefined).map((s) => ({ ...s, ink: () => "3" })),
     ...spun([[DRUM + 4, WALK - 2.4], [DRUM + 4, WALK], [10, WALK]], walkPaint),
     ...spun([[DRUM + 3.5, WALK], [DRUM + 3.5, RAIL]], (a, z, _r, side) => railPaint(a, z, side)),
     ...spun([[DRUM + 3.5, WALK], [DRUM + 3.5, RAIL]], walkPaint, "4"),
-    ...spun(domeProfile, domePaint(state)),
-    ...(long > 0
-      ? [
-          ...bar(at(6), at(long * 0.55), ["9", "8", "4"], 5.4),
-          ...bar(at(long * 0.55), at(long - 4), ["9", "8", "4"], 4.6),
-          ...bar(at(long - 4), at(long), ["7", "6", "4"], 6.2),
-          cap(at(long), [Math.sin(turn) * Math.hypot(dir[0], dir[1]), dir[2], Math.cos(turn) * Math.hypot(dir[0], dir[1])], 6.2, "3"),
-        ]
-      : []),
   ];
 }
 
 /* ---------- put up, and painted ---------- */
 
 /** the picture all the strips of one thing share */
-export const WIDE = 256;
+export const WIDE = 512;
 /** where each strip's picture is on it, and how tall that makes it */
 export function laid(strips: Strip[]): { at: [x: number, y: number][]; tall: number } {
   let [x, y, shelf] = [0, 0, 0];

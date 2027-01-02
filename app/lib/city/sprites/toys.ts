@@ -6,6 +6,8 @@
  * across its drawing and so far up, in drawn pixels.
  */
 
+import { shade } from "./fine";
+
 export type Toy = "swing" | "slide" | "piano";
 export const TOYS: readonly string[] = ["swing", "slide", "piano"] satisfies Toy[];
 export const isToy = (id: string | undefined): id is Toy => id !== undefined && TOYS.includes(id);
@@ -49,27 +51,29 @@ export const SLIDE_SECONDS = LAP * 2;
 export type OnSlide = {
   pose: "climb" | "peek" | "down" | "land" | "back";
   across: number; up: number;
+  /** how far through that, 0 to 1 */
+  k: number;
   /** the last time down, and done */
   last: boolean;
 };
 export function slideAt(age: number): OnSlide {
   const lap = Math.min(1, Math.floor(Math.max(0, age) / LAP));
   let s = Math.max(0, age) - lap * LAP;
-  const at = (pose: OnSlide["pose"], across: number, up: number): OnSlide => ({ pose, across, up, last: lap === 1 });
-  if (s < CLIMB) return at("climb", -9, Math.round((16 * s) / CLIMB));
+  const at = (pose: OnSlide["pose"], across: number, up: number, k = 0): OnSlide => ({ pose, across, up, k, last: lap === 1 });
+  if (s < CLIMB) return at("climb", -9, Math.round((16 * s) / CLIMB), s / CLIMB);
   s -= CLIMB;
   if (s < PEEK) return at("peek", -5, 15);
   s -= PEEK;
   if (s < DOWN) {
     // slow over the edge, and then it goes
     const k = (s / DOWN) * 0.4 + (s / DOWN) ** 2 * 0.6;
-    return at("down", Math.round(-3 + 17 * k), Math.round(11 - 12 * k));
+    return at("down", Math.round(-3 + 17 * k), Math.round(11 - 12 * k), k);
   }
   s -= DOWN;
-  if (s < LAND || lap === 1) return at("land", 18, -1);
+  if (s < LAND || lap === 1) return at("land", 18, -1, Math.min(1, s / LAND));
   s -= LAND;
   const k = Math.min(1, s / BACK);
-  return at("back", Math.round(18 - 27 * k), Math.round(-1 - 2 * Math.sin(k * Math.PI)));
+  return at("back", Math.round(18 - 27 * k), Math.round(-1 - 2 * Math.sin(k * Math.PI)), k);
 }
 
 /* ---------- the piano ---------- */
@@ -148,6 +152,10 @@ export function toyFrames(idle: Record<string, string[]>): Record<string, string
     "040........040",
     "000........000",
   ];
+  // what your feet kick up at the bottom of the slide
+  out.dust_0 = ["..99...99..", ".9669.9669.", "..99...99.."];
+  out.dust_1 = [".99.......99.", "9669.999.9669", ".99.99699.99."];
+  out.dust_2 = ["..8.........8..", ".9.8..8.8..8.9.", "8..9.8...8.9..8"];
   out.note_0 = ["...000.", "...0770", "...0700", "...070.", ".00070.", "077770.", "077770.", ".0000.."];
   out.note_1 = ["..000", "..070", "..070", "..070", ".0070", "07770", "07770", ".000."];
   return out;
@@ -182,6 +190,83 @@ export function toyPoses(you: Record<string, string[]>): Record<string, string[]
       ["00", "06", "06"].forEach((r, j) => [...r].forEach((c, i) => { grid[y + j][h ? w - 1 - i : i] = c; }));
     }
     out[`hero_piano_${hand}`] = text(grid);
+  }
+  return { ...out, ...atTheKeys(you, L, S), ...inTheStreet(you, L, S) };
+}
+
+/** in the street you sit up to it: your arms out to either side along the keys,
+ *  and one hand lifted, then the other. Seen from behind, and from the side */
+function atTheKeys(you: Record<string, string[]>, L: string, S: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  const sleeve = inkOf(you.you_E_i[16].slice(5, 9));
+  const [t, c, s] = [shade(sleeve, 1), sleeve, shade(sleeve, -1)];
+  const room = 0;
+  const wide = 10;
+  for (const hand of [0, 1]) {
+    // upper arms by your sides, elbows a little out; only the hands show past
+    // you, at the height of the keys
+    const back = you.you_N_i.slice(0, 20).map((r, j) =>
+      [...(".".repeat(room) + (j < 16 ? r : [...r].map((ch, i) => (i < 4 || i > 11 ? "." : (i === 4 || i === 11) && ch !== "." ? "0" : ch)).join("")) + ".".repeat(room))]);
+    for (const side of [0, 1]) {
+      const [a, b] = side ? [c, s] : [t, c];
+      const arm = ["000..", `0960${b}`, `066${a}${b}`, `.0${a}${b}0`, "..00."];
+      put(back, side ? arm.map((r) => [...r].reverse().join("")) : arm, side ? back[0].length - 5 : 0, side === hand ? 13 : 14);
+    }
+    out[`hero_keys_N_${hand}`] = text(back);
+    const flank = [...you.you_E_i.slice(0, 19), ...Array(5).fill(".".repeat(you.you_E_i[0].length))]
+      .map((r, j) => [...(".".repeat(wide) + (j > 16 ? r.replace(/[69]/g, c) : r) + ".".repeat(wide))]);
+    put(flank, [`0${L}${L}${L}${L}${L}${L}0.`, `0${L}${L}${L}${L}${L}${L}0.`, `.0000${L}${L}0.`, `....0${L}${L}0.`, `....0${S}${S}${S}0`], wide + 4, 19);
+    put(flank, ["......000.", `${t}${t}${t}${t}${t}${t}960`, `${c}${c}${c}${c}${c}${c}660`, "00000000."], wide + 6, 14 - hand);
+    out[`hero_keys_E_${hand}`] = text(flank);
+  }
+  return out;
+}
+
+/** and the rest of what you do down there: up a ladder hand over hand, astride
+ *  a wooden horse, and on a bicycle, whose arms and legs are put on apart */
+function inTheStreet(you: Record<string, string[]>, L: string, S: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  const sleeve = inkOf(you.you_E_i[16].slice(5, 9));
+  const [t, c, s] = [shade(sleeve, 1), sleeve, shade(sleeve, -1)];
+  const noHands = (r: string, j: number) => (j > 15 ? r.replace(/[69]/g, c) : r);
+  const trim = (r: string, j: number) => (j < 15 ? r : [...r].map((ch, i) => (i < 3 || i > 12 ? "." : (i === 3 || i === 12) && ch !== "." ? "0" : ch)).join(""));
+  ["a", "b"].forEach((step, hand) => {
+    const back = you[`you_N_${step}`].map((r, j) => [...(j < 20 ? trim(r, j) : r)]);
+    for (const side of [0, 1]) {
+      const [a, b] = side ? [c, s] : [t, c];
+      const arm = ["000", "096", "066", `0${a}${b}`, `0${a}${b}`, `0${a}${b}`];
+      put(back, side ? arm.map((r) => [...r].reverse().join("")) : arm, side ? back[0].length - 3 : 0, side === hand ? 9 : 11);
+    }
+    out[`hero_climb_N_${hand}`] = text(back);
+    const flank = you[`you_E_${step}`].map((r, j) => [...(noHands(r, j) + "....")]);
+    // one arm up to the next rung; the other is behind it
+    put(flank, hand ? ["....000", "...0960", `..0${t}660`, `.0${t}${c}00.`, `.0${c}${c}0..`, ".000..."] : ["...000.", `.0${t}${t}960`, `0${c}${c}${c}660`, "000000."], 8, hand ? 11 : 14);
+    out[`hero_climb_E_${hand}`] = text(flank);
+  });
+  const torso = (dir: "N" | "S" | "E") => you[`you_${dir}_i`].slice(0, 18).map((r, j) => (dir === "E" ? noHands(r, j) : trim(r, j)));
+  for (const dir of ["N", "S", "E"] as const) out[`hero_bike_${dir}`] = torso(dir);
+  // on a swing, from the side: a hand on the chain, and your feet out before
+  // you on the way up, under you on the way back
+  [
+    [`0${L}${L}${L}${L}0..`, `0${L}${L}${L}${L}0..`, `0${L}${L}000..`, `0${S}${S}${S}0...`, "00000..."],
+    [`0${L}${L}${L}${L}${L}0..`, `0${L}${L}${L}${L}${L}0..`, `.000${L}${L}0..`, `...0${S}${S}${S}0.`, "...00000."],
+    [`0${L}${L}${L}${L}${L}${L}${S}0`, `0${L}${L}${L}${L}${L}${L}${S}${S}0`, "0000000000", "..........", ".........."],
+  ].forEach((legs, pose) => {
+    const g = [...torso("E"), ...Array<string>(5).fill(".".repeat(16))].map((r) => [..."....", ...r, ..."...."]);
+    put(g, legs, 7, 18);
+    put(g, ["...000", "..0960", `.0${t}660`, `0${t}${c}00.`, `0${c}${c}0..`, ".000..."], 9, 13);
+    out[`hero_swung_${pose}`] = text(g);
+  });
+  // astride: a leg down each side of it, both hands on the pole before you
+  const E = [...torso("E"), ...Array<string>(5).fill(".".repeat(you.you_E_i[0].length))].map((r) => [...r, ..."...."]);
+  put(E, [`0${L}${L}${L}0`, `.0${L}${L}0`, `.0${L}${L}0`, `.0${S}${S}0`, "..000"], 6, 18);
+  put(E, ["....000.", `${t}${t}${t}${t}960`, `${c}${c}${c}${c}660`, "0000000."], 8, 13);
+  out.hero_ride_E = text(E);
+  for (const dir of ["N", "S"] as const) {
+    const g = [...torso(dir), ...Array<string>(5).fill(".".repeat(16))].map((r) => [...r]);
+    put(g, [`0${L}${L}0......0${L}${L}0`, `0${L}0........0${L}0`, `0${L}0........0${L}0`, `0${S}0........0${S}0`, "000........000"], 1, 18);
+    if (dir === "S") put(g, ["..0000..", "00966900", `${t}${c}6666${c}${s}`, "00000000"], 4, 14);
+    out[`hero_ride_${dir}`] = text(g);
   }
   return out;
 }

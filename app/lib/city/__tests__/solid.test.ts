@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import { SPRITES } from "../sprites/data";
 import { inkAt } from "../sprites/ink";
 import {
-  type Strip, BARE, WIDE, cinemaSolid, gantrySolid, houseSolid, laid, nestSolid, observatorySolid, painted, rideSolid, rocketSolid, shaped, tramSolid,
+  type Strip, BARE, WIDE, cinemaSolid, gantrySolid, houseSolid, laid, nestSolid, painted, rocketSolid, shaped, towerSolid, tramSolid,
 } from "../sprites/solid";
 import { THICK, railed, sawn } from "../sprites/thick";
+import { MADE } from "../sprites/rides";
+import { builtOf } from "../sprites/built";
 
 const ALL: [string, () => Strip[]][] = [
   ["house", () => houseSolid("home")],
@@ -12,12 +14,13 @@ const ALL: [string, () => Strip[]][] = [
   ["cat house", () => nestSolid("orn_pethouse")],
   ...Array.from({ length: 8 }, (_, n): [string, () => Strip[]] => [`cinema ${n}`, () => cinemaSolid(n)]),
   ["tram", tramSolid],
-  ["carousel", () => rideSolid(5)],
   ["rocket", () => rocketSolid(0)],
   ["rocket, turned", () => rocketSolid(Math.PI / 4)],
   ["gantry", () => gantrySolid(true)],
   ["gantry, open", () => gantrySolid(false)],
-  ...Array.from({ length: 6 }, (_, n): [string, () => Strip[]] => [`observatory ${n}`, () => observatorySolid(n)]),
+  ["tower", towerSolid],
+  ["bench", () => builtOf("orn_bench", SPRITES.orn_bench)!],
+  ...Object.keys(MADE).map((name): [string, () => Strip[]] => [name, () => MADE[name](({ limb: "d2.8", house_door: "home" } as Record<string, string>)[name] ?? "1")]),
   ["fence", () => railed(SPRITES.pet_rail_end, true)],
   ...Object.entries(THICK).map(([name, saw]): [string, () => Strip[]] => [name, () => sawn(SPRITES[name], saw)]),
 ];
@@ -40,7 +43,9 @@ describe("the city from the street", () => {
   });
 
   it("nothing goes under the ground", () => {
-    for (const [name, make] of ALL) {
+    // what hangs from something, or turns about its middle, is put up higher
+    const hung = /^(limb|carousel_horse|house_door|tram_|obs_scope|swing_seat|bike_(wheel|crank|pedal)|ferris_(ring|bulbs|cabin))/;
+    for (const [name, make] of ALL.filter(([n]) => !hung.test(n))) {
       const low = Math.min(...make().flatMap((s) => s.posts.flat().map((p) => p[1])));
       // the end of a leaning strut may dip by less than half a drawn pixel
       expect(low, name).toBeGreaterThanOrEqual(-0.5);
@@ -69,6 +74,6 @@ describe("the city from the street", () => {
     const [south, east] = houseSolid("shut").map(out);
     expect(south[2]).toBeGreaterThan(0);
     expect(east[0]).toBeGreaterThan(0);
-    for (const s of observatorySolid(0).slice(0, 1)) expect(out(s)[2]).toBeGreaterThan(0);
+    for (const s of towerSolid().slice(0, 1)) expect(out(s)[2]).toBeGreaterThan(0);
   });
 });

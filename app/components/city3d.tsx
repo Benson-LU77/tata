@@ -13,7 +13,7 @@ import {
 } from "../lib/city/sprites/toys";
 import { type Hop, HOP, SINK, grounded, hopAt, hopStep } from "../lib/city/hop";
 import { nearer, stepOn, strollSpot, throughGate, treads, type Round as GoRound } from "../lib/city/stroll";
-import { buildAtlas } from "../lib/city/sprites/atlas";
+import { type SpriteAtlas, buildAtlas } from "../lib/city/sprites/atlas";
 import { SPRITES, SPRITE_WORLD_H, TEXEL, spriteHeight } from "../lib/city/sprites/data";
 import {
   type Perch, BURSTS, BURST_SIZE, BURST_STEPS, TRAM_VIEWS, TRAM_WIRE,
@@ -21,7 +21,7 @@ import {
 } from "../lib/city/sprites/landmarks";
 import {
   CAROUSEL_FRAMES, GANTRY_OFF, STEAM_FRAMES, type Seen,
-  carouselSeen, carouselStep, flightFrom, gantrySeen, horseBack, horseSeen, nearestHorse, porthole, riderSeen, rocketAt, rocketSeen, roofSeen, RIDE,
+  carouselSeen, carouselStep, flightFrom, gantrySeen, horseBack, nearestHorse, porthole, riderSeen, rocketAt, rocketSeen, roofSeen, RIDE,
 } from "../lib/city/sprites/turning";
 import {
   type Outing, type OutingId, type OutingPose, aboard, airborne, balloonDown, carried, goOn, indoors, letDown, headHome, inked, outingFrames, overhead, setOff, setOut, wayTo, YARD_SECONDS,
@@ -34,7 +34,7 @@ import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/comp
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
 import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, RISE_SEEN_MS, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
 import {
-  BALLOON_DOWN, DOME_FRAMES, METEORS, STAIRS, doorstep, type Glide, balcony, onWalk, balloonBetween, basket, benchSeat, cabin, domeSeen, domeState, glideAt, glideTo, meteorAt,
+  BALLOON_DOWN, DOME_FRAMES, METEORS, STAIRS, doorstep, type Glide, balcony, onWalk, balloonBetween, basket, benchSeat, cabin, domeSeen, glideAt, glideTo, meteorAt,
   skyward, wheelSeen,
 } from "../lib/city/sprites/aloft";
 import { covered } from "../lib/city/covered";
@@ -46,14 +46,18 @@ import { type Closeness, type Pet, petPhase, petStep, toysNear } from "../lib/ci
 import { capeOf, homeGround, isHome, plotOf, RAIL_STEP, yardAt } from "../lib/city/yard";
 import { beforeHouse, homeLawn, homeOf, inDoorway, within } from "../lib/city/home";
 import { type HouseState, chimney, drawHouse, smokeSeen } from "../lib/city/sprites/cottage";
-import { CINEMA_CROWD, SCREEN, cinemaCat, cinemaFrame, cinemaSeat, drawCinema } from "../lib/city/sprites/cinema";
+import { CINEMA_CROWD, cinemaGlow, SCREEN, cinemaCat, cinemaFrame, cinemaSeat, drawCinema } from "../lib/city/sprites/cinema";
 import { type NestArt, NEST_CAT, NEST_SIZE, NEST_WAY, drawNest } from "../lib/city/sprites/nest";
 import { type View, CE, SHEET, onSheet } from "../lib/city/sprites/round";
 import {
-  type Strip, WIDE, cinemaSolid, gantrySolid, houseSolid, nestSolid, observatorySolid, painted, rideHorses, rideSolid, rocketSolid, shaped, tramSolid, TRAM_TOP,
+  type Strip, WIDE, cinemaSolid, gantrySolid, houseSolid, nestSolid, painted, rocketSolid, towerSolid, shaped, tramSolid, TRAM_TOP,
 } from "../lib/city/sprites/solid";
 import { type Play, arrowAt, hollowOf, looks, looksUp, nearestPlay, samePlay, staysDown } from "../lib/city/reach";
-import { THICK, railed, sawn } from "../lib/city/sprites/thick";
+import { builtOf, isBuilt } from "../lib/city/sprites/built";
+import {
+  type Dress, type Piece, BIKE_SEAT, SWING, bikePieces, cabinNow, carouselPieces, domePieces, housePieces, onHorse, onSlide, swingAtLean, swingLean, swingPieces, dressOf, tramDoors, tramPieces, wheelPieces,
+} from "../lib/city/sprites/rides";
+import { finerSheet } from "../lib/city/sprites/fine";
 import { screenSpot, screenView, screenWay } from "../lib/city/pictures";
 import { moonPhase } from "../lib/city/moon";
 import { composePet, type PetWear } from "../lib/city/sprites/pet";
@@ -1058,6 +1062,9 @@ type Handles = {
   }[];
   spriteMesh: THREE.InstancedMesh | null;
   spriteMat: THREE.ShaderMaterial | null;
+  /** what is on the sheet; the fine one is made from it the first time you
+   *  come down to the street */
+  atlas: SpriteAtlas | null;
   spriteFrames: Record<string, { x: number; y: number; w: number; h: number }>;
   spriteRect: THREE.InstancedBufferAttribute | null;
   spriteParam: THREE.InstancedBufferAttribute | null;
@@ -1082,6 +1089,14 @@ const sizeAt = (h: Handles, x: number, y: number, z: number) =>
     ? h.walk.projectionMatrix.elements[5] / 2 / Math.max(0.1, -new THREE.Vector3(x, y, z).applyMatrix4(h.walk.matrixWorldInverse).z)
     : 1 / (h.camera.top - h.camera.bottom);
 
+/** down in the street a drawn pixel is this many CSS pixels: everything there is
+ *  near you, and what is fine from the map is coarse beside your shoulder */
+const STREET_GRAIN = 1.34;
+const fineTexture = (atlas: SpriteAtlas) => {
+  const tex = new THREE.DataTexture(finerSheet(atlas), atlas.size * 2, atlas.size * 2, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.needsUpdate = true;
+  return tex;
+};
 /** something in the round, its shape and its paint */
 const solidShape = (strips: Strip[]): THREE.BufferGeometry => {
   const { position, uv, index } = shaped(strips);
@@ -1212,10 +1227,12 @@ precision highp float; // half floats cannot address an atlas this size
 varying vec2 vUv2;
 varying float vAmber;
 varying float vThin;
+uniform sampler2D uFine; // the same sheet at twice the grain
+uniform float uNear;     // 1 down in the street, where that is the one to use
 ${SEE_PAST}uniform sampler2D uTex;
 void main() {
   if (vThin > 0.0 && woven(gl_FragCoord.xy) < vThin) discard;
-  float a = texture2D(uTex, vUv2).a;
+  float a = uNear > 0.5 ? texture2D(uFine, vUv2).r : texture2D(uTex, vUv2).a;
   if (a > 0.94) discard; // transparent
   float i = floor(a * 32.0);
   if (vAmber > 0.5) i += 10.0; // the amber you: same drawing, second ramp
@@ -1538,6 +1555,9 @@ export function City3D({
   const flightRef = useRef<number | null>(null);
   /** the balloon comes down for you, and the dome opens for you: 0 to 1 */
   const balloonRef = useRef<Glide>({ from: 0, since: 0, to: 0, dur: BALLOON_DOWN });
+  const ajarRef = useRef(0);
+  /** what you have on, for the limbs that are put on apart */
+  const dressRef = useRef<Dress>({ sleeve: "d", leg: "d", shoe: "c" });
   const domeOpen = (t: number) => Math.max(glideAt(domeRef.current, t), t % 150 > 126 ? Math.min(1, (t % 150) - 126, 150 - (t % 150)) : 0);
   const domeRef = useRef<Glide>({ from: 0, since: 0, to: 0, dur: 2.4 });
   /** somebody you waved to from up there: you go over once you are down */
@@ -2617,10 +2637,22 @@ export function City3D({
     const faced = streetRef.current.map;
     const along = (to: number) => faced + around(to - faced) * down;
     const half = Math.round(streetRef.current.front / Math.PI) * Math.PI;
-    const shop: Record<string, { x: number; y: number; z: number; way: number }[]> = {};
+    const shop: Record<string, THREE.Matrix4[]> = {};
+    // it is drawn smaller on the map, and grows as you come down to it
+    const wheelSize = 0.75 + 0.25 * down;
+    const [euler, quat] = [new THREE.Euler(), new THREE.Quaternion()];
+    /** something put together out of parts that move. `way`: which way it faces */
+    const setUp = (pieces: Piece[], x: number, y: number, z: number, way: number, tall = rise, size = 1) => {
+      const base = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), quat.setFromEuler(euler.set(0, way, 0)), new THREE.Vector3(TEXEL * size, TEXEL * tall * size, TEXEL * size));
+      for (const { name, at, turn, long } of pieces) {
+        const own = new THREE.Matrix4().compose(new THREE.Vector3(...at), quat.setFromEuler(euler.set(...(turn ?? [0, 0, 0]), "YXZ")), new THREE.Vector3(long ?? 1, 1, 1));
+        (shop[name] ??= []).push(own.premultiply(base));
+      }
+      euler.order = "XYZ";
+    };
     const furnish = (name: string, x: number, y: number, z: number, way = half): boolean => {
-      if (down === 0 || !(THICK[name] || name.startsWith("rail_"))) return false;
-      (shop[name] ??= []).push({ x, y, z, way: name.startsWith("rail_") ? way : along(way) });
+      if (down === 0 || !isBuilt(name)) return false;
+      setUp([{ name, at: [0, 0, 0] }], x, y, z, name.startsWith("rail_") ? way : along(way));
       return true;
     };
     /** the same, put up in the round. `tall`: how high a unit of it is; `px`: it
@@ -2670,11 +2702,15 @@ export function City3D({
       switch (sp.solid) {
         case "house":
           erect("house", at, 0, 1, false, "house", houseRef.current, () => houseSolid(houseRef.current));
+          // its door takes a moment
+          ajarRef.current += ((houseRef.current === "open" ? 1 : 0) - ajarRef.current) * 0.14;
+          setUp(housePieces(houseRef.current === "home", ajarRef.current), at.x, at.y, at.z, 0, 1);
           return true;
         case "cinema": {
           const n = cinemaFrame(t);
           const way = sp.way ?? 0;
           erect("cinema", at, way, CE * rise, false, "cinema", `${n}`, () => cinemaSolid(n));
+          setUp([{ name: `film_light#${cinemaGlow(n)}`, at: [0, 0, 0] }], at.x, at.y, at.z, way);
           const rel = yawRef.current - way;
           const c = Math.cos(rel);
           const look = c > 0.4 ? "N" : c < -0.4 ? "S" : "E"; // they look at the film, not at you
@@ -2683,14 +2719,11 @@ export function City3D({
         }
         case "tram":
           erect("tram", at, 0, 1, false, "tram", "tram", tramSolid);
+          setUp(tramPieces(tramDoors(t), at.x), at.x, at.y, at.z, 0, 1);
           return true;
         case "carousel": {
           const n = carouselStep(t);
-          erect("carousel", at, front, rise, true, `${n}`, `${n}`, () => rideSolid(n));
-          for (const on of rideHorses(n)) {
-            const [name, flip] = horseSeen(on.angle + front - yawRef.current);
-            inside(name, at, front, { x: on.x * TEXEL, y: on.y * TEXEL * rise, z: on.z * TEXEL }, flip ? 1 : 0);
-          }
+          setUp(carouselPieces(t), at.x, at.y, at.z, front);
           const flag = turned({ x: 0.26, z: 0 }, yawRef.current);
           inside(`pennant_${n % 4 < 2 ? 0 : 1}`, at, 0, { ...flag, y: 72 * TEXEL * rise });
           return true;
@@ -2711,8 +2744,8 @@ export function City3D({
           return true;
         }
         case "observatory": {
-          const n = domeState(domeOpen(t), t);
-          erect("observatory", at, front, rise, true, `${n}`, `${n}`, () => observatorySolid(n));
+          erect("observatory", at, front, rise, true, "tower", "tower", towerSolid);
+          setUp(domePieces(domeOpen(t), t), at.x, at.y, at.z, front);
           return true;
         }
         default:
@@ -2739,7 +2772,7 @@ export function City3D({
       const used = playing && playing.id === orn.id && playing.bench?.x === orn.x && playing.bench.z === orn.z;
       const art = !used ? ornArt(orn)
         : playing.id === "swing" ? swingName(swingAt(t - playing.since - HOP, (playing.until ?? Infinity) - t).dx)
-        : playing.id === "piano" ? "orn_piano_open" : ornArt(orn);
+        : playing.id === "piano" ? (down > 0 ? `orn_piano_open#${keyAt(beatRef.current) ?? ""}` : "orn_piano_open") : ornArt(orn);
       // at home: awake for a while, and then not
       const at = orn.id === "nest" && !off ? petRef.current?.play : null;
       if (orn.id === "nest") {
@@ -2756,6 +2789,14 @@ export function City3D({
         }
         stand("nest", { x: orn.x + (off?.x ?? 0), y: off?.y ?? 0, z: orn.z + (off?.z ?? 0) }, `${art} ${cat} ${petArtRef.current.worn}`,
           (into, yaw) => drawNest(into, yaw, art as NestArt, cat && petArtRef.current.rows[cat]), off ? 2 : 0);
+        continue;
+      }
+      if (down > 0 && orn.id === "swing") {
+        setUp(swingPieces(used ? swingLean(t - playing.since - HOP, (playing.until ?? Infinity) - t) : null, t), orn.x, 0, orn.z, along(half));
+        continue;
+      }
+      if (down > 0 && orn.id === "bicycle") {
+        setUp(bikePieces(0, null), orn.x, 0, orn.z, along(half));
         continue;
       }
       if (furnish(art, orn.x, 0, orn.z)) continue;
@@ -2809,7 +2850,11 @@ export function City3D({
         } else if (out.id === "ferris" || out.id === "balloon") {
           // over the roofs you look where the lens does
           const from = down > 0 && out.id === "ferris" ? "you_N_i" : "you_S_i";
-          seat = { name: from, on: out.id === "ferris" ? { ...cabin(way, t, out.since), out: 0.3 } : basket(camYaw), side: 1, mirror: 0, over: ROOF_YOU + 1, rows: ROOF_YOU };
+          const mine = cabinNow(t, out.since);
+          seat = {
+            name: from, side: 1, mirror: 0, over: ROOF_YOU + 1, rows: ROOF_YOU,
+            on: out.id === "balloon" ? basket(camYaw) : down > 0 ? { ...skyward(way, mine.across * wheelSize, mine.up * wheelSize), out: 0.3 } : { ...cabin(way, t, out.since), out: 0.3 },
+          };
         } else if (out.id === "observatory") {
           // in at the door, up the stairs, and out from behind the rail
           const left = (out.until ?? Infinity) - t;
@@ -2833,6 +2878,18 @@ export function City3D({
             const s2 = swingAt(since, (out.until ?? Infinity) - t);
             const as = down > 0 ? sat(way + Math.PI / 2, `hero_swing_${s2.pose}`) : { name: `hero_swing_${s2.pose}`, mirror: 0 };
             seat = { ...as, on: { ...on(swingSeat(s2)), out: 0.14 }, side: 1, over: 21 };
+            if (down > 0) {
+              // out to the front and back again, the way it hangs
+              const lean = swingLean(since, (out.until ?? Infinity) - t);
+              const { near, up } = swingAtLean(lean);
+              const { dir: to, mirror: flip } = turnedTo(way);
+              const pose = lean > 0.17 ? 2 : lean > -0.17 ? 1 : 0;
+              Object.assign(seat, { name: to === "E" ? `hero_swung_${pose}` : to === "S" ? "hero_bench" : "hero_bench_N", mirror: flip });
+              seat.on = {
+                x: -SWING.apart * TEXEL * Math.cos(way) + near * TEXEL * Math.sin(way), z: SWING.apart * TEXEL * Math.sin(way) + near * TEXEL * Math.cos(way),
+                up: up - (to === "E" ? 3 : 5.5), out: to === "E" ? 0.72 : 0.24,
+              };
+            }
           } else if (out.id === "slide") {
             const s2 = slideAt(since);
             const step = Math.floor(since * 6) % 2 ? "a" : "b";
@@ -2841,13 +2898,26 @@ export function City3D({
               on: on(s2), side: 1, mirror: s2.pose === "back" ? 1 : 0, over: 25, ...(s2.pose === "peek" && { rows: 15 }),
               heart: s2.pose === "land",
             };
-            if (down > 0 && s2.pose !== "land") {
+            if (down > 0) {
               // the ladder is up one end of it, and you come down the other
-              const { dir: to, mirror: flip } = turnedTo(way + (s2.pose === "back" ? -1 : 1) * (Math.PI / 2));
+              const { dir: to, mirror: flip } = s2.pose === "land" ? { dir: "S", mirror: 0 as const } : turnedTo(way + (s2.pose === "back" ? -1 : 1) * (Math.PI / 2));
+              const at = onSlide(s2.pose, s2.k);
+              seat.on = { ...on(at), out: 0.3 };
+              if (s2.pose === "back") {
+                // round this side of it
+                seat.on.x += Math.sin(way) * Math.sin(s2.k * Math.PI) * 0.95;
+                seat.on.z += Math.cos(way) * Math.sin(s2.k * Math.PI) * 0.95;
+              }
               seat.mirror = flip;
-              seat.on.out = s2.pose === "climb" ? 0.4 : 0.24;
-              if (to !== "E") seat.name = s2.pose === "down" ? (to === "S" ? "hero_bench" : "hero_bench_N") : `you_${to}_${s2.pose === "peek" ? "i" : step}`;
-              else if (s2.pose === "climb" && Math.cos(yawRef.current - way) < 0) seat.name = "you_N_" + step;
+              seat.rows = undefined;
+              if (s2.pose === "climb") seat.name = to === "S" ? `you_S_${step}` : `hero_climb_${to}_${Math.floor(s2.k * 10) % 2}`;
+              else if (s2.pose === "peek" || s2.pose === "down") seat.name = to === "S" ? "hero_bench" : to === "N" ? "hero_bench_N" : "hero_slide";
+              else if (s2.pose === "back" && to !== "E") seat.name = `you_${to}_${step}`;
+              if (s2.pose === "land" && s2.k < 0.5) {
+                const dust = perchAt(venue, { ...on(at), out: 0.5 }, 1);
+                const name = `dust_${Math.floor(s2.k * 6)}`;
+                place(name, dust.x, dust.y, dust.z, (h.spriteFrames[name]?.h ?? 0) * TEXEL, 0, 1);
+              }
             }
           } else {
             const beat = tuneBeat(since - SINK);
@@ -2861,14 +2931,20 @@ export function City3D({
             const stool = { ...on({ across: STOOL_AT.across, up: 0 }) };
             stool.x += Math.sin(way) * 0.62;
             stool.z += Math.cos(way) * 0.62;
-            perch("piano_stool", venue, down > 0 ? stool : on(STOOL_AT), 1, 0);
-            for (const n of notesAt(since - SINK)) perch(n.name, venue, on(n), 1, 0);
+            if (!furnish("piano_stool", venue.x + stool.x, 0, venue.z + stool.z)) perch("piano_stool", venue, on(STOOL_AT), 1, 0);
+            for (const n of notesAt(since - SINK)) {
+              const q = perchAt(venue, on(n), 1);
+              // by your ear they are half the size they are from the map
+              if (down > 0) place(n.name, q.x, q.y + 0.25, q.z, (h.spriteFrames[n.name]?.h ?? 0) * TEXEL * 0.5, 0, 0);
+              else perch(n.name, venue, on(n), 1, 0);
+            }
             seat = { name: `hero_piano_${Math.max(0, beat) % 2}`, on: on(PIANO_SEAT), side: 1, mirror: 0, over: 19, heart: false };
             if (down > 0) {
               const { dir: to, mirror: flip } = turnedTo(way + Math.PI);
-              seat.on = { ...stool, up: 5, out: 0.06 };
+              // sat up straight, so that your hands come down on the keys
+              seat.on = { ...stool, up: to === "N" ? 7 : to === "E" ? 3.5 : 0, out: 0.06 };
               seat.mirror = flip;
-              if (to !== "N") seat.name = to === "S" ? "hero_bench" : "hero_swing_0";
+              seat.name = to === "S" ? "hero_bench" : `hero_keys_${to}_${Math.max(0, beat) % 2}`;
             }
           }
         } else if (out.id === "bicycle") {
@@ -2879,6 +2955,16 @@ export function City3D({
             place("you_E_a", up.x, up.y, up.z, spriteHeight("you_E_a"), leftward(hopRef.current.from ?? saddle, saddle), 1);
             hopRef.current.last = up;
           } else {
+            if (down > 0) {
+              // here it is a real one, and your feet go round with the pedals
+              const rode = out.ride?.rode ?? 0;
+              setUp(bikePieces(rode, dressRef.current), here.x, 0, here.z, p.facing - Math.PI / 2);
+              const { dir: to, mirror: flip } = turnedTo(p.facing);
+              const on = { x: -Math.sin(p.facing) * 2.6 * TEXEL, z: -Math.cos(p.facing) * 2.6 * TEXEL, up: BIKE_SEAT - 1, out: 0.3 };
+              const q = perchAt(here, on, 1);
+              place(`hero_bike_${to}`, q.x, q.y, q.z, (h.spriteFrames[`hero_bike_${to}`]?.h ?? 0) * TEXEL, flip, 1);
+              last.set(here.x, 0, here.z);
+            }
             const way = headed(p.facing - yawRef.current);
             const name = rideFrame(way.way, out.ride?.rode ?? 0);
             // the nearer wheel is lower on the screen than the spot it is on
@@ -2887,7 +2973,7 @@ export function City3D({
               // here the wheels are on the ground, wherever they are drawn
               ? { x: here.x, y: -bareRows(name) * TEXEL, z: here.z }
               : clear({ x: here.x + Math.sin(yawRef.current) * near, y: 0, z: here.z + Math.cos(yawRef.current) * near });
-            place(name, by.x, by.y, by.z, h.spriteFrames[name].h * TEXEL, way.mirror, 0);
+            if (down === 0) place(name, by.x, by.y, by.z, h.spriteFrames[name].h * TEXEL, way.mirror, 0);
             hopRef.current.last = saddle;
             const over = skyward(camYaw, 0, RIDE_ROWS + 1);
             const bell = out.ride ? bellAt(out.ride, t) : null;
@@ -2907,6 +2993,13 @@ export function City3D({
           const horse = out.horse ?? nearestHorse(out.since);
           const { name, mirror: turnedRound, behind } = riderSeen(t, horse, down > 0 ? way - yawRef.current : 0);
           seat = { name, on: { ...horseBack(way, t, horse), out: 0.08 }, side: behind ? -1 : 1, mirror: turnedRound, over: 24 };
+          if (down > 0) {
+            const s2 = onHorse(t, horse);
+            const { dir: to, mirror: flip } = turnedTo(way + s2.angle + Math.PI / 2);
+            const at = turned({ x: s2.across * TEXEL, z: s2.near * TEXEL }, way);
+            // your near leg is this side of it
+            Object.assign(seat, { name: `hero_ride_${to}`, mirror: flip, side: 1, on: { ...at, up: s2.up, out: to === "E" ? 0.56 : 0.3 } });
+          }
         } else {
           // eyes on the screen: from its corners that is your back, like the rest
           const gaze = (venue.way ?? 0) + Math.PI - camYaw;
@@ -3190,6 +3283,10 @@ export function City3D({
       if (sp.seen) {
         // set towards the camera until its last row meets the ground there
         const v = sp.seen(camYaw, t);
+        if (down > 0 && sp.id === "ferris") {
+          setUp(wheelPieces(t), sp.x, sp.y, sp.z, along(half), rise, wheelSize);
+          continue;
+        }
         if (furnish(v.name, sp.x, sp.y, sp.z)) continue;
         const near = (v.foot * TEXEL) / Math.sin(ELEVATION);
         place(
@@ -3209,7 +3306,7 @@ export function City3D({
     for (const [name, list] of Object.entries(shop)) {
       let mesh = h.thick[name];
       if (!mesh || mesh.instanceMatrix.count < list.length) {
-        const strips = name.startsWith("rail_") ? railed(SPRITES.pet_rail_end, name === "rail_on") : sawn(SPRITES[name], THICK[name]);
+        const strips = builtOf(name, SPRITES[name])!;
         const made = solidMesh(h, strips, list.length, name.startsWith("ferris_") ? 1 : 0);
         if (mesh) scrap(h, mesh);
         h.scene.add(made);
@@ -3217,10 +3314,7 @@ export function City3D({
       }
       mesh.visible = true;
       mesh.count = list.length;
-      const e = new THREE.Euler();
-      const q = new THREE.Quaternion();
-      const size = new THREE.Vector3(TEXEL, TEXEL * rise, TEXEL);
-      list.forEach((p, i) => mesh.setMatrixAt(i, m.compose(last.set(p.x, p.y, p.z), q.setFromEuler(e.set(0, p.way, 0)), size)));
+      list.forEach((at, i) => mesh.setMatrixAt(i, at));
       mesh.instanceMatrix.needsUpdate = true;
     }
     for (; si < h.spriteMesh.count; si += 1) rect.setXYZW(si, 0, 0, 0, 0);
@@ -3579,8 +3673,10 @@ export function City3D({
     const to = { x: 0, y: 0, z: 0 };
     if (on && venue && on.id !== "bicycle") {
       const at = seat && (on.id === "tram" || on.id === "cinema") ? seat : venue;
-      to.x = at.x - you.x;
-      to.z = at.z - you.z;
+      // between you and the hub, so that you are never off the edge of it
+      const near = on.id === "ferris" && seat ? 0.55 : 0;
+      to.x = at.x + (seat ? (seat.x - at.x) * near : 0) - you.x;
+      to.z = at.z + (seat ? (seat.z - at.z) * near : 0) - you.z;
       to.y = on.id === "ferris" && seat ? Math.max(0, seat.y - 0.4) : on.id === "tram" || on.id === "observatory" ? 1 : on.id === "carousel" ? 0.4 : 0;
     }
     const k = st.p === 0 ? 1 : 1 - Math.exp(-dt / 420);
@@ -3763,7 +3859,13 @@ export function City3D({
       const lens = writing || down > 0 ? null : span;
       // down there the grain is the usual one, however close you came from
       const near = lens ? lens.near : down > 0 ? Math.exp(Math.log(view) * (1 - down) + Math.log(VIEW_DEFAULT) * down) : view;
-      const S = grainFor(dh, dpr, near);
+      const S = down > 0 ? Math.max(2, Math.round(dpr * STREET_GRAIN)) : grainFor(dh, dpr, near);
+      if (h.spriteMat && h.atlas) {
+        const su = h.spriteMat.uniforms;
+        // made the first time you come down, and kept
+        if (down > 0 && !su.uFine.value) su.uFine.value = fineTexture(h.atlas);
+        su.uNear.value = down > 0 ? 1 : 0;
+      }
       const room = lens ? Math.max(lens.far, view) / near : 1;
       const density = dh / S / near; // drawn pixels to a world unit
       const even = (n: number) => Math.ceil(n / 2) * 2 + 2; // and one to spare all round
@@ -4325,6 +4427,7 @@ export function City3D({
       movables: [],
       spriteMesh: null,
       spriteMat: null,
+      atlas: null,
       spriteFrames: {},
       spriteRect: null,
       spriteParam: null,
@@ -4372,9 +4475,12 @@ export function City3D({
       tex.minFilter = THREE.NearestFilter;
       tex.needsUpdate = true;
       hRef.current.spriteFrames = atlas.frames;
+      hRef.current.atlas = atlas;
       hRef.current.spriteMat = new THREE.ShaderMaterial({
         uniforms: {
           uTex: { value: tex },
+          uFine: { value: null },
+          uNear: { value: 0 },
           uRes: { value: new THREE.Vector2(1, 1) },
           uPxY: { value: 10 },
           uAtlas: { value: atlas.size },
@@ -4403,7 +4509,7 @@ export function City3D({
         g.setAttribute("aParam", new THREE.InstancedBufferAttribute(new Float32Array(3), 3));
         const mat = new THREE.ShaderMaterial({
           // all but the sheet is shared with everybody else
-          uniforms: { ...hRef.current!.spriteMat!.uniforms, uTex: { value: tex }, uAtlas: { value: SHEET } },
+          uniforms: { ...hRef.current!.spriteMat!.uniforms, uTex: { value: tex }, uNear: { value: 0 }, uAtlas: { value: SHEET } },
           vertexShader: SPRITE_VERT,
           fragmentShader: SPRITE_FRAG,
           blending: THREE.NoBlending,
@@ -5222,14 +5328,19 @@ export function City3D({
     if (!h || !h.spriteMat) return;
     const cat = composePet(pet.wear, pet.close);
     petArtRef.current = { rows: cat, worn: `${pet.wear} ${pet.close}` };
-    const atlas = buildAtlas({ ...composeYou(look), ...outingFrames(composeYou(look)), ...composeCitizens(), ...cat });
+    const you = composeYou(look);
+    dressRef.current = dressOf(you);
+    const atlas = buildAtlas({ ...you, ...outingFrames(you), ...composeCitizens(), ...cat });
     const tex = new THREE.DataTexture(atlas.data, atlas.size, atlas.size, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
     tex.needsUpdate = true;
     const old = h.spriteMat.uniforms.uTex.value as THREE.DataTexture | null;
     h.spriteMat.uniforms.uTex.value = tex;
+    (h.spriteMat.uniforms.uFine.value as THREE.DataTexture | null)?.dispose();
+    h.spriteMat.uniforms.uFine.value = null; // the next frame down there makes it again
     h.spriteFrames = atlas.frames;
+    h.atlas = atlas;
     if (old) old.dispose();
     loop();
   }, [look, pet.wear, pet.close, loop]);
