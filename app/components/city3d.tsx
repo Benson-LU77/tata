@@ -34,7 +34,7 @@ import { composeYou, DEFAULT_LOOK, type YouLook } from "../lib/city/sprites/comp
 import { composeCitizens, CITIZENS } from "../lib/city/npc";
 import { approachFocus, approachWalk, FOCUS_VIEW, HERO_SPEED, OVERTURE_MS, MEET_GAP, RISE_SEEN_MS, SWEEP_VIEW, heroAt, overtureShot, phaseToGo, sweepFrom, wonderLook } from "../lib/city/overture";
 import {
-  BALLOON_DOWN, DOME_FRAMES, METEORS, STAIRS, doorstep, type Glide, balcony, onWalk, balloonBetween, basket, benchSeat, cabin, domeSeen, glideAt, glideTo, meteorAt,
+  BALLOON_DOWN, BENCH_YOU, DOME_FRAMES, METEORS, STAIRS, doorstep, type Glide, balcony, onWalk, balloonBetween, basket, behindBench, benchSeat, cabin, clearOfBench, domeSeen, glideAt, glideTo, meteorAt,
   skyward, wheelSeen,
 } from "../lib/city/sprites/aloft";
 import { covered } from "../lib/city/covered";
@@ -479,7 +479,11 @@ void main() {
  */
 const SEE_PAST = `
 uniform vec4 uYou;
-uniform vec2 uGlass; // the picture, in drawn pixels
+uniform vec3 uGlass; // the picture, in drawn pixels, and how much of uYou.z what you ride has been let off
+/** how much this is over you on the screen, as big as you are however far off */
+float overYou(vec2 to, float lens) {
+  return 1.0 - smoothstep(0.7, 1.0, length(to * (uYou.z + uGlass.z) / lens * vec2(1.3, 1.05)));
+}
 float woven(vec2 p) {
   vec2 q = mod(floor(p), 4.0);
   vec2 a = mod(q, 2.0);
@@ -500,7 +504,9 @@ varying vec3 vLocal;    // position on this box, world units, base-centred
 varying vec3 vSize;
 varying vec3 vTint;
 varying vec3 vInfo;
+varying float vLens;
 void main() {
+  vLens = projectionMatrix[1][1];
   vNormal = normalize(mat3(instanceMatrix) * normal);
   vec4 w = instanceMatrix * vec4(position, 1.0);
   vWorld = w.xyz;
@@ -521,7 +527,8 @@ void main() {
  */
 const BUILDING_FRAG = `
 precision highp float;
-${SEE_PAST}varying vec3 vNormal;
+${SEE_PAST}varying float vLens;
+varying vec3 vNormal;
 varying vec3 vWorld;
 varying vec3 vLocal;
 varying vec3 vSize;
@@ -551,11 +558,15 @@ float lamp(vec2 cell, float chance) {
 void main() {
   if (uYou.w > 0.0) {
     float off = 1.0 / gl_FragCoord.w;
-    vec2 to = (gl_FragCoord.xy / uGlass * 2.0 - 1.0 - uYou.xy) * vec2(uGlass.x / uGlass.y, 1.0);
+    vec2 to = (gl_FragCoord.xy / uGlass.xy * 2.0 - 1.0 - uYou.xy) * vec2(uGlass.x / uGlass.y, 1.0);
     float hole = 1.0 - smoothstep(0.2, 0.34, length(to * vec2(1.25, 0.8)));
     hole = off < uYou.z - 0.7 ? hole : 0.0;
     // the tram's wire, when the lens goes right by it
-    if (min(vSize.y, vSize.z) < 0.13 && vWorld.y > 1.8) hole = max(hole, 1.0 - smoothstep(3.2, 5.6, off));
+    if (min(vSize.y, vSize.z) < 0.13 && vWorld.y > 1.8) {
+      hole = max(hole, 1.0 - smoothstep(3.2, 5.6, off));
+      // or is over your face up on the roof
+      hole = max(hole, step(2.9, uGlass.z) * overYou(to, vLens) * smoothstep(-0.45, -0.25, uYou.z + uGlass.z - off));
+    }
     if (woven(gl_FragCoord.xy) < hole * uYou.w) discard;
   }
   vec3 n = abs(vNormal);
@@ -1033,7 +1044,11 @@ type Handles = {
   movables: { id: string; x: number; z: number }[];
   /** drawn things that stand still: groves (which sway in gusts), benches,
    *  planters, streak lamps */
-  trees: { x: number; z: number; name: string; mirror: number }[];
+  trees: {
+    x: number; z: number; name: string; mirror: number;
+    /** where it is put in the street, once that is worked out */
+    set?: { way: number; rise: number; at: THREE.Matrix4 };
+  }[];
   /** where the balloon comes down */
   landing?: { x: number; z: number };
   /** fixed-point animations: fountains, boats, lanterns, bells, dust */
@@ -1072,7 +1087,7 @@ type Handles = {
    *  is drawn on that by now */
   rounds: Record<RoundId, Round> | null;
   solids: Partial<Record<SolidId, Solid>>;
-  /** street furniture with a back to it, by the drawing it was sawn out of */
+  /** what is put together out of parts, by its name */
   thick: Record<string, THREE.InstancedMesh>;
   ground: THREE.Mesh | null;
   groundMat: THREE.ShaderMaterial | null;
@@ -1120,7 +1135,8 @@ const solidInk = (h: Handles, tex: THREE.Texture, sheer = 0) =>
     blending: THREE.NoBlending,
   });
 /** several of the same */
-const solidMesh = (h: Handles, strips: Strip[], many: number, sheer = 0) => {
+/** `sheer`: 1 for the big wheel, which would be all over whoever is up in it */
+const solidMesh = (h: Handles, strips: Strip[], many: number, sheer: 0 | 1) => {
   const mesh = new THREE.InstancedMesh(solidShape(strips), solidInk(h, solidPaint(strips), sheer), many);
   mesh.frustumCulled = false;
   return mesh;
@@ -1176,7 +1192,7 @@ void main() {
  */
 const SPRITE_VERT = `
 attribute vec4 aRect;   // atlas rect in texels: x, y, w, h
-attribute vec3 aParam;  // world height, mirror flag, 1 amber + 2 in front of the city
+attribute vec3 aParam;  // world height, mirror flag, 1 amber + 2 in front of the city + 4 never thin
 varying vec2 vUv2;
 varying float vAmber;
 uniform vec2 uRes;
@@ -1215,7 +1231,7 @@ void main() {
   vec2 p = pix + vec2((corner.x - 0.5) * sz.x, corner.y * sz.y);
   if (uSnap > 0.5) p = floor(p + 0.5);
   vec2 ndc = p / uRes * 2.0 - 1.0;
-  float depth = aParam.z > 1.5 ? -0.99 * clip.w : clip.z;
+  float depth = mod(aParam.z, 4.0) > 1.5 ? -0.99 * clip.w : clip.z;
   gl_Position = vec4(ndc * clip.w, depth, clip.w);
   float u = mix(corner.x, 1.0 - corner.x, aParam.y);
   vUv2 = (aRect.xy + vec2(u * aRect.z, (1.0 - corner.y) * aRect.w)) / uAtlas;
@@ -1243,8 +1259,10 @@ void main() {
 /** a big thing in the round: the same paint as a sprite's, on its own sides */
 const SOLID_VERT = `
 varying vec2 vAt;
+varying float vLens; // how long the lens is
 void main() {
   vAt = uv;
+  vLens = projectionMatrix[1][1];
 #ifdef USE_INSTANCING
   gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
 #else
@@ -1255,16 +1273,19 @@ void main() {
 const SOLID_FRAG = `
 precision highp float;
 varying vec2 vAt;
+varying float vLens;
 uniform sampler2D uTex;
-uniform float uSheer; // 1: all of it is thin while it is nearer than you are
+uniform float uSheer; // 1: all of it is thin while it is nearer than you are, and none of it is over you
 ${SEE_PAST}void main() {
   if (uYou.w > 0.0) {
     float off = 1.0 / gl_FragCoord.w;
-    vec2 to = (gl_FragCoord.xy / uGlass * 2.0 - 1.0 - uYou.xy) * vec2(uGlass.x / uGlass.y, 1.0);
+    vec2 to = (gl_FragCoord.xy / uGlass.xy * 2.0 - 1.0 - uYou.xy) * vec2(uGlass.x / uGlass.y, 1.0);
     float hole = 1.0 - smoothstep(0.2, 0.34, length(to * vec2(1.25, 0.8)));
     hole = off < uYou.z - 0.7 ? hole : 0.0;
     hole = max(hole, 1.0 - smoothstep(1.2, 2.2, off)); // right up against the glass
     hole = max(hole, uSheer * smoothstep(0.5, 1.5, uYou.z - off) * 0.86);
+    // even what is level with you
+    hole = max(hole, uSheer * overYou(to, vLens) * smoothstep(-0.45, -0.25, uYou.z + uGlass.z - off));
     if (woven(gl_FragCoord.xy) < hole * uYou.w) discard;
   }
   float a = texture2D(uTex, vAt).r;
@@ -1303,8 +1324,11 @@ export type PetLook = { close: Closeness; wear: PetWear; yarn: boolean; post: bo
  *  of you in the basket and the cabin */
 const ROOF_YOU = 14;
 /** and in a cabin, seen from the street: your shoulders are behind the lip of it */
-const CABIN_YOU = 17;
+const CABIN_YOU = 19;
 const ROOF_PET = 9;
+/** your cat on your knees: how high, and how far out, when it is not seen from
+ *  the front */
+const LAP = { up: 3, back: 6, out: 5 };
 const NEW_CAT: PetLook = { close: 0, wear: "collar", yarn: false, post: false };
 
 /** its yard is kept for your cat: there it can always go back */
@@ -1576,6 +1600,8 @@ export function City3D({
   const houseRef = useRef<HouseState>("shut");
   /** your cat's drawings as it is dressed, for when it is in its bed */
   const petArtRef = useRef<{ rows: Record<string, string[]>; worn: string }>({ rows: {}, worn: "" });
+  /** which way you face on the wheel, settled as you get on */
+  const wheelFaceRef = useRef({ since: -1, facing: 0 });
   const hopRef = useRef<Hop>({ ...grounded });
   const petHopRef = useRef<Hop>({ ...grounded });
   const creatureTapRef = useRef(onCreatureTap);
@@ -1630,7 +1656,7 @@ export function City3D({
     /** asked for while the opening had the picture */
     later: false,
     /** what it is easing round to, until you look about for yourself */
-    look: null as { yaw: number | null; tilt: number | null } | null,
+    look: null as { yaw: number | null; tilt: number | null; /** ms since it began to turn */ age: number } | null,
     /** how far from you it looks: on something big, at the whole of it */
     lead: { x: 0, y: 0, z: 0 },
     /** and how much of it there is before you, which is not to be seen through */
@@ -2521,15 +2547,25 @@ export function City3D({
       amber: number,
       /** only this many rows of it, from the top: the rest is inside something */
       rows = Infinity,
+      /** so much nearer the lens than it looks: not a pixel of it moves, it only
+       *  comes before what it is before */
+      pull = 0,
     ) => {
       const f = h.spriteFrames[name];
       if (!f || si >= h.spriteMesh!.count) return;
-      m.makeTranslation(x, y, z);
       last.set(x, y, z);
+      if (pull !== 0) {
+        const eye = h.streetEye.position;
+        const off = (h.spriteMat!.uniforms.uCamOff.value as THREE.Vector3);
+        const [ex, ey, ez] = [eye.x - x - off.x, eye.y - y - off.y, eye.z - z - off.z];
+        const k = Math.min(0.5, pull / Math.max(0.5, Math.hypot(ex, ey, ez)));
+        m.makeTranslation(x + ex * k, y + ey * k, z + ez * k);
+        worldH *= 1 - k;
+      } else m.makeTranslation(x, y, z);
       h.spriteMesh!.setMatrixAt(si, m);
       const n = Math.max(1, Math.min(f.h, Math.round(rows)));
       rect.setXYZW(si, f.x, f.y, f.w, n);
-      param.setXYZ(si, (worldH * n) / f.h, mirror, amber);
+      param.setXYZ(si, (worldH * n) / f.h, mirror, pull !== 0 ? amber + 4 : amber);
       si += 1;
     };
     // drawings keep to whole pixels, so beside the city they are a little too
@@ -2541,6 +2577,7 @@ export function City3D({
     const su = h.spriteMat?.uniforms;
     const trueSize = su ? su.uPxY.value * TEXEL : 1;
     const drawn = spriteScale(trueSize, !su || su.uSnap.value > 0.5) / trueSize;
+    const pullOf = (on: Perch) => (on.pull ?? 0) * down;
     /** somebody on a drawing that has a place for them: at the right pixel, and
      *  just this side of it (or just behind) */
     const perchAt = (thing: Handles["animSpots"][number], on: Perch, side: 1 | -1, above = 0) => {
@@ -2581,10 +2618,13 @@ export function City3D({
     };
     const perch = (name: string, thing: Handles["animSpots"][number], on: Perch, side: 1 | -1, mirror: number, above = 0, rows = Infinity) => {
       const at = perchAt(thing, on, side, above);
-      place(name, at.x, at.y, at.z, (h.spriteFrames[name]?.h ?? 0) * TEXEL, mirror, /^(hero|you)_/.test(name) ? 1 : 0, rows);
+      place(name, at.x, at.y, at.z, (h.spriteFrames[name]?.h ?? 0) * TEXEL, mirror, /^(hero|you)_/.test(name) ? 1 : 0, rows, pullOf(on));
     };
+    // on the map a hop leans that way, and nothing shows but that it is in
+    // front. Down here the lens is a few steps off: it would leap into your face
+    const lean = 1 - down;
     const toCamera = {
-      x: Math.sin(yawRef.current) * Math.cos(ELEVATION), y: Math.sin(ELEVATION), z: Math.cos(yawRef.current) * Math.cos(ELEVATION),
+      x: Math.sin(yawRef.current) * Math.cos(ELEVATION) * lean, y: Math.sin(ELEVATION) * lean, z: Math.cos(yawRef.current) * Math.cos(ELEVATION) * lean,
     };
     /** drawn in front of your house or the cat's, when that is where they are */
     const bed = nest && heldRef.current?.id !== "nest" ? { x: nest.x, z: nest.z, way: NEST_WAY, ...NEST_SIZE[ornArt(nest) as NestArt] } : null;
@@ -2832,8 +2872,11 @@ export function City3D({
         };
         if (out.id === "tram" && down > 0) {
           // at the back of the roof, with your cat before you
-          const { dir, mirror: flip } = turnedTo((-out.end * Math.PI) / 2);
-          seat = { name: `you_${dir}_i`, on: { x: out.end * 0.75, z: 0, up: TRAM_TOP / rise }, side: 1, mirror: flip, over: ROOF_YOU + 1, rows: ROOF_YOU };
+          const ahead = (-out.end * Math.PI) / 2;
+          const { dir, mirror: flip } = turnedTo(ahead);
+          // seen from in front, what it takes its power with is not over your face
+          const pull = 0.9 * Math.max(0, Math.cos(yawRef.current - ahead) + 0.2);
+          seat = { name: `you_${dir}_i`, on: { x: out.end * 0.75, z: 0, up: TRAM_TOP / rise, pull }, side: 1, mirror: flip, over: ROOF_YOU + 1, rows: ROOF_YOU };
         } else if (out.id === "tram") {
           // head and shoulders out of the roof, facing the way it goes
           const ahead = (-out.end * Math.PI) / 2 - camYaw;
@@ -2844,11 +2887,15 @@ export function City3D({
           if (venue.pick(t) >= 0) seat = { name: "hero_window", on: porthole(camYaw), side: 1, mirror: 0, over: 0 };
         } else if (out.id === "ferris" || out.id === "balloon") {
           // over the roofs you look where the lens does
-          const from = down > 0 && out.id === "ferris" ? "you_N_i" : "you_S_i";
+          // down in the street you face the way you were looking when you got on
+          if (out.id === "ferris" && wheelFaceRef.current.since !== out.since)
+            wheelFaceRef.current = { since: out.since, facing: Math.cos(way - yawRef.current) < 0 ? way : way + Math.PI };
+          const seen = turnedTo(wheelFaceRef.current.facing);
+          const from = down > 0 && out.id === "ferris" ? `you_${seen.dir}_i` : "you_S_i";
           const mine = cabinNow(t, out.since);
           seat = {
-            name: from, side: 1, mirror: 0, ...(out.id !== "balloon" && down > 0 ? { over: CABIN_YOU + 1, rows: CABIN_YOU } : { over: ROOF_YOU + 1, rows: ROOF_YOU }),
-            on: out.id === "balloon" ? basket(camYaw) : down > 0 ? { ...skyward(way, mine.across, mine.up), out: 0.2 + 0.36 * Math.abs(Math.sin(yawRef.current - way)) } : { ...cabin(way, t, out.since), out: 0.3 },
+            name: from, side: 1, mirror: down > 0 && out.id === "ferris" ? seen.mirror : 0, ...(out.id !== "balloon" && down > 0 ? { over: CABIN_YOU + 1, rows: CABIN_YOU } : { over: ROOF_YOU + 1, rows: ROOF_YOU }),
+            on: out.id === "balloon" ? basket(camYaw) : down > 0 ? { ...skyward(way, mine.across, mine.up - 2), pull: 0.14 } : { ...cabin(way, t, out.since), out: 0.3 },
           };
         } else if (out.id === "observatory") {
           // in at the door, up the stairs, and out from behind the rail
@@ -2978,9 +3025,12 @@ export function City3D({
         } else if (out.id === "bench") {
           seat = { name: "hero_bench", on: benchSeat(way), side: 1, mirror: 0, over: 24 };
           if (down > 0) {
-            Object.assign(seat, sat(way));
-            // from behind, no lower than lets you be seen over the back of it
-            seat.on.up = seat.name === "hero_swing_1" ? 3 : seat.name === "hero_bench_N" ? 5 : 0;
+            const rel = yawRef.current - way;
+            Object.assign(seat, behindBench(rel) ? { name: "hero_bench_N" } : sat(way));
+            seat.on.pull = clearOfBench(rel, BENCH_YOU, seat.name === "hero_bench");
+            // on the seat and not on the ground before it; from behind, no lower
+            // than lets you be seen over the back of it
+            seat.on.up = seat.name === "hero_bench_N" ? 5 : 3;
           }
         } else if (out.id === "carousel") {
           // whichever horse was at the front when you got there
@@ -3000,18 +3050,21 @@ export function City3D({
           const back = Math.abs(Math.sin(gaze)) > 0.9 ? "E" : Math.cos(gaze) > 0 ? "S" : "N";
           seat = { name: `you_${back}_i`, on: cinemaSeat, side: inFront(venue) ? 1 : -1, mirror: back === "E" && Math.sin(gaze) < 0 ? 1 : 0, over: 17, rows: 15 };
         }
-        seatRef.current = { x: last.x, y: last.y, z: last.z };
+        // in the air you are where you are drawn. (What was drawn last may be
+        // somebody else: the lens went off after them, and came back)
+        seatRef.current = seat ? hopRef.current.last : { x: last.x, y: last.y, z: last.z };
         if (seat) {
           const to = perchAt(venue, seat.on, seat.side);
           const up = hopAt(hopRef.current, to, t, toCamera);
           if (up) {
-            place("you_E_a", up.x, up.y, up.z, spriteHeight("you_E_a"), leftward(hopRef.current.from!, to), 1);
+            place("you_E_a", up.x, up.y, up.z, spriteHeight("you_E_a"), leftward(hopRef.current.from!, to), 1, Infinity, pullOf(seat.on));
             hopRef.current.last = up;
+            seatRef.current = up;
           } else {
             // feet first, and then down into it
             const sunk = Math.min(1, (t - hopRef.current.since - HOP) / SINK);
             const rows = seat.rows && seat.rows + (h.spriteFrames[seat.name].h - seat.rows) * (1 - sunk);
-            place(seat.name, to.x, to.y, to.z, (h.spriteFrames[seat.name]?.h ?? 0) * TEXEL, seat.mirror, 1, rows);
+            place(seat.name, to.x, to.y, to.z, (h.spriteFrames[seat.name]?.h ?? 0) * TEXEL, seat.mirror, 1, rows, pullOf(seat.on));
             hopRef.current.last = to;
             seatRef.current = to;
             // heard you: down as soon as it can
@@ -3129,8 +3182,8 @@ export function City3D({
       const settle = (name: string, on: Perch, side: 1 | -1, mirror: number, rows?: number) => {
         const to = perchAt(seat!, on, side);
         const up = hopAt(hop, to, t, toCamera);
-        if (up) place("pet_E_a", up.x, up.y, up.z, tall("pet_E_a"), leftward(hop.from!, to), 0);
-        else place(name, to.x, to.y, to.z, tall(name), mirror, 0, rows);
+        if (up) place("pet_E_a", up.x, up.y, up.z, tall("pet_E_a"), leftward(hop.from!, to), 0, Infinity, pullOf(on));
+        else place(name, to.x, to.y, to.z, tall(name), mirror, 0, rows, pullOf(on));
         hop.last = { x: last.x, y: last.y, z: last.z };
         petHeadRef.current = { x: last.x, y: last.y + Math.min(tall(name), (rows ?? Infinity) * TEXEL), z: last.z };
       };
@@ -3157,8 +3210,29 @@ export function City3D({
         // family: up on your lap, and asleep before you know it
         const lap = care.close === 3 && t - mine.since > 3;
         const name = lap ? "pet_curl" : petted ? "pet_S_shut" : flick ? "pet_S_f" : "pet_S_i";
-        const [turnedPet, flip] = petTo(stands);
-        settle(down > 0 && !lap ? turnedPet : name, beside(skyward(stands, 0, 0), lap ? 1 : 7, lap ? 0 : (wide ? 7 : 5) + (down > 0 && turnedPet.startsWith("pet_N") ? 3 : 0)), 1, down > 0 && !lap ? flip : 0);
+        const on = beside(skyward(stands, 0, 0), lap ? 1 : 7, lap ? 0 : wide ? 7 : 5);
+        if (down > 0) {
+          const rel = yawRef.current - stands;
+          const behind = behindBench(rel);
+          const { dir, mirror: flip } = turnedTo(stands);
+          if (lap) {
+            // up on your knees: across them from the front, and otherwise it is
+            // seen along itself, or your face would be behind it
+            const front = dir === "S" && !behind;
+            const [right, out] = front ? [6, 0] : [0, LAP.out * TEXEL];
+            Object.assign(on, skyward(stands, BENCH_YOU + right, behind ? LAP.back : LAP.up));
+            on.x += Math.sin(stands) * out;
+            on.z += Math.cos(stands) * out;
+            // this side of you, or from behind the far side, wherever it is
+            const nearer = right * TEXEL * Math.sin(rel) + out * Math.cos(rel);
+            on.pull = clearOfBench(rel, BENCH_YOU, front) - nearer + (behind ? -0.1 : 0.15);
+            settle(front ? "pet_curl" : "pet_lap", on, 1, 0);
+          } else {
+            on.up = 7;
+            on.pull = clearOfBench(rel, 7, dir === "S" && !behind);
+            settle(behind ? "pet_N_i" : petTo(stands)[0], on, 1, behind ? 0 : flip);
+          }
+        } else settle(name, on, 1, 0);
       } else if (cat.play?.what === "nest" && cat.play.since !== null && nest) {
         // where its ears are drawn: at the rim of the box, or in the doorway
         petHeadRef.current = { x: nest.x, y: ornArt(nest) !== "orn_pethouse" ? 1.2 : Math.cos(yawRef.current - NEST_WAY) > 0.3 ? 0.5 : 1.9, z: nest.z };
@@ -3203,8 +3277,8 @@ export function City3D({
       const laid = over ? yardAt(over, pl.blocks) : yard;
       const dx = off && over ? nest.x + off.x - over.x : 0;
       const dz = off && over ? nest.z + off.z - over.z : 0;
-      const put = (name: string, at: Ground, mirror = 0) =>
-{
+      const put = (name: string, at: Ground, mirror = 0) => {
+        if (!off && furnish(name, at.x, 0, at.z, streetRef.current.front)) return;
         const p = clear({ x: at.x + dx, y: off?.y ?? 0, z: at.z + dz });
         place(name, p.x, p.y, p.z, spriteHeight(name), mirror, off ? 2 : 0);
       };
@@ -3217,7 +3291,7 @@ export function City3D({
       if (care.close >= 1) put("pet_bowl", laid.bowl);
       if (care.close >= 2) matAt.set(laid.mat.x + dx, laid.mat.z + dz, laid.mat.hw, laid.mat.hd);
       if (care.close >= 3) {
-        if (!furnish("pet_sign", laid.sign.x, 0, laid.sign.z, streetRef.current.front)) put("pet_sign", laid.sign);
+        put("pet_sign", laid.sign);
         const yaw = yawRef.current;
         for (const rail of laid.rails) {
           if (furnish(rail.on === null ? "rail_end" : "rail_on", rail.x, 0, rail.z, rail.on === "z" ? -Math.PI / 2 : 0)) continue;
@@ -3235,10 +3309,28 @@ export function City3D({
         }
       }
     }
+    /** the same in the street, where there may be hundreds: each is put there
+     *  once, and those behind the lens are left out */
+    const eyeAt = youAt >= 0 ? poses[youAt] : null;
+    const rooted = (tr: Handles["trees"][number]): boolean => {
+      if (!isBuilt(tr.name)) return false;
+      const [sx, sz] = [Math.sin(yawRef.current), Math.cos(yawRef.current)];
+      if (down === 1 && eyeAt && (tr.x - eyeAt.x) * sx + (tr.z - eyeAt.z) * sz > streetRef.current.room + 2) return true;
+      // what grows has no front: each is turned its own way, and stays so
+      const way = /^(tree|plant)_/.test(tr.name) ? tr.x * 2.3 + tr.z * 1.7 : along(half);
+      if (!tr.set || tr.set.way !== way || tr.set.rise !== rise) {
+        const at = new THREE.Matrix4().compose(new THREE.Vector3(tr.x, 0, tr.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, way, 0)), new THREE.Vector3(TEXEL, TEXEL * rise, TEXEL));
+        tr.set = { way, rise, at };
+      }
+      // the wind goes through the tall ones
+      const wind = tr.name.startsWith("tree_") ? Math.max(0, Math.sin(t * 0.9 - (tr.x + tr.z) * 0.22) - 0.5) * 0.07 : 0;
+      (shop[tr.name] ??= []).push(wind > 0 ? tr.set.at.clone().multiply(new THREE.Matrix4().makeRotationZ(wind)) : tr.set.at);
+      return true;
+    };
     // standing things; the groves among them sway in travelling gusts — a wave of wind, not a metronome
     for (const tr of h.trees) {
       const gust = Math.sin(t * 0.9 - (tr.x + tr.z) * 0.22) > 0.86;
-      if (furnish(tr.name, tr.x, 0, tr.z)) continue;
+      if (down > 0 && rooted(tr)) continue;
       const nm = gust && h.spriteFrames[tr.name + "_b"] ? tr.name + "_b" : tr.name;
       place(nm, tr.x, 0, tr.z, spriteHeight(tr.name), tr.mirror, 0);
     }
@@ -3278,7 +3370,7 @@ export function City3D({
         // set towards the camera until its last row meets the ground there
         const v = sp.seen(camYaw, t);
         if (down > 0 && sp.id === "ferris") {
-          setUp(wheelPieces(t), sp.x, sp.y, sp.z, along(half));
+          setUp(wheelPieces(t, mine?.id === "ferris" ? mine.since : undefined), sp.x, sp.y, sp.z, along(half));
           continue;
         }
         if (furnish(v.name, sp.x, sp.y, sp.z)) continue;
@@ -3292,6 +3384,7 @@ export function City3D({
         );
         continue;
       }
+      if (furnish(sp.frames[fi] ?? sp.frames[0], sp.x + (d?.x ?? 0), sp.y + (d?.y ?? 0), sp.z + (d?.z ?? 0))) continue;
       place(sp.frames[fi] ?? sp.frames[0], sp.x + (d?.x ?? 0), sp.y + (d?.y ?? 0), sp.z + (d?.z ?? 0), spriteHeight(sp.frames[0]), 0, front);
     }
     // the chimney goes round with the house: so does its smoke
@@ -3300,8 +3393,8 @@ export function City3D({
     for (const [name, list] of Object.entries(shop)) {
       let mesh = h.thick[name];
       if (!mesh || mesh.instanceMatrix.count < list.length) {
-        const strips = builtOf(name, SPRITES[name])!;
-        const made = solidMesh(h, strips, list.length, name.startsWith("ferris_") ? 1 : 0);
+        const strips = builtOf(name)!;
+        const made = solidMesh(h, strips, mesh ? list.length * 2 : list.length + 2 /* more come into sight as you turn */, name.startsWith("ferris_") && name !== "ferris_yours" ? 1 : 0);
         if (mesh) scrap(h, mesh);
         h.scene.add(made);
         mesh = h.thick[name] = made;
@@ -3497,7 +3590,7 @@ export function City3D({
     const boxes = walls();
     const room = (to: number) => roomBehind(spot, to, boxes, st.back);
     const yaw = ways.find((to) => room(to) >= Math.min(6, st.back)) ?? [...ways].sort((a, b) => room(b) - room(a))[0] ?? null;
-    st.look = { yaw, tilt: looksUp(o.id) ?? streetTilt };
+    st.look = { yaw, tilt: looksUp(o.id) ?? streetTilt, age: 0 };
     st.follow = yaw === null;
     st.spin = 0;
   };
@@ -3509,7 +3602,7 @@ export function City3D({
     const from = { x: o.at.x, z: o.at.z };
     const to = standAtRef.current(from);
     const st = streetRef.current;
-    st.look = { yaw: null, tilt: streetTilt };
+    st.look = { yaw: null, tilt: streetTilt, age: 0 };
     st.follow = false;
     alongRef.current = false;
     return { ...setOff("stroll", from, to ? wayTo(stateRef.current.plan, [], from, to) : [], t), facing: yawRef.current + Math.PI };
@@ -3626,8 +3719,10 @@ export function City3D({
       if (st.look && !dragRef.current && !led) {
         const { yaw, tilt } = st.look;
         const k = 1 - Math.exp(-dt / 420);
+        st.look.age += dt;
         if (yaw !== null) {
-          const most = (dt / 1000) * 2.2;
+          // it starts gently, and is never in a hurry
+          const most = (dt / 1000) * 1.5 * Math.min(1, st.look.age / 600);
           const by = Math.max(-most, Math.min(most, around(yaw - yawRef.current) * k));
           yawRef.current = yawTargetRef.current = yawRef.current + by;
         }
@@ -3639,7 +3734,8 @@ export function City3D({
         st.aside += dt;
         if (st.aside > 2500) st.follow = true;
       } else st.aside = 0;
-      if (st.follow && you.moving && !dragRef.current) {
+      // it may have to turn about before it is off: that is not your way yet
+      if (st.follow && you.moving && !dragRef.current && (out?.ride?.rode ?? Infinity) > 1.5) {
         // round behind you as you go, no faster than a head turns
         const by = around(you.facing + Math.PI - yawRef.current) * (1 - Math.exp(-dt / 600));
         const most = (dt / 1000) * 2.2;
@@ -3679,7 +3775,7 @@ export function City3D({
     const mid = { x: you.x + st.lead.x, z: you.z + st.lead.z };
     const boxes = walls();
     const room = roomBehind(mid, yawRef.current, st.lead.y > 0.05 ? boxes.map((b) => ({ ...b, tall: b.tall - st.lead.y })) : boxes, st.back);
-    st.room += (room - st.room) * (1 - Math.exp(-dt / (room < st.room ? 90 : 420)));
+    st.room += (room - st.room) * (1 - Math.exp(-dt / (room < st.room ? (Math.hypot(st.lead.x, st.lead.z) > 0.05 ? 300 : 140) : 420)));
     // what there is to do here
     const was = arrowRef.current;
     const h = hRef.current;
@@ -4051,8 +4147,8 @@ export function City3D({
         (su.uRes.value as THREE.Vector2).set(vw, vh);
         su.uPxY.value = down > 0 ? 1 / TEXEL : density;
         (su.uYou.value as THREE.Vector4).copy(see);
-        (su.uGlass.value as THREE.Vector2).set(vw, vh);
-        (h.buildingMat!.uniforms.uGlass.value as THREE.Vector2).set(vw, vh);
+        (su.uGlass.value as THREE.Vector3).set(vw, vh, streetRef.current.hollow);
+        (h.buildingMat!.uniforms.uGlass.value as THREE.Vector3).set(vw, vh, streetRef.current.hollow);
         const settled = steady;
         su.uSnap.value = settled ? 1 : 0;
         if (settled || down > 0) settledYawRef.current = yawRef.current;
@@ -4455,7 +4551,7 @@ export function City3D({
       weatherMesh: null,
       beam: null,
       buildingMat: new THREE.ShaderMaterial({
-        uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uGrid: { value: new THREE.Vector2(0, 0) }, uTime: { value: 0 }, uWx: { value: 0 }, uYou: { value: new THREE.Vector4() }, uGlass: { value: new THREE.Vector2(1, 1) } },
+        uniforms: { uFloorH: { value: FLOOR_H }, uSkin: { value: 1 }, uGrid: { value: new THREE.Vector2(0, 0) }, uTime: { value: 0 }, uWx: { value: 0 }, uYou: { value: new THREE.Vector4() }, uGlass: { value: new THREE.Vector3(1, 1, 0) } },
         vertexShader: BUILDING_VERT,
         fragmentShader: BUILDING_FRAG,
       }),
@@ -4481,7 +4577,7 @@ export function City3D({
           uCamOff: { value: new THREE.Vector3() },
           uSnap: { value: 1 },
           uYou: { value: new THREE.Vector4() },
-          uGlass: { value: new THREE.Vector2(1, 1) },
+          uGlass: { value: new THREE.Vector3(1, 1, 0) },
         },
         vertexShader: SPRITE_VERT,
         fragmentShader: SPRITE_FRAG,
@@ -5829,7 +5925,10 @@ export function City3D({
       : { x: spot.x, z: spot.z };
     const things = [...h.trees, ...h.animSpots, ...ornamentsRef.current];
     const o: Outing = { ...setOut(id, pl, things, from, goal, t), ...(bench && { bench }) };
-    if (id === "bicycle") o.facing = yaw + Math.PI / 2; // as it is drawn standing there
+    if (id === "bicycle") {
+      o.facing = yaw + Math.PI / 2; // as it is drawn standing there
+      if (down) o.ahead = yawRef.current + Math.PI; // and off up the street you are looking along
+    }
     outingRef.current = o;
     you.stand = from;
     setOffRef.current = true;
@@ -5943,7 +6042,7 @@ export function City3D({
       loop();
       return;
     }
-    st.look = { yaw: null, tilt: streetTilt };
+    st.look = { yaw: null, tilt: streetTilt, age: 0 };
     const land = (p: Ground) => {
       const i = Math.floor(((p.x - terr.minX) / terr.worldW) * terr.w);
       const j = Math.floor(((p.z - terr.minZ) / terr.worldH) * terr.h);

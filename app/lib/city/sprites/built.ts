@@ -3,11 +3,14 @@
  * parts, for standing next to. All of it in half pixels: thirty to a world unit.
  */
 import type { Strip } from "./solid";
-import { finer, plain, shade } from "./fine";
-import { THICK, railed, sawn } from "./thick";
-import { SPRITES } from "./data";
+import { plain, shade } from "./fine";
+import { FURNITURE, fence } from "./furniture";
 import { DIM, type Grain, IRON, type P, block, coarse, half, lowered, noise, part, shadow } from "./joinery";
 import { MADE } from "./rides";
+import { RAIL_STEP } from "../yard";
+
+/** from one post of your cat's fence to the next */
+const FENCE = Math.round(RAIL_STEP * 30);
 
 /** one board of a seat or a back: light along the edge of it, now and then a darker stretch */
 const board = (seed: number): Grain => (side, i, j, _w, h) => {
@@ -109,21 +112,13 @@ export function stoolBuilt(x = 0, z = 0): Strip[] {
   return out;
 }
 
-/** has it a back to it, so that it stays as it was put in the street */
-export const isBuilt = (name: string): boolean => Boolean(THICK[name.split("#")[0]] ?? MADE[name.split("#")[0]]) || name.startsWith("rail_") || name === "piano_stool";
-
-/** anything with a back to it, by its name: put together if somebody has, and
- *  sawn out of its own drawing at twice the grain if not */
-export function builtOf(name: string, rows: string[] | undefined): Strip[] | null {
-  const [what, more = ""] = name.split("#");
-  if (MADE[what]) return MADE[what](more);
-  if (what.startsWith("rail_")) return railed(SPRITES.pet_rail_end, what === "rail_on");
-  if (what === "bench" || what === "orn_bench") return benchBuilt();
-  if (what === "orn_piano") return pianoBuilt(null, true);
-  if (what === "orn_piano_open") return pianoBuilt(more ? Number(more) : null, false);
-  if (what === "piano_stool") return stoolBuilt();
-  const saw = THICK[what];
-  if (!saw || !rows) return null;
-  return sawn(finer(rows), (x, y) => saw(x >> 1, y >> 1).map(([a, b]) => [a * 2, b * 2]))
-    .map((s) => ({ ...s, posts: s.posts.map(([a, b]) => [half(a), half(b)]) }));
-}
+/** put together out of parts, by its name: what is not is a drawing */
+const OWN: Record<string, (more: string) => Strip[]> = {
+  ...MADE, ...FURNITURE, bench: benchBuilt, orn_bench: benchBuilt, orn_piano: () => pianoBuilt(null, true),
+  orn_piano_open: (more) => pianoBuilt(more ? Number(more) : null, false), piano_stool: () => stoolBuilt(),
+  rail_on: () => fence(FENCE, true), rail_end: () => fence(FENCE, false),
+};
+const parted = (name: string): [what: string, more: string] => { const [what, more = ""] = name.split("#"); return [what, more]; };
+/** is there one of it to walk round, in the street */
+export const isBuilt = (name: string): boolean => parted(name)[0] in OWN;
+export const builtOf = (name: string): Strip[] | null => { const [what, more] = parted(name); return OWN[what]?.(more) ?? null; };

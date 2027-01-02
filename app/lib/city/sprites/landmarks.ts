@@ -314,7 +314,7 @@ export const tramLine = (block: { x: number; z: number }) => ({ mid: block.x + 1
 
 /** a place on one of these drawings, for somebody drawn separately: so far from
  *  the thing's middle on the ground, so many drawn pixels up */
-export type Perch = { x: number; z: number; up: number; /** in the street: so far this side of it */ out?: number };
+export type Perch = { x: number; z: number; up: number; /** in the street: so far this side of it */ out?: number; /** and so much nearer than it looks: see `clearOfBench` */ pull?: number };
 
 /** the same place on the screen once the camera has gone round by this much */
 export const turned = <P extends { x: number; z: number }>(p: P, by: number): P => ({

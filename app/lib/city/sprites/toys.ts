@@ -62,7 +62,7 @@ export function slideAt(age: number): OnSlide {
   const at = (pose: OnSlide["pose"], across: number, up: number, k = 0): OnSlide => ({ pose, across, up, k, last: lap === 1 });
   if (s < CLIMB) return at("climb", -9, Math.round((16 * s) / CLIMB), s / CLIMB);
   s -= CLIMB;
-  if (s < PEEK) return at("peek", -5, 15);
+  if (s < PEEK) return at("peek", -5, 15, s / PEEK);
   s -= PEEK;
   if (s < DOWN) {
     // slow over the edge, and then it goes

@@ -82,6 +82,7 @@ export function composePet(wear: PetWear = "collar", close = 1): Record<string, 
   const reach = ["....00..00.....", "...0660.0660...", "...0550.0550...", "...0550.0550..."];
   out.pet_N_claw = [...reach, ...over(out.pet_N_i, [[0, 4, "550.055"]])];
   out.pet_curl = over(pale(PET_THINGS_PX.pet_curl), worn.curl);
+  out.pet_lap = over(pale(PET_THINGS_PX.pet_lap), worn.curl.map(([y, x, ink]): Patch => [y - 1, Math.max(2, x - 6), ink]));
   // against a lit window it is the dark cat that shows
   out.pet_window = over(PET_THINGS_PX.pet_window, worn.window);
   return out;

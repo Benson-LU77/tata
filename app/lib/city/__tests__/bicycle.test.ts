@@ -1,7 +1,7 @@
 /** round the block on the bicycle, and it always goes back where it was */
 
 import { describe, expect, it } from "vitest";
-import { bellAt, MOUNT, RIDE_SPEED, rideTo } from "../bicycle";
+import { bellAt, lapOf, MOUNT, RIDE_SPEED, rideTo } from "../bicycle";
 import { demoMetrics } from "../metrics";
 import { planCity } from "../plan";
 import { aboard, airborne, goOn, letDown, outingFrames, setOut, wayTo, type Outing, type Spot } from "../outing";
@@ -229,5 +229,22 @@ describe("the bicycle's drawings", () => {
 
   it("there is room for it with everything else that is drawn", () => {
     for (const you of looks) expect(() => buildAtlas({ ...you, ...outingFrames(you), ...composeCitizens(), ...composePet() })).not.toThrow();
+  });
+});
+
+describe("setting off from the street", () => {
+  const way = (a: Spot, b: Spot) => wayTo(plan, [], a, b);
+  /** which way you are going, a few steps on */
+  const off = (ahead?: number, faces?: number) => {
+    const far = lapOf(plan, park, way, ahead, faces).find((p) => away(p, park) > 3)!;
+    return Math.sign(far.x - park.x);
+  };
+  it("goes the way you are looking, whichever that is", () => {
+    expect(off(Math.PI / 2)).toBe(1);
+    expect(off(-Math.PI / 2)).toBe(-1);
+  });
+  it("and when the street runs across, the way it stands: no turning about", () => {
+    expect(off(0, Math.PI / 2)).toBe(1);
+    expect(off(0, -Math.PI / 2)).toBe(-1);
   });
 });

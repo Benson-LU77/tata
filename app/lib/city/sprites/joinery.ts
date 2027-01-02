@@ -69,9 +69,10 @@ export const moved = (strips: Strip[], to: (p: P) => P): Strip[] =>
 export const shifted = (strips: Strip[], x: number, y: number, z: number): Strip[] =>
   moved(strips, (p) => [p[0] + x / 2, p[1] + y / 2, p[2] + z / 2]);
 /** something turned on a lathe that stands up, laid down: its foot to the back */
-const laidDown = (strips: Strip[]): Strip[] => moved(strips, ([x, y, z]) => [x, -z, y]);
-const lathe = (profile: [number, number][], ink: string | SpunPaint): Strip[] =>
-  spun(profile.map(([r, z]): [number, number] => [r / 2, z / 2]), typeof ink === "string" ? () => ink : ink);
+export const laidDown = (strips: Strip[]): Strip[] => moved(strips, ([x, y, z]) => [x, -z, y]);
+/** something turned: how far out it is, all the way up. `n`: how many sides */
+export const lathe = (profile: [number, number][], ink: string | SpunPaint, n?: number): Strip[] =>
+  spun(profile.map(([r, z]): [number, number] => [r / 2, z / 2]), typeof ink === "string" ? () => ink : ink, undefined, n);
 /** a ring that faces you: how far out, how thick, and how deep */
 export const hoop = (r: number, t: number, d: number, edge: string | SpunPaint, face: string | SpunPaint = edge): Strip[] =>
   laidDown([

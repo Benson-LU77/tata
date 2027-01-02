@@ -4,9 +4,11 @@ import { inkAt } from "../sprites/ink";
 import {
   type Strip, BARE, WIDE, cinemaSolid, gantrySolid, houseSolid, laid, nestSolid, painted, rocketSolid, shaped, towerSolid, tramSolid,
 } from "../sprites/solid";
-import { THICK, railed, sawn } from "../sprites/thick";
+import { FURNITURE } from "../sprites/furniture";
+import { sawn } from "../sprites/thick";
 import { MADE } from "../sprites/rides";
-import { builtOf } from "../sprites/built";
+import { builtOf, isBuilt } from "../sprites/built";
+import { CATALOG } from "../../game/shop";
 
 const ALL: [string, () => Strip[]][] = [
   ["house", () => houseSolid("home")],
@@ -19,10 +21,10 @@ const ALL: [string, () => Strip[]][] = [
   ["gantry", () => gantrySolid(true)],
   ["gantry, open", () => gantrySolid(false)],
   ["tower", towerSolid],
-  ["bench", () => builtOf("orn_bench", SPRITES.orn_bench)!],
+  ["bench", () => builtOf("orn_bench")!],
   ...Object.keys(MADE).map((name): [string, () => Strip[]] => [name, () => MADE[name]("1")]),
-  ["fence", () => railed(SPRITES.pet_rail_end, true)],
-  ...Object.entries(THICK).map(([name, saw]): [string, () => Strip[]] => [name, () => sawn(SPRITES[name], saw)]),
+  ["fence", () => builtOf("rail_on")!],
+  ...Object.entries(FURNITURE),
 ];
 
 describe("the city from the street", () => {
@@ -44,7 +46,7 @@ describe("the city from the street", () => {
 
   it("nothing goes under the ground", () => {
     // what hangs from something, or turns about its middle, is put up higher
-    const hung = /^(carousel_horse|tram_|obs_scope|swing_seat|bike_(wheel|crank|pedal)|ferris_(ring|bulbs|cabin))/;
+    const hung = /^(carousel_horse|tram_|obs_scope|swing_seat|bike_(wheel|crank|pedal)|ferris_(ring|bulbs|cabin|yours))/;
     for (const [name, make] of ALL.filter(([n]) => !hung.test(n))) {
       const low = Math.min(...make().flatMap((s) => s.posts.flat().map((p) => p[1])));
       // the end of a leaning strut may dip by less than half a drawn pixel
@@ -53,9 +55,9 @@ describe("the city from the street", () => {
   });
 
   it("keeps every pixel of the drawing on its front", () => {
-    for (const [name, saw] of Object.entries(THICK)) {
+    for (const name of ["orn_signpost", "orn_weathervane", "orn_pigeonperch"]) {
       const rows = SPRITES[name];
-      const fronts = sawn(rows, saw).filter((s) => s.w === rows[0].length && s.h === rows.length && s.posts[0][0][0] < s.posts[1][0][0]);
+      const fronts = sawn(rows, (x) => (x < 9 ? [[-2, 2]] : [[-4, -2], [1, 4]])).filter((s) => s.w === rows[0].length && s.h === rows.length && s.posts[0][0][0] < s.posts[1][0][0]);
       rows.forEach((row, y) => [...row].forEach((ch, x) => {
         const seen = fronts.map((f) => f.ink((x + 0.5) / row.length, 1 - (y + 0.5) / rows.length)).filter((c) => c !== null);
         expect(new Set(seen), `${name} ${x},${y}`).toEqual(new Set(ch === "." ? [] : [ch]));
@@ -75,5 +77,15 @@ describe("the city from the street", () => {
     expect(south[2]).toBeGreaterThan(0);
     expect(east[0]).toBeGreaterThan(0);
     for (const s of towerSolid().slice(0, 1)) expect(out(s)[2]).toBeGreaterThan(0);
+  });
+
+  it("has everything you can buy for the street, and nothing in it is a line drawing", () => {
+    for (const { id } of CATALOG.filter((i) => i.daily && !["bicycle", "swing"].includes(i.id))) expect(isBuilt(`orn_${id}`), id).toBe(true);
+    for (const name of ["lamp", "lamp_dim", "lamp_small", "planter", "fountain_a", "fountain_b", "fountain_c"]) expect(isBuilt(name), name).toBe(true);
+  });
+
+  it("is light enough to have hundreds of", () => {
+    const sides = (name: string) => builtOf(name)!.reduce((n, s) => n + (s.posts.length - 1) * 2, 0);
+    for (const name of Object.keys(FURNITURE)) expect(sides(name), name).toBeLessThan(name.startsWith("plant_") ? 300 : name.startsWith("tree_") ? 350 : 2600);
   });
 });

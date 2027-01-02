@@ -61,12 +61,20 @@ describe("once you are on it", () => {
     const all: OutingId[] = ["cinema", "tram", "fireworks", "carousel", "rocket", "aurora", "ferris", "balloon", "observatory", "bench", "house", "bicycle", "swing", "slide", "piano"];
     expect(all.filter((id) => !staysDown(id))).toEqual(["rocket", "balloon"]);
   });
-  it("the lens comes behind you, and for what has two sides, to the nearer", () => {
-    expect(looks(on("bench"), YOU, 0, 1)[0]).toBeCloseTo(Math.PI);
-    expect(looks(on("piano"), YOU, 0, 1)[0]).toBe(0);
-    expect(looks(on("ferris"), YOU, 0, 0.4)[0]).toBe(0);
-    expect(looks(on("ferris"), YOU, 0, 2.9)[0]).toBeCloseTo(Math.PI);
-    expect(looks(on("carousel", { at: { x: 2, z: 0 } }), YOU, 0, 0)[0]).toBeCloseTo(Math.PI / 2);
+  it("the lens stays where it is, when it can see you from there", () => {
+    for (const yaw of [0, 1, -2.4, Math.PI]) expect(looks(on("bench"), YOU, 0, yaw)[0]).toBeCloseTo(yaw);
+    expect(looks(on("piano"), YOU, 0, 0.9)[0]).toBeCloseTo(0.9);
+    expect(looks(on("ferris"), YOU, 0, 0.4)[0]).toBeCloseTo(0.4);
+    expect(looks(on("ferris"), YOU, 0, 2.9)[0]).toBeCloseTo(2.9);
+  });
+  it("and comes no further round than it takes", () => {
+    expect(looks(on("piano"), YOU, 0, 3)[0]).toBeCloseTo(1);
+    expect(looks(on("swing"), YOU, 0, Math.PI / 2)[0]).toBeCloseTo(0.8);
+    expect(looks(on("tram"), YOU, 0, 0)[0]).toBeCloseTo(Math.PI / 2 - 1);
+  });
+  it("with somewhere else to look from, when a wall is behind you there", () => {
+    expect(looks(on("carousel", { at: { x: 2, z: 0 } }), YOU, 0, 0)[0]).toBeCloseTo(Math.PI / 2 - 0.6);
+    expect(looks(on("carousel", { at: { x: 2, z: 0 } }), YOU, 0, 0)).toHaveLength(4);
     expect(looks(on("bicycle"), YOU, 0, 0)).toEqual([]);
   });
 });

@@ -52,14 +52,14 @@ function flat({ o, a, b, paint }: Face, lights: Record<string, string> = {}): St
 const ROUND = 40;
 /** a profile spun about the middle, in drawn pixels, listed the way you would
  *  climb it from outside. `inner`: the inside of it, one dark ink */
-export function spun(profile: [number, number][], paint: SpunPaint, inner?: string): Strip[] {
+export function spun(profile: [number, number][], paint: SpunPaint, inner?: string, /** how many sides */ n = ROUND): Strip[] {
   return profile.slice(1).map(([r1, z1], i) => {
     const [r0, z0] = profile[i];
     const at = (k: number, r: number, z: number): V => {
-      const a = (k / ROUND) * 2 * Math.PI;
+      const a = (k / n) * 2 * Math.PI;
       return [Math.sin(a) * r, z, Math.cos(a) * r];
     };
-    const posts = Array.from({ length: ROUND + 1 }, (_, k): [V, V] => [at(k, r0, z0), at(k, r1, z1)]);
+    const posts = Array.from({ length: n + 1 }, (_, k): [V, V] => [at(k, r0, z0), at(k, r1, z1)]);
     if (inner) return { posts: posts.reverse(), w: 1, h: 1, ink: () => inner };
     return {
       posts, w: size(2 * Math.PI * Math.max(r0, r1) * FINE), h: size(Math.hypot(r1 - r0, z1 - z0) * FINE),

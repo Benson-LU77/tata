@@ -105,9 +105,10 @@ const along = (path: [number, number][], k: number): [number, number] => {
  *  across and up, in drawn pixels */
 export function onSlide(pose: "climb" | "peek" | "down" | "land" | "back", k: number): { across: number; up: number } {
   if (pose === "climb") return { across: (RUNG0[0] - 3 + (RUNG1[0] - RUNG0[0]) * k) / 2, up: (RUNG1[1] * Math.floor(k * 10)) / 20 };
-  if (pose === "peek") return { across: -6.5, up: 15 };
+  // over the top rung, a look round, and up to the edge
+  if (pose === "peek") return { across: -11.5 + 5 * ease(k / 0.35) + 3.5 * ease((k - 0.65) / 0.35), up: 13.5 + 1.5 * ease(k / 0.35) };
   if (pose === "down") { const [x, y] = along(CHUTE, k); return { across: x / 2, up: y / 2 }; }
-  if (pose === "land") return { across: 20.5, up: 0 };
+  if (pose === "land") { const off = ease(k / 0.3); return { across: 17 + 3.5 * off, up: 2.75 * (1 - off) }; }
   // round the near side of it, and not through
   return { across: 20.5 - 39 * k, up: 0 };
 }
@@ -282,7 +283,8 @@ const wheelRing = (): Strip[] => [
 ];
 const wheelBulbs = (beat: string): Strip[] =>
   Array.from({ length: 16 }, (_, i) => {
-    const a = ((i + 0.5) / 16) * TAU;
+    // two between every two cabins
+    const a = ((Math.floor(i / 2) + 0.5) / 8) * TAU + (i % 2 ? 0.08 : -0.08);
     const on = i % 2 === Number(beat);
     const [x, y] = [Math.sin(a) * (RIM - 0.8), Math.cos(a) * (RIM - 0.8)];
     return coarse(part(x - 1.9, x + 1.9, y - 1.9, y + 1.9, -3.6, 3.6, "7", () => (on ? "7" : "8")));
@@ -296,27 +298,29 @@ const wheelCabin = (): Strip[] => {
   };
   const keel: Grain = (side) => (side === "top" ? "3" : side === "under" ? "1" : side === "front" ? "8" : side === "back" ? "3" : "4");
   return [
-    ...block(-6, 6, -12, -9, -5, 5, keel), ...block(-8.4, 8.4, -9, -6.5, -8, 8, keel),
+    ...block(-9, 9, -12, -9, -8, 8, keel), ...block(-12.4, 12.4, -9, -6.5, -12, 12, keel),
     ...coarse([
-      ...part(-10, 10, -7, 3, 8, 9.8, "5", tub), ...part(-10, 10, -7, 3, -9.8, -8, "5", tub),
-      ...part(8.2, 10, -7, 3, -8, 8, "8", tub), ...part(-10, -8.2, -7, 3, -8, 8, "8", tub),
+      ...part(-14, 14, -7, 3, 12, 13.8, "5", tub), ...part(-14, 14, -7, 3, -13.8, -12, "5", tub),
+      ...part(12.2, 14, -7, 3, -12, 12, "8", tub), ...part(-14, -12.2, -7, 3, -12, 12, "8", tub),
     ]),
   ];
 };
+/** which one you got into at `since` */
+const cabinOf = (since: number) => Math.round(((Math.PI - wheelAngle(since)) / TAU) * WHEEL.CABINS) % WHEEL.CABINS;
 const cabinAt = (a: number) => ({ across: Math.sin(a) * WHEEL.R, up: WHEEL.HUB + Math.cos(a) * WHEEL.R });
 /** the one you got into at `since`: where its floor is, across and up */
 export function cabinNow(t: number, since: number): { across: number; up: number } {
-  const k = Math.round(((Math.PI - wheelAngle(since)) / TAU) * WHEEL.CABINS);
-  const { across, up } = cabinAt(wheelAngle(t) + (k / WHEEL.CABINS) * TAU);
+  const { across, up } = cabinAt(wheelAngle(t) + (cabinOf(since) / WHEEL.CABINS) * TAU);
   return { across, up: up - 1.6 };
 }
-export const wheelPieces = (t: number): Piece[] => [
+/** `since`: when you got in, if you are up in it */
+export const wheelPieces = (t: number, since?: number): Piece[] => [
   { name: "ferris_stand", at: [0, 0, 0] },
   { name: "ferris_ring", at: [0, WHEEL.HUB, 0], turn: [0, 0, -wheelAngle(t)] },
   { name: `ferris_bulbs#${Math.floor(t * 1.5) % 2}`, at: [0, WHEEL.HUB, 0], turn: [0, 0, -wheelAngle(t)] },
   ...Array.from({ length: WHEEL.CABINS }, (_, i): Piece => {
     const { across, up } = cabinAt(wheelAngle(t) + (i / WHEEL.CABINS) * TAU);
-    return { name: "ferris_cabin", at: [across, up, 0], turn: [0, 0, 0.045 * Math.sin(t * 1.6 + i * 2.1)] };
+    return { name: since !== undefined && i === (cabinOf(since) + WHEEL.CABINS) % WHEEL.CABINS ? "ferris_yours" : "ferris_cabin", at: [across, up, 0], turn: [0, 0, 0.045 * Math.sin(t * 1.6 + i * 2.1)] };
   }),
 ];
 
@@ -438,7 +442,7 @@ const PARTS: Record<string, (what: string) => Strip[]> = {
   orn_slide: slide,
   bike_frame: bikeFrame, bike_wheel: bikeWheel, bike_crank: bikeCrank, bike_pedal: pedal,
   carousel_body: carouselBody, carousel_bulbs: carouselBulbs, carousel_horse: horse,
-  ferris_stand: wheelStand, ferris_ring: wheelRing, ferris_bulbs: wheelBulbs, ferris_cabin: wheelCabin,
+  ferris_stand: wheelStand, ferris_ring: wheelRing, ferris_bulbs: wheelBulbs, ferris_cabin: wheelCabin, ferris_yours: wheelCabin,
   tram_door: leaf, tram_wheel: tramWheel, tram_truck: tramTruck, tram_lamp: tramLamp,
   obs_dome: (what) => toned(dome(what), -2), obs_scope: () => toned(scope(), -1),
   house_trim: () => toned(houseTrim(), -1),

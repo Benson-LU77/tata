@@ -89,31 +89,45 @@ export function nearestPlay(
   return { at: best.at, near: best.off < BESIDE + (was?.near && samePlay(best.at, was.at) ? STILL : 0) };
 }
 
+/** the way it looks now, if that is no further than `wide` from one of these:
+ *  else only as far round as it takes */
+const nearest = (yaw: number, to: number[], wide: number): number =>
+  to.map((c) => yaw + Math.sign(around(c - yaw)) * Math.max(0, Math.abs(around(c - yaw)) - wide))
+    .reduce((a, b) => (Math.abs(b - yaw) < Math.abs(a - yaw) ? b : a));
+
 /** which ways the lens might look at you on it, the best first: each the way
- *  from you to the lens. `stands`: which way the thing faces; `yaw`: where the
- *  lens is now. None: it just stays behind you */
+ *  from you to the lens. The best is the one it has, when you can be seen from
+ *  there: getting on something must not turn the street round you. `stands`:
+ *  which way the thing faces; `yaw`: where the lens is now. None: it just
+ *  stays behind you */
 export function looks(o: Outing, spot: Spot, stands: number, yaw: number): number[] {
-  const fan = (to: number, by = 0.5) => [to, to + by, to - by];
-  const nearer = (a: number, b: number) => (Math.abs(around(a - yaw)) <= Math.abs(around(b - yaw)) ? [a, b] : [b, a]);
+  const from = (to: number[], wide: number, by = 0.5) => [
+    nearest(yaw, to, wide),
+    ...to.flatMap((c) => [c, c + by, c - by]).sort((a, b) => Math.abs(around(a - yaw)) - Math.abs(around(b - yaw))),
+  ];
   switch (o.id) {
     case "bicycle":
     case "stroll":
       return [];
     case "bench":
-      return [...fan(stands + Math.PI), stands];
+      return from([stands, stands + Math.PI], Math.PI / 2);
     case "swing":
     case "slide":
+      return from([stands, stands + Math.PI], 0.8, 0.4);
     case "ferris":
-      return nearer(stands, stands + Math.PI).flatMap((to) => fan(to, 0.4));
+      return from([stands, stands + Math.PI], 0.5, 0.4);
+    case "piano":
+    case "observatory":
+      return from([stands], 1);
     case "carousel":
-      return fan(Math.atan2(o.at.x - spot.x, o.at.z - spot.z));
+      return from([Math.atan2(o.at.x - spot.x, o.at.z - spot.z)], 0.6);
     case "tram":
-      return [(o.end * Math.PI) / 2]; // it goes the other way
+      return from([(o.end * Math.PI) / 2], 1); // it goes the other way
     case "fireworks":
     case "aurora":
       return [o.facing + Math.PI];
     default:
-      return fan(stands);
+      return from([stands], 0.5);
   }
 }
 /** how much of it may stand between you and the lens: that is part of the picture */

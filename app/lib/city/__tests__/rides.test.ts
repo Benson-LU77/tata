@@ -24,6 +24,14 @@ describe("what you can get on, from the street", () => {
     }
   });
 
+  it("knows which cabin is yours, and only the one", () => {
+    for (let since = 0; since < 60; since += 3.7) for (let t = since; t < since + 25; t += 2.3) {
+      const yours = wheelPieces(t, since).filter((p) => p.name === "ferris_yours");
+      expect(yours).toHaveLength(1);
+      expect(yours[0].at[0]).toBeCloseTo(cabinNow(t, since).across, 5);
+    }
+    expect(wheelPieces(3).some((p) => p.name === "ferris_yours")).toBe(false);
+  });
   it("keeps you in the cabin you got into", () => {
     for (const since of [0, 3.3, 17.1]) {
       expect(cabinNow(since, since).up).toBeLessThan(cabinNow(since + 10, since).up);
@@ -45,9 +53,9 @@ describe("what you can get on, from the street", () => {
 
   it("goes up the ladder, over the top and down to the end of the slide without a gap", () => {
     const gap = (a: { across: number; up: number }, b: { across: number; up: number }) => Math.hypot(a.across - b.across, a.up - b.up);
-    expect(gap(onSlide("climb", 1), onSlide("peek", 0))).toBeLessThan(6);
-    expect(gap(onSlide("peek", 1), onSlide("down", 0))).toBeLessThan(4.5);
-    expect(gap(onSlide("down", 1), onSlide("land", 0))).toBeLessThan(5);
+    expect(gap(onSlide("climb", 1), onSlide("peek", 0))).toBeLessThan(1.7);
+    expect(gap(onSlide("peek", 1), onSlide("down", 0))).toBeLessThan(1);
+    expect(gap(onSlide("down", 1), onSlide("land", 0))).toBeLessThan(1);
     expect(gap(onSlide("land", 1), onSlide("back", 0))).toBeLessThan(1);
     expect(gap(onSlide("back", 1), onSlide("climb", 0))).toBeLessThan(1);
   });

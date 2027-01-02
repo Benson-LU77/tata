@@ -25,7 +25,7 @@ export type Ride = {
   /** which way it faces when it stands there */
   stood: number;
 };
-type Riding = { at: Spot; path: Spot[]; since: number; facing: number; bench?: Spot; asked?: number; ride?: Ride };
+type Riding = { at: Spot; path: Spot[]; since: number; facing: number; bench?: Spot; asked?: number; ride?: Ride; ahead?: number };
 
 export const RIDE_SPEED = 4.6;
 /** seconds to get on, and to put it back and get off */
@@ -67,8 +67,9 @@ function rounded(from: Spot, path: Spot[], goal: Spot | null = null): Spot[] {
   });
 }
 
-/** once round, by the road of the month it is nearest to */
-export function lapOf(plan: CityPlan, park: Spot, way: Way): Spot[] {
+/** once round, by the road of the month it is nearest to. `ahead`: whichever
+ *  way round sets off nearer to there, or else the way it `faces` */
+export function lapOf(plan: CityPlan, park: Spot, way: Way, ahead?: number, faces = 0): Spot[] {
   const [near] = plan.blocks
     .map((_, i) => ({ i, on: roadFrom(plan, i, park) }))
     .sort((a, b) => dist(a.on, park) - dist(b.on, park));
@@ -80,7 +81,13 @@ export function lapOf(plan: CityPlan, park: Spot, way: Way): Spot[] {
   // the near side first, where it can be seen
   const corners = [{ x: x1, z: z1 }, { x: x1, z: z0 }, { x: x0, z: z0 }, { x: x0, z: z1 }];
   const next = Math.abs(on.z - z1) < 1e-6 ? 0 : Math.abs(on.x - x1) < 1e-6 ? 1 : Math.abs(on.z - z0) < 1e-6 ? 2 : 3;
-  const stops = [on, ...corners.slice(next), ...corners.slice(0, next), on, park];
+  const round = [...corners.slice(next), ...corners.slice(0, next)];
+  const along = (c: Spot) => {
+    const to = Math.atan2(c.x - on.x, c.z - on.z);
+    return Math.cos(to - (ahead ?? 0)) + 0.5 * Math.cos(to - faces);
+  };
+  if (ahead !== undefined && along(round[3]) > along(round[0]) + 1e-6) round.reverse();
+  const stops = [on, ...round, on, park];
   return stops.flatMap((s, i) => way(i === 0 ? park : stops[i - 1], s));
 }
 
@@ -88,7 +95,7 @@ export function lapOf(plan: CityPlan, park: Spot, way: Way): Spot[] {
 export function mount<T extends Riding>(o: T, plan: CityPlan, way: Way): T {
   const park = o.bench ?? o.at;
   return {
-    ...o, path: rounded(park, lapOf(plan, park, way)),
+    ...o, path: rounded(park, lapOf(plan, park, way, o.ahead, o.facing)),
     ride: { foot: { ...o.at }, goal: null, rang: null, back: false, rode: 0, parked: null, stood: o.facing },
   };
 }

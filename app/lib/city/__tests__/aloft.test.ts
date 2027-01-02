@@ -10,7 +10,7 @@ import {
 import { planCity } from "../plan";
 import { BLOCK_SPAN_X, BLOCK_SPAN_Z } from "../residents";
 import {
-  BALLOON_DOWN, DOME_FRAMES, METEORS, WHEEL_TURN, balcony, balloonBetween, basket, benchSeat, cabin, domeSeen, glideAt, glideTo, meteorAt, wheelBoards, wheelSeen, type Glide,
+  BALLOON_DOWN, BENCH_YOU, DOME_FRAMES, METEORS, WHEEL_TURN, balcony, balloonBetween, basket, behindBench, benchSeat, cabin, clearOfBench, domeSeen, glideAt, glideTo, meteorAt, wheelBoards, wheelSeen, type Glide,
 } from "../sprites/aloft";
 import { turned } from "../sprites/landmarks";
 import { composeYou, DEFAULT_LOOK } from "../sprites/compose";
@@ -118,6 +118,35 @@ describe("places with a view", () => {
       expect(DOME_FRAMES).toContain(domeSeen((t % 10) / 10, t).name);
       const m = meteorAt(t);
       if (m) expect(METEORS[m.step]).toBeDefined();
+    }
+  });
+});
+
+describe("sat on the bench, seen from all round it", () => {
+  const YOU = BENCH_YOU;
+  const CAT = 7;
+  it("has you this side of it from the front, and the back of it this side of you from behind", () => {
+    for (let a = -80; a <= 80; a += 5) for (const x of [YOU, CAT]) expect(clearOfBench((a * Math.PI) / 180, x, true)).toBeGreaterThan(0.2);
+    for (let a = 125; a <= 235; a += 5) for (const x of [YOU, CAT]) expect(clearOfBench((a * Math.PI) / 180, x, false)).toBeLessThan(-0.05);
+  });
+  it("never has the back of it over a face: either you are this side of it, or it is your back that is seen", () => {
+    for (let a = 0; a < 360; a += 1) for (const x of [YOU, CAT]) {
+      const rel = (a * Math.PI) / 180;
+      const pull = clearOfBench(rel, x, false);
+      if (behindBench(rel)) expect(pull).toBeLessThan(0);
+      else expect(pull).toBeGreaterThan(0);
+    }
+  });
+  it("never goes further than the bench is long", () => {
+    for (let a = 0; a < 360; a += 1) for (const x of [YOU, CAT]) expect(Math.abs(clearOfBench((a * Math.PI) / 180, x, true))).toBeLessThan(1.8);
+  });
+  it("keeps whoever sits nearer the lens in front", () => {
+    for (let a = 0; a < 360; a += 1) {
+      const rel = (a * Math.PI) / 180;
+      const s = Math.sin(rel);
+      if (Math.abs(s) < 0.4) continue;
+      const at = (x: number) => (x / 15) * s + clearOfBench(rel, x, false);
+      expect(s > 0 ? at(CAT) - at(YOU) : at(YOU) - at(CAT)).toBeGreaterThan(0.05);
     }
   });
 });

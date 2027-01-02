@@ -47,6 +47,8 @@ export type Outing = {
   bench?: Spot;
   /** once you are on the bicycle */
   ride?: Ride;
+  /** and which way you were looking up the street when you went for it */
+  ahead?: number;
   /** which horse you are on */
   horse?: number;
 };

@@ -187,4 +187,35 @@ export const ALOFT_PX: Record<string, string[]> = {
 };
 
 /** sat down at one end, with your feet on the ground: there is room for two */
-export const benchSeat = (yaw: number): Perch => skyward(yaw, -5, 0);
+export const BENCH_YOU = -5;
+export const benchSeat = (yaw: number): Perch => skyward(yaw, BENCH_YOU, 0);
+/** the bench itself, from its middle, in world units: where its back and the
+ *  edge of its seat are, and how far it goes to either side. */
+const BENCH = { back: -0.09, rear: -0.21, edge: 0.34, half: 0.88 };
+/** the lens looks down a little, and its arms and its back stand up towards it */
+const STANDS = 0.2;
+/** half as wide as a hat */
+const HALF = 0.48;
+/** far enough round for the back of it to be what you see, and then it is your
+ *  back as well: a face with a plank across it is what comes of any other way */
+export const behindBench = (rel: number): boolean => Math.cos(rel) < -0.3;
+/**
+ * In the street you are a flat picture, and the bench is not: seen from a
+ * corner its back would go through your head. So you are put as much nearer
+ * the lens as it takes to be this side of all of it, or, from behind, that much
+ * further off. It only settles what is in front of what.
+ * `rel`: round from the front of it. `x`: where along it, in drawn pixels.
+ * `legs`: they hang over the edge.
+ */
+export function clearOfBench(rel: number, x: number, legs: boolean): number {
+  const [s, c] = [Math.sin(rel), Math.cos(rel)];
+  // to the end of it that is nearer the lens
+  const most = (BENCH.half - Math.sign(s) * x * PX) * Math.abs(s);
+  // end on, whoever is nearer the lens comes before the other
+  const first = 0.15 * Math.sign(x) * s;
+  const slant = HALF * Math.abs(s / (Math.abs(c) < 1e-3 ? 1e-3 : c));
+  const reach = (z: number) => Math.min(slant + z / Math.max(1e-3, Math.abs(c)), most + z * Math.abs(c));
+  if (c >= 0) return Math.max(0, reach(legs ? BENCH.edge : BENCH.back)) + STANDS + first;
+  if (!behindBench(rel)) return most + BENCH.rear * c + STANDS + first;
+  return -Math.max(0, reach(BENCH.rear)) - 0.06;
+}
